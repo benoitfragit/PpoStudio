@@ -2,17 +2,18 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief Implementation of the "Try one change on several seeds" section (seed_trial_panel.hpp).
+ * @brief Implementation of "Try a change..." (seed_trial_panel.hpp).
  */
 #include "seed_trial_panel.hpp"
 
+#include "form_panel.hpp"
+#include "step_field.hpp"
+#include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/editor/number_text.hpp"
-
-#include <imgui_internal.h> // Scrolls the page that holds the column: the public header only scrolls the column.
 
 #include <algorithm>
 #include <cmath>
@@ -20,12 +21,13 @@
 namespace ppokit::studio {
 namespace {
 
-constexpr float FieldWidthInEms = 12.F;
-constexpr float ProgressBarWidthInEms = 16.F;
-constexpr int MostSeeds = 100;
-constexpr int MostUpdates = 1000000;
-/** @brief Frames before the page knows the height of a form just opened: its column, then the page around it. */
-constexpr int FramesToSettle = 3;
+/** @brief The button that opens the dialog, and the dialog. */
+constexpr char OpenLabel[] = "Try a change...";
+constexpr char DialogTitle[] = "Try a change on several seeds";
+constexpr float DialogWidthInEms = 37.F;
+constexpr SettingsColumns DialogColumns{8.F, 15.F};
+constexpr double MostSeeds = 100.;
+constexpr double MostUpdates = 1e6;
 constexpr char WhatItDoes[] =
     "One training proves little: another seed can say the opposite. This trains the current value and another one on "
     "the same seeds, then says whether the difference is more than luck. Your settings do not change.";
@@ -43,11 +45,13 @@ double Suggested(core::PpoParameter parameter, double current)
     return 2.0 * current <= spec.maximum ? 2.0 * current : current;
 }
 
-void WholeNumber(char const* id, int& value, int most)
+/** @brief A whole number of at least 1, in the width of the row. */
+template <typename Whole>
+void WholeNumber(char const* id, Whole& value, double most, NumberStep step)
 {
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * FieldWidthInEms);
-    ImGui::InputInt(id, &value, 1, 10);
-    value = std::clamp(value, 1, most);
+    double number = std::min(static_cast<double>(value), most);
+    StepField(id, number, {1., most, step, true});
+    value = static_cast<Whole>(number);
 }
 
 bool TimesSuite(TuneContext const& context, std::string const& suite)
@@ -61,11 +65,23 @@ void SeedTrialPanel::SetTrial(editor::SeedTrial trial)
 {
     trial_ = std::move(trial);
     chosen_ = true;
-    open_ = true;
+    opening_ = true;
 }
 
-std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, core::PpoParameterValues const& values,
-    std::vector<core::PpoParameter> const& offered)
+float SeedTrialPanel::ButtonWidth()
+{
+    return IconLabelButtonWidth(OpenLabel);
+}
+
+void SeedTrialPanel::DrawButton(TuneContext const& context)
+{
+    hotspots_ = Hotspots{};
+    if (context.searching || context.tryingChange) return;
+    if (IconLabelButton(OpenLabel, StudioIcon::Edit, WhatItDoes)) opening_ = true;
+    hotspots_.open = ItemCenter();
+}
+
+void SeedTrialPanel::ReadWhenNeeded()
 {
     // Read again when the page comes back: the project may have changed on another one.
     int const frame = ImGui::GetFrameCount();
@@ -75,114 +91,110 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
         read_ = true;
     }
     lastFrame_ = frame;
-    hotspots_ = Hotspots{};
-    std::optional<SeedTrialAction> action;
-    ImGui::PushID("seed-trial");
-    // At rest the button says it all; a title only opens a form, a trial in progress or its result.
-    if (open_ || context.tryingChange || result_.state != editor::SeedTrialResult::State::None)
-        SectionHeader("Try a change on several seeds");
+}
+
+std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, core::PpoParameterValues const& values,
+    std::vector<core::PpoParameter> const& offered)
+{
+    ReadWhenNeeded();
     if (context.tryingChange)
     {
-        auto const progress = context.console != nullptr ? editor::ParseSeedTrialProgress(*context.console)
-                                                         : editor::SeedTrialProgress{};
-        std::string const text = progress.total == 0 ? "Trying: the program is starting."
-            : "Trying: " + std::to_string(progress.done) + " of " + std::to_string(progress.total) + " trainings done.";
-        StatusLine(editor::Health::Good, text.c_str());
-        ThinBar(progress.total == 0 ? 0.F : static_cast<float>(progress.done) / static_cast<float>(progress.total),
-            ImGui::GetFontSize() * ProgressBarWidthInEms);
-        ImGui::PopID();
-        return action;
+        DrawToolProgress(context);
+        return std::nullopt;
     }
-    action = DrawResult(context, values);
-    if (action == std::optional<SeedTrialAction>(SeedTrialAction::Start))
-    {
-        ImGui::PopID();
-        return action;
-    }
-    if (!open_)
-    {
-        open_ = ImGui::Button("Try a change...");
-        if (open_) reveal_ = FramesToSettle;
-        hotspots_.open = ItemCenter();
-        ItemTooltip(WhatItDoes);
-        ImGui::PopID();
-        return action;
-    }
+    ImGui::PushID("seed-trial");
+    std::optional<SeedTrialAction> action = DrawResult(context, values);
+    if (DrawForm(context, values, offered)) action = SeedTrialAction::Start;
+    ImGui::PopID();
+    return action;
+}
+
+bool SeedTrialPanel::DrawForm(TuneContext const& context, core::PpoParameterValues const& values,
+    std::vector<core::PpoParameter> const& offered)
+{
+    if (std::exchange(opening_, false)) OpenDialog(DialogTitle);
+    if (!BeginDialog(DialogTitle, DialogWidthInEms)) return false;
+    Complete(context, values, offered);
+    DrawFields(context, offered);
+    std::string const blocked = Blocked(context);
+    std::string const cost = std::to_string(2 * trial_.seeds) + " trainings of " + std::to_string(trial_.updates) + " updates.";
+    // The room of the longest reason: the buttons do not move when it changes.
+    float const top = ImGui::GetCursorPosY();
+    MutedWrapped(blocked.empty() ? cost.c_str() : blocked.c_str());
+    float const room = 2.F * ImGui::GetTextLineHeightWithSpacing() - (ImGui::GetCursorPosY() - top);
+    if (room > 0.F) ImGui::Dummy(ImVec2(0.F, room));
+    std::string const label = "Try it on " + editor::CountText(trial_.seeds, "seed") + "###start";
+    FormAnswer const answer = FormButtons({label.c_str(), StudioIcon::Train, blocked.empty() ? WhatItDoes : blocked.c_str(), blocked.empty()});
+    hotspots_.start = FormButtonCenter(FormAnswer::Accept);
+    hotspots_.cancel = FormButtonCenter(FormAnswer::Cancel);
+    if (answer != FormAnswer::None) CloseDialog();
+    EndDialog();
+    if (answer != FormAnswer::Accept) return false;
+    trial_.firstSeed = result_.unusedSeed;
+    return true;
+}
+
+void SeedTrialPanel::Complete(TuneContext const& context, core::PpoParameterValues const& values, std::vector<core::PpoParameter> const& offered)
+{
     if (std::find(offered.begin(), offered.end(), trial_.parameter) == offered.end() && !offered.empty())
     {
         trial_.parameter = offered.front();
         chosen_ = false;
     }
     trial_.current = values[trial_.parameter];
-    if (!chosen_)
-    {
-        trial_.tried = Suggested(trial_.parameter, trial_.current);
-        chosen_ = true;
-    }
+    if (!std::exchange(chosen_, true)) trial_.tried = Suggested(trial_.parameter, trial_.current);
     if (std::find(context.suites.begin(), context.suites.end(), trial_.suite) == context.suites.end())
         trial_.suite = context.suites.empty() ? std::string{} : context.suites.front();
-    if (!TimesSuite(context, trial_.suite)) trial_.speed = false;
-    ImVec2 const top = ImGui::GetCursorScreenPos();
-    DrawFields(context, offered);
     auto const timed = context.speedSuites.find(trial_.suite);
     trial_.suiteInterval = timed == context.speedSuites.end() ? 0 : timed->second;
-    if (DrawStart(context))
-    {
-        trial_.firstSeed = result_.unusedSeed;
-        action = SeedTrialAction::Start;
-    }
-    if (reveal_ > 0)
-    {
-        --reveal_;
-        ImGui::ScrollToRect(ImGui::GetCurrentWindow(), ImRect(top, ImGui::GetItemRectMax()), ImGuiScrollFlags_KeepVisibleEdgeY);
-    }
-    ImGui::PopID();
-    return action;
+    if (timed == context.speedSuites.end()) trial_.speed = false;
 }
 
 void SeedTrialPanel::DrawFields(TuneContext const& context, std::vector<core::PpoParameter> const& offered)
 {
-    if (!BeginSettings("trial")) return;
-    float const width = ImGui::GetFontSize() * FieldWidthInEms;
+    if (!BeginSettings("trial", DialogColumns)) return;
+    DrawSetting(offered);
+
+    SettingLabel("Value to try", "Compared with the current value.");
+    (void)TrainSettingsView::DrawValue(core::SpecOf(trial_.parameter), trial_.tried);
+    SettingState(SettingMark::None, ("now " + editor::SeedTrialValue(trial_.parameter, trial_.current)).c_str());
+
+    SettingLabel("Seeds", "Trainings per value. At least 6; more seeds show smaller differences.");
+    WholeNumber("##seeds", trial_.seeds, MostSeeds, NumberStep::One);
+    SettingState(SettingMark::None);
+
+    SettingLabel("Length", "Length of each training: enough for the current value to learn.");
+    WholeNumber("##updates", trial_.updates, MostUpdates, NumberStep::Factor);
+    SettingUnit("updates");
+    SettingState(SettingMark::None);
+
+    DrawScoring(context);
+    EndSettings();
+}
+
+void SeedTrialPanel::DrawSetting(std::vector<core::PpoParameter> const& offered)
+{
     SettingLabel("Setting", "The one thing that changes.");
-    ImGui::SetNextItemWidth(width);
     if (ImGui::BeginCombo("##setting", TrainSettingsView::Label(trial_.parameter)))
     {
         for (core::PpoParameter const parameter : offered)
         {
-            if (ImGui::Selectable((std::string(TrainSettingsView::Label(parameter)) + "##" + core::SpecOf(parameter).name).c_str(),
-                    parameter == trial_.parameter)
-                && parameter != trial_.parameter)
-            {
-                trial_.parameter = parameter;
-                chosen_ = false;
-            }
+            bool const shown = parameter == trial_.parameter;
+            std::string const label = std::string(TrainSettingsView::Label(parameter)) + "##" + core::SpecOf(parameter).name;
+            if (!ImGui::Selectable(label.c_str(), shown) || shown) continue;
+            trial_.parameter = parameter;
+            chosen_ = false;
         }
         ImGui::EndCombo();
     }
     SettingState(SettingMark::None);
+}
 
-    std::string const now = "now " + editor::SeedTrialValue(trial_.parameter, trial_.current);
-    SettingLabel("Value to try", "Compared with the current value.");
-    (void)TrainSettingsView::DrawValue(core::SpecOf(trial_.parameter), trial_.tried);
-    SettingState(SettingMark::None, now.c_str());
-
-    SettingLabel("Seeds", "Trainings per value. At least 6; more seeds show smaller differences.");
-    int seeds = static_cast<int>(trial_.seeds);
-    WholeNumber("##seeds", seeds, MostSeeds);
-    trial_.seeds = static_cast<std::size_t>(seeds);
-    SettingState(SettingMark::None);
-
-    SettingLabel("Updates", "Length of each training: enough for the current value to learn.");
-    int updates = static_cast<int>(std::min<std::uint64_t>(trial_.updates, MostUpdates));
-    WholeNumber("##updates", updates, MostUpdates);
-    trial_.updates = static_cast<std::uint64_t>(updates);
-    SettingState(SettingMark::None);
-
+void SeedTrialPanel::DrawScoring(TuneContext const& context)
+{
     if (context.suites.size() > 1)
     {
         SettingLabel("Scored on", "The evaluation suite that gives the scores. Keep the confirmation suite for the final check.");
-        ImGui::SetNextItemWidth(width);
         if (ImGui::BeginCombo("##suite", trial_.suite.c_str()))
         {
             for (std::string const& suite : context.suites)
@@ -191,39 +203,23 @@ void SeedTrialPanel::DrawFields(TuneContext const& context, std::vector<core::Pp
         }
         SettingState(SettingMark::None);
     }
-    if (TimesSuite(context, trial_.suite))
+    if (!TimesSuite(context, trial_.suite)) return;
+    SettingLabel("Compare", "How good the agent is after these updates, or how soon it first passes the suite. Give enough updates "
+                           "for most trainings to pass.");
+    if (ImGui::BeginCombo("##compare", trial_.speed ? "how soon it passes" : "score at the end"))
     {
-        SettingLabel("Compare", "How good the agent is after these updates, or how soon it first passes the suite. Give enough updates "
-                               "for most trainings to pass.");
-        ImGui::SetNextItemWidth(width);
-        if (ImGui::BeginCombo("##compare", trial_.speed ? "how soon it passes" : "score at the end"))
-        {
-            if (ImGui::Selectable("score at the end", !trial_.speed)) trial_.speed = false;
-            if (ImGui::Selectable("how soon it passes", trial_.speed)) trial_.speed = true;
-            ImGui::EndCombo();
-        }
-        SettingState(SettingMark::None);
+        if (ImGui::Selectable("score at the end", !trial_.speed)) trial_.speed = false;
+        if (ImGui::Selectable("how soon it passes", trial_.speed)) trial_.speed = true;
+        ImGui::EndCombo();
     }
-    EndSettings();
+    SettingState(SettingMark::None);
 }
 
-bool SeedTrialPanel::DrawStart(TuneContext const& context)
+std::string SeedTrialPanel::Blocked(TuneContext const& context) const
 {
-    std::string blocked;
-    if (!context.runner) blocked = "The trial is made by ppokit-run: this project trains with its own program.";
-    else if (!context.idle) blocked = "A program is running: the trial can start when it has ended.";
-    else blocked = editor::SeedTrialProblem(trial_);
-    std::string const label = "Try it on " + editor::CountText(trial_.seeds, "seed");
-    ImGui::BeginDisabled(!blocked.empty());
-    bool const clicked = AccentButton((label + "###start").c_str());
-    ImGui::EndDisabled();
-    hotspots_.start = ItemCenter();
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) open_ = false;
-    hotspots_.cancel = ItemCenter();
-    std::string const cost = std::to_string(2 * trial_.seeds) + " trainings of " + std::to_string(trial_.updates) + " updates.";
-    MutedWrapped(blocked.empty() ? cost.c_str() : blocked.c_str());
-    return clicked;
+    if (!context.runner) return "The trial is made by ppokit-run: this project trains with its own program.";
+    if (!context.idle) return "A program is running: the trial can start when it has ended.";
+    return editor::SeedTrialProblem(trial_);
 }
 
 std::optional<SeedTrialAction> SeedTrialPanel::DrawResult(TuneContext const& context, core::PpoParameterValues const& values)

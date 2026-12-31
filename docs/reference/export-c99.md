@@ -10,10 +10,10 @@ Wait for training to stop or select a snapshot that will stay unchanged during t
    order, or **Policy file** for a snapshot. A relative path starts in the project folder.
 2. Choose a destination. For a Pong demo, enter `paddle` as the file name and `pong` as the C prefix.
    The prefix uses lowercase letters, digits and underscores. Start with a letter.
-3. Optionally select **Compile and run the generated test locally**. The compiler path appears below it.
+3. Optionally select **Compile and run it here**. Its tooltip names the compiler.
    Studio looks for cc, GCC or Clang on PATH and also supports cl in a Visual Studio developer shell.
 4. Click **Check compatibility**. The same `ppokit-run export` as in a terminal checks the selected
-   policy and writes into a temporary directory. If anything fails, read the message and retry.
+   policy and writes into a temporary directory. If anything fails, read the message, open **Details** for the rest, and retry.
    **Cancel** stops the subprocess and discards the temporary output.
 5. Click **Save files** and then **Open folder**. Studio checks the three temporary files against
    their original SHA-256 digests before saving. If one changed, repeat **Check compatibility**.

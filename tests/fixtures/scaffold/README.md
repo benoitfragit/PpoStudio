@@ -1,6 +1,7 @@
 # Project generator tests
 
-The build runs `ppokit-new` once per project under `<build>/tests/scaffold/`.
+The build runs `ppokit-new` once per project under `<build>/tests/scaffold/`: one for each
+template, and `ship`, written around its own `task.json` (`--task`), whose game is empty.
 The environment and viewer tests compile those generated sources directly.
 The generated `CMakeLists.txt` is run by the `PPOKitScaffoldBuildsAlone` tests: their
 setup, `PPOKitInstalled`, builds what an incremental build left out and installs the build
@@ -20,7 +21,7 @@ Run `ctest --test-dir build -R 'Scaffold|Watchable|NextSteps' --output-on-failur
 after building. For an intentional template change, review the generated files
 first. Update the corresponding task contract if it changed. To refresh a manifest
 from a clean LF build on Linux, run the following from the repository root,
-substituting `reach`, `pong_template`, `team` or `memory` for the project name.
+substituting `reach`, `pong_template`, `team`, `memory` or `ship` for the project name.
 
 ```sh
 name=pong_template

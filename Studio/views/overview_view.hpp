@@ -7,8 +7,7 @@
  * computer has the journal of the training; "Trained" when the project came with its model but
  * without that journal; "Not trained yet" otherwise. A trained agent has three figures (BEST,
  * LATEST, the last evaluation) and, with a curriculum, the stage it stands at. A project whose
- * libraries are not built says "Not built yet" there, with the lines to copy into a terminal
- * and one Copy button.
+ * libraries are not built says "Not built yet" there, with a link to its README.md.
  *
  * Then the project: one line per part (environment, task, network, evaluation), with the fact
  * that sums it up; its name opens the page of the part.
@@ -25,6 +24,7 @@
 #pragma once
 
 #include "ppokit/editor/learning_guide.hpp"
+#include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_series.hpp"
 #include "ppokit/editor/train_start.hpp"
 #include "ppokit/eval/best_store.hpp"
@@ -48,6 +48,8 @@ struct OverviewFigure final
     std::string value;
     /** @brief What the figure means ("termination rate · update 4200", "Train resumes here"). */
     std::string note;
+    /** @brief Color of the figure: a test that passed or failed. */
+    editor::Health health = editor::Health::Unknown;
 };
 
 /** @brief Where the curriculum of the project stands, on one line. */
@@ -83,7 +85,7 @@ struct OverviewGuide final
 /** @brief One part of the project, on one line: its name opens its page. */
 struct OverviewPart final
 {
-    /** @brief Name of the page ("Task"). */
+    /** @brief Name of the page ("Environment"). */
     std::string name;
     /** @brief What sums it up ("sees 373 values, controls 4"). */
     std::string fact;
@@ -154,6 +156,9 @@ OverviewGuide GuideOf(editor::AlgorithmEntry const& algorithm, std::vector<doubl
  * @param now The current time.
  */
 std::string WhenText(std::time_t written, std::time_t now);
+
+/** @brief The same for the date of a file, seen from now. */
+std::string WhenText(std::filesystem::file_time_type written);
 
 /**
  * @brief The BEST figure: the value of the metric that ranks the BEST, and its update.

@@ -13,6 +13,8 @@
 
 #include <imgui.h>
 
+#include <array>
+
 namespace ppokit::studio {
 
 /**
@@ -39,15 +41,20 @@ inline constexpr ImVec4 FaintText{0.557F, 0.608F, 0.678F, 1.F};
 /** @brief The dot of another computer that cannot be used: away, or not the same PPOStudio. */
 inline constexpr ImVec4 UnavailableRed{0.88F, 0.42F, 0.40F, 1.F};
 /** @brief Raised surface: the hovered or selected entry of a list, a pressed button. */
-inline constexpr ImVec4 RaisedSurface{0.090F, 0.106F, 0.133F, 1.F};
-/** @brief Panel surface: the top bar, the menu, side panels. */
-inline constexpr ImVec4 PanelSurface{0.051F, 0.063F, 0.082F, 1.F};
+inline constexpr ImVec4 RaisedSurface{0.110F, 0.129F, 0.161F, 1.F};
+/** @brief Panel surface: the menu, the cards, side panels. */
+inline constexpr ImVec4 PanelSurface{0.059F, 0.071F, 0.092F, 1.F};
 /** @brief Background of the window. */
 inline constexpr ImVec4 BackgroundSurface{0.035F, 0.043F, 0.059F, 1.F};
 /** @brief One-pixel line between two areas or two sections. */
-inline constexpr ImVec4 Hairline{0.118F, 0.141F, 0.173F, 1.F};
+inline constexpr ImVec4 Hairline{0.125F, 0.149F, 0.184F, 1.F};
 /** @brief One-pixel outline of a button or a field. */
-inline constexpr ImVec4 FrameOutline{0.165F, 0.192F, 0.231F, 1.F};
+inline constexpr ImVec4 FrameOutline{0.184F, 0.216F, 0.259F, 1.F};
+
+/** @brief Colors of the curves of a plot and of the parts of a bar, in their order: the accent alone, then hues far apart. */
+inline constexpr std::array<ImVec4, 8> CurveColors{PrimaryAccent, ImVec4{0.45F, 0.74F, 0.53F, 1.F}, ImVec4{0.89F, 0.69F, 0.38F, 1.F},
+    ImVec4{0.66F, 0.56F, 0.84F, 1.F}, ImVec4{0.86F, 0.47F, 0.47F, 1.F}, ImVec4{0.40F, 0.74F, 0.76F, 1.F}, ImVec4{0.86F, 0.58F, 0.74F, 1.F},
+    ImVec4{0.74F, 0.70F, 0.55F, 1.F}};
 
 /**
  * @brief Color of a verdict: green when fine, amber when something is to watch or to fix,
@@ -62,6 +69,11 @@ void PopMonoFont();
 /** @brief One line of text in the monospace font. */
 void MonoText(char const* text, ImVec4 color);
 
+/** @brief Switches to the heading font, for a title drawn otherwise than by TitleText; closed by PopTitleFont. */
+void PushTitleFont(float scale = 1.F);
+/** @brief Closes PushTitleFont. */
+void PopTitleFont();
+
 /**
  * @brief One line of text in the heading font.
  * @param text Text, one line.
@@ -73,13 +85,14 @@ void TitleText(char const* text, float scale = 1.F);
 bool AccentButton(char const* label);
 
 /**
- * @brief One choice of a segmented control: tinted and accented when selected.
- * @param label Visible text (also the ImGui identifier).
- * @param selected True for the current choice.
- * @param tooltip Explanation on hover.
- * @return True when clicked.
+ * @brief Keeps the dialogs and the tooltips out of the right side of the window, which the game covers during a training.
+ * @details Said again in each frame: they have the whole window otherwise.
+ * @param width Width of that side, in pixels; 0 for none.
  */
-bool ToggleChip(char const* label, bool selected, char const* tooltip);
+void LeaveRightSide(float width);
+
+/** @brief Width of that side, in pixels. */
+float RightSideTaken();
 
 /**
  * @brief Wrapped tooltip on the last item, with a short hover delay by default.
@@ -95,6 +108,9 @@ void ItemTooltip(char const* text,
  * @param help The explanation; nullptr draws the mark only, for a caller with a richer tooltip.
  */
 void HelpMark(char const* help);
+
+/** @brief One line of faint text: a caption, a unit. */
+void FaintLine(char const* text);
 
 /** @brief Muted wrapped text. */
 void MutedWrapped(char const* text);

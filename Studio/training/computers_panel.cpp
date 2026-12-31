@@ -6,7 +6,11 @@
  */
 #include "computers_panel.hpp"
 
+#include "card.hpp"
+#include "form_panel.hpp"
 #include "launch_settings.hpp"
+#include "step_field.hpp"
+#include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -23,16 +27,15 @@ namespace ppokit::studio {
 namespace {
 
 constexpr char AddWindow[] = "Add a computer";
-constexpr float AddWindowWidthInEms = 30.F;
-constexpr float CodeWidthInEms = 15.F;
-constexpr float DetailColumnInEms = 8.F;
-constexpr float NameWidthInEms = 12.F;
-constexpr float ThreadsWidthInEms = 7.F;
-constexpr float AdviceWidthInEms = 28.F;
+/** @brief The dialogs of one computer are named after it: their identifiers do not change with the name. */
+constexpr char DetailsWindow[] = "###computer-details";
+constexpr char RemovalWindow[] = "###computer-removal";
+/** @brief Columns of the dialogs. */
+constexpr SettingsColumns DialogColumns{7.5F, 15.F};
 constexpr float DotInEms = 0.55F;
-/** @brief Widths of the columns of a row: name, threads, part of the work, switch, details. */
-constexpr float RowColumnsInEms[] = {11.F, 6.F, 4.F, 4.F, 4.5F};
-constexpr int MostThreads = 65535;
+/** @brief Room of the name of a computer before its state, in font sizes. */
+constexpr float NameWidthInEms = 9.F;
+constexpr double MostThreads = 65535.;
 
 /** @brief The dot of a computer, then its name: what the color means is their tooltip. */
 void NameWithDot(editor::ComputerDot dot, std::string const& name, std::string const& meaning)
@@ -51,12 +54,17 @@ void NameWithDot(editor::ComputerDot dot, std::string const& name, std::string c
     ItemTooltip(meaning.c_str());
 }
 
-/** @brief Name of a detail, then the cursor in the column of the values. */
-void Detail(char const* label)
+/** @brief The first words of what is said of a computer, "Not there" for one that is off: why and what to do are in their tooltip. */
+std::string FirstWords(std::string const& text)
 {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "%s", label);
-    ImGui::SameLine(ImGui::GetCursorStartPos().x + ImGui::GetFontSize() * DetailColumnInEms);
+    return text.substr(0, text.find_first_of(":\n"));
+}
+
+/** @brief One more row under a computer: no name, the cursor where the values are. */
+void NextLine()
+{
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(ImGui::TableGetColumnCount() == 1 ? 0 : 1);
 }
 
 std::string ThreadsText(std::size_t threads)
@@ -104,12 +112,10 @@ void ComputersPanel::TakeAnswers()
         {
             added_ = answer->done;
             addProblem_ = answer->done ? std::string() : answer->text;
-            // The new row is what says that it worked.
-            if (answer->done) shown_ = true;
             continue;
         }
         problem_ = answer->done ? std::string() : answer->text;
-        // "PC-Salon: 0.31 ms round trip, ...": its row already says which computer it is.
+        // "PC-Salon: 0.31 ms round trip, ...": its dialog already says which computer it is.
         std::size_t const measured = answer->text.find(": ");
         if (verb == "test" && answer->done) measure_ = measured == std::string::npos ? answer->text : answer->text.substr(measured + 2);
     }
@@ -125,160 +131,162 @@ bool ComputersPanel::Draw(ComputersContext const& context)
     hotspots_ = Hotspots{};
     if (!session_.Available()) return false;
     ImGui::PushID("computers");
-    bool const enabled = session_.OthersEnabled();
+    (void)session_.OthersEnabled(); // Reads the list again while no program watches them.
     std::vector<editor::Computer> const others = session_.Seen().Added();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Computers");
-    HelpMark("Other computers of your network can play a part of the episodes. The learning, the project and the agents stay on this one.");
-    ImGui::SameLine(ImGui::GetFontSize() * LaunchValueColumnInEms);
-    ImGui::TextUnformatted(session_.Seen().Summary().c_str());
-    ImGui::SameLine();
+    watching_ = watching_ || !others.empty();
     bool agreed = false;
-    bool asked = false;
-    bool const shown = !others.empty() && shown_.value_or(enabled);
-    if (others.empty())
+    if (BeginSettings("lines", LaunchColumns))
     {
-        asked = ImGui::Button("Add computer...");
-        hotspots_.add = ItemCenter();
-        ItemTooltip("Let another computer help this one.");
+        agreed = DrawLines(context, others);
+        EndSettings();
     }
-    else
-    {
-        if (ImGui::TextLink(shown ? "Hide###fold" : "Show###fold")) shown_ = !shown;
-        hotspots_.fold = ItemCenter();
-    }
-    if (shown)
-    {
-        watching_ = true;
-        ImGui::Indent();
-        agreed = DrawOpened(context, others);
-        asked = ImGui::Button("Add computer...");
-        hotspots_.add = ItemCenter();
-        ImGui::Unindent();
-    }
-    if (asked)
-    {
-        code_.fill('\0');
-        addProblem_.clear();
-        added_ = false;
-        notShown_ = false;
-        codeFocus_ = true;
-        ImGui::OpenPopup(AddWindow);
-    }
+    DrawDetails(others);
+    DrawRemoval(others);
     DrawAddWindow();
+    opening_ = Dialog::None;
     ImGui::PopID();
     return agreed;
 }
 
-bool ComputersPanel::DrawOpened(ComputersContext const& context, std::vector<editor::Computer> const& others)
+bool ComputersPanel::DrawLines(ComputersContext const& context, std::vector<editor::Computer> const& others)
 {
-    if (!session_.Seen().problem.empty())
-        StatusLine(editor::Health::Watch, "The other computers cannot be seen.", session_.Seen().problem.c_str());
-    DrawRows(context, others);
-    if (!problem_.empty()) StatusLine(editor::Health::Watch, "Nothing was changed.", problem_.c_str());
-    return DrawPromise(context, others);
-}
-
-void ComputersPanel::DrawRows(ComputersContext const& context, std::vector<editor::Computer> const& others)
-{
-    auto const table = [](char const* id) {
-        if (!ImGui::BeginTable(id, static_cast<int>(std::size(RowColumnsInEms)), ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) return false;
-        for (float const width : RowColumnsInEms) ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, width * ImGui::GetFontSize());
-        return true;
-    };
-    if (table("here"))
-    {
-        ImGui::TableNextColumn();
-        NameWithDot(editor::ComputerDot::Green, "This computer", "It plays its part of the episodes, and does all the learning.");
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        static std::string const threads = ThreadsText(std::thread::hardware_concurrency()); // Once: the system reads a file.
-        ImGui::TextColored(MutedText, "%s", threads.c_str());
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(PartOf({}).c_str());
-        ImGui::EndTable();
-    }
+    SettingLabel("Computers", "Other computers of your network can play a part of the episodes. The learning, the project and the agents stay on "
+                              "this one.");
+    DrawHere(others.empty());
     for (std::size_t position = 0; position < others.size(); ++position)
     {
         editor::Computer const& computer = others[position];
         ImGui::PushID(computer.id.c_str());
-        // A table for each row: the details open under theirs at the whole width.
-        if (table("row"))
-        {
-            bool const helps = std::find(context.helping.begin(), context.helping.end(), computer.id) != context.helping.end();
-            DrawRow(computer, position, helps || session_.Estimating());
-            ImGui::EndTable();
-        }
-        if (computer.enabled && !computer.advice.empty())
-        {
-            ImGui::Indent();
-            // Its own lines: the window of the launch settings does not grow with a sentence.
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * AdviceWidthInEms);
-            ImGui::TextColored(MutedText, "%s", computer.advice.c_str());
-            ImGui::PopTextWrapPos();
-            ImGui::Unindent();
-        }
-        if (opened_ == computer.id) DrawDetails(computer);
+        NextLine();
+        bool const helps = std::find(context.helping.begin(), context.helping.end(), computer.id) != context.helping.end();
+        DrawLine(computer, position, helps || session_.Estimating());
         ImGui::PopID();
     }
+    bool agreed = false;
+    if (!others.empty())
+    {
+        NextLine();
+        if (!session_.Seen().problem.empty())
+            StatusLine(editor::Health::Watch, "The other computers cannot be seen.", session_.Seen().problem.c_str());
+        if (!problem_.empty()) StatusLine(editor::Health::Watch, "Nothing was changed.", problem_.c_str());
+        agreed = DrawPromise(context, others);
+    }
+    NextLine();
+    if (IconLabelButton(AddWindow, StudioIcon::New, "Let another computer help this one.")) opening_ = Dialog::Add;
+    hotspots_.add = ItemCenter();
+    return agreed;
 }
 
-void ComputersPanel::DrawRow(editor::Computer const& computer, std::size_t position, bool helpsHere)
+void ComputersPanel::DrawHere(bool alone)
 {
-    ImGui::TableNextColumn();
-    if (!computer.enabled) NameWithDot(editor::ComputerDot::Grey, computer.name, "Not used by the trainings.");
-    else if (helpsHere && computer.state == editor::ComputerState::Busy) NameWithDot(editor::ComputerDot::Green, computer.name, "It is helping you now.");
-    else NameWithDot(computer.Dot(), computer.name, computer.StateText());
-    ImGui::TableNextColumn();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "%s", ThreadsText(computer.UsedThreads()).c_str());
-    ImGui::TableNextColumn();
-    ImGui::AlignTextToFramePadding();
-    if (std::string const part = computer.enabled ? PartOf(computer.id) : std::string(); !part.empty())
+    // Under the boxes of the others there is none: this computer always plays.
+    if (!alone)
     {
-        ImGui::TextUnformatted(part.c_str());
-        ItemTooltip("Its part of the episodes.");
+        ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
+        ImGui::SameLine();
     }
-    ImGui::TableNextColumn();
+    float const left = ImGui::GetCursorPosX();
+    NameWithDot(editor::ComputerDot::Green, "This computer", "It plays its part of the episodes, and does all the learning.");
+    if (alone) return;
+    ImGui::SameLine(left + ImGui::GetFontSize() * NameWidthInEms);
+    ImGui::AlignTextToFramePadding();
+    static std::string const threads = ThreadsText(std::thread::hardware_concurrency()); // Once: the system reads a file.
+    std::string const part = PartOf({});
+    FaintLine((threads + (part.empty() ? part : ", " + part)).c_str());
+}
+
+void ComputersPanel::DrawLine(editor::Computer const& computer, std::size_t position, bool helpsHere)
+{
     bool enabled = computer.enabled;
-    if (ImGui::Checkbox("Use", &enabled))
+    if (ImGui::Checkbox("##use", &enabled))
     {
         session_.Request({enabled ? "enable" : "disable", computer.id});
         if (enabled && session_.Estimated() && !session_.Estimated()->Counts(computer.id)) ++estimateRound_;
     }
     if (position == 0) hotspots_.use = ItemCenter();
     ItemTooltip("Unchecked, this computer is left alone. It stays in the list.");
-    ImGui::TableNextColumn();
+    ImGui::SameLine();
+    float const left = ImGui::GetCursorPosX();
+    bool const helping = helpsHere && computer.state == editor::ComputerState::Busy;
+    if (!computer.enabled) NameWithDot(editor::ComputerDot::Grey, computer.name, "Not used by the trainings.");
+    else if (helping) NameWithDot(editor::ComputerDot::Green, computer.name, "It is helping you now.");
+    else NameWithDot(computer.Dot(), computer.name, computer.StateText());
+    ContinueLine(ImGui::GetFontSize());
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), left + ImGui::GetFontSize() * NameWidthInEms));
     ImGui::AlignTextToFramePadding();
-    bool const open = opened_ == computer.id;
-    if (ImGui::TextLink(open ? "Close###details" : "Details###details"))
+    std::string state = ThreadsText(computer.UsedThreads());
+    if (!computer.enabled) state = "not used";
+    else if (!Answers(computer)) state = FirstWords(computer.StateText());
+    else if (std::string const part = PartOf(computer.id); !part.empty()) state += ", " + part;
+    float const room = ImGui::GetContentRegionAvail().x;
+    bool const whole = ImGui::CalcTextSize(state.c_str()).x <= room;
+    TrimmedText(state.c_str(), room, FaintText);
+    if (whole && computer.enabled) ItemTooltip(computer.StateText().c_str());
+    SettingState(SettingMark::None);
+    if (IconButton("details", StudioIcon::Edit, "Its name, its threads, its connection"))
     {
-        opened_ = open ? std::string() : computer.id;
+        opening_ = Dialog::Details;
+        chosen_ = computer.id;
         std::snprintf(name_.data(), name_.size(), "%s", computer.name.c_str());
         threads_ = static_cast<int>(computer.threads);
-        removing_ = false;
         measure_.clear();
         problem_.clear();
     }
     if (position == 0) hotspots_.details = ItemCenter();
+    ImGui::SameLine(0.F, 0.F);
+    if (IconButton("remove", StudioIcon::Remove, "Remove it from the list"))
+    {
+        opening_ = Dialog::Removal;
+        chosen_ = computer.id;
+    }
+    if (position == 0) hotspots_.remove = ItemCenter();
 }
 
-void ComputersPanel::DrawDetails(editor::Computer const& computer)
+void ComputersPanel::DrawDetails(std::vector<editor::Computer> const& others)
 {
-    ImGui::Indent();
-    ImGui::BeginGroup();
-    Detail("Name");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * NameWidthInEms);
-    bool const entered = ImGui::InputText("##name", name_.data(), name_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-    ImGui::SameLine();
-    bool const renamed = name_[0] != '\0' && computer.name != name_.data();
-    ImGui::BeginDisabled(!renamed);
-    bool const rename = ImGui::Button("Rename") || (entered && renamed);
-    ImGui::EndDisabled();
-    if (rename) session_.Request({"rename", computer.id, name_.data()});
-    DrawThreads(computer);
-    Detail("Connection");
+    if (opening_ == Dialog::Details) OpenDialog(DetailsWindow);
+    auto const computer = std::find_if(others.begin(), others.end(), [&](editor::Computer const& other) { return other.id == chosen_; });
+    bool const there = computer != others.end();
+    if (!BeginDialog(((there ? computer->name : std::string()) + DetailsWindow).c_str())) return;
+    if (there && BeginSettings("details", DialogColumns))
+    {
+        SettingLabel("Name", nullptr);
+        ImGui::InputText("##name", name_.data(), name_.size());
+        SettingState(SettingMark::None);
+        DrawThreads(*computer);
+        DrawConnection(*computer);
+        EndSettings();
+    }
+    FormAnswer const answer = FormButtons({"Save", StudioIcon::Save, nullptr, name_[0] != '\0'});
+    if (there && answer == FormAnswer::Accept)
+    {
+        if (computer->name != name_.data()) session_.Request({"rename", computer->id, name_.data()});
+        if (static_cast<int>(computer->threads) != threads_) session_.Request({"threads", computer->id, threads_ == 0 ? "all" : std::to_string(threads_)});
+    }
+    if (!there || answer != FormAnswer::None) CloseDialog();
+    EndDialog();
+}
+
+void ComputersPanel::DrawThreads(editor::Computer const& computer)
+{
+    SettingLabel("Threads", "Uncheck All to keep a part of that computer for the person who uses it.");
+    float const left = ImGui::GetCursorPosX();
+    bool all = threads_ == 0;
+    if (ImGui::Checkbox("All", &all)) threads_ = all ? 0 : static_cast<int>(std::max<std::size_t>(1, computer.offeredThreads / 2));
+    if (!all)
+    {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(left + SettingFieldWidth() - ImGui::GetCursorPosX());
+        double threads = std::max(1, threads_);
+        StepField("##threads", threads, {1., computer.offeredThreads == 0 ? MostThreads : static_cast<double>(computer.offeredThreads), NumberStep::One, true});
+        threads_ = static_cast<int>(threads);
+    }
+    SettingState(SettingMark::None);
+}
+
+void ComputersPanel::DrawConnection(editor::Computer const& computer)
+{
+    SettingLabel("Connection", "How fast this computer and that one talk to each other.");
     std::vector<std::string> const* const requested = session_.Requested();
     bool const testing = requested != nullptr && requested->front() == "test";
     ImGui::BeginDisabled(testing || !Answers(computer));
@@ -288,61 +296,28 @@ void ComputersPanel::DrawDetails(editor::Computer const& computer)
         session_.Request({"test", computer.id});
     }
     ImGui::EndDisabled();
-    ItemTooltip("Measures how fast this computer and that one talk to each other.");
-    if (!measure_.empty())
-    {
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", measure_.c_str());
-    }
-    if (!computer.address.empty())
-    {
-        Detail("Address");
-        ImGui::TextUnformatted(computer.address.c_str());
-        ImGui::SameLine();
-        ImGui::TextColored(MutedText, "PPOStudio %s (%s)", computer.version.c_str(), computer.variant.c_str());
-    }
-    DrawRemoval(computer);
-    ImGui::EndGroup();
-    ImGui::Unindent();
-}
-
-void ComputersPanel::DrawThreads(editor::Computer const& computer)
-{
-    Detail("Threads");
-    bool all = threads_ == 0;
-    bool changed = ImGui::Checkbox("All", &all);
-    ItemTooltip("Uncheck it to keep a part of that computer for the person who uses it.");
-    if (changed) threads_ = all ? 0 : static_cast<int>(std::max<std::size_t>(1, computer.offeredThreads / 2));
-    if (threads_ != 0)
-    {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * ThreadsWidthInEms);
-        ImGui::InputInt("##threads", &threads_);
-        threads_ = std::clamp(threads_, 1, computer.offeredThreads == 0 ? MostThreads : static_cast<int>(computer.offeredThreads));
-        // Sent once the number is typed, or a button released: not at each digit.
-        changed = changed || ImGui::IsItemDeactivatedAfterEdit();
-    }
-    if (changed) session_.Request({"threads", computer.id, threads_ == 0 ? "all" : std::to_string(threads_)});
-}
-
-void ComputersPanel::DrawRemoval(editor::Computer const& computer)
-{
-    if (!removing_)
-    {
-        removing_ = ImGui::Button("Remove...");
-        hotspots_.remove = ItemCenter();
-        return;
-    }
+    if (!measure_.empty()) MutedWrapped(measure_.c_str());
+    SettingState(SettingMark::None);
+    if (computer.address.empty()) return;
+    SettingLabel("Address", nullptr);
     ImGui::AlignTextToFramePadding();
-    ImGui::Text("Remove %s? Its code is needed to add it again.", computer.name.c_str());
-    if (ImGui::Button("Remove"))
-    {
-        session_.Request({"remove", computer.id});
-        opened_.clear();
-    }
-    hotspots_.confirmRemove = ItemCenter();
-    ImGui::SameLine();
-    if (ImGui::Button("Keep")) removing_ = false;
+    ImGui::TextUnformatted(computer.address.c_str());
+    MutedWrapped(("PPOStudio " + computer.version + " (" + computer.variant + ")").c_str());
+    SettingState(SettingMark::None);
+}
+
+void ComputersPanel::DrawRemoval(std::vector<editor::Computer> const& others)
+{
+    if (opening_ == Dialog::Removal) OpenDialog(RemovalWindow);
+    auto const computer = std::find_if(others.begin(), others.end(), [&](editor::Computer const& other) { return other.id == chosen_; });
+    bool const there = computer != others.end();
+    if (!BeginDialog(((there ? "Remove " + computer->name + "?" : std::string()) + RemovalWindow).c_str())) return;
+    ImGui::TextWrapped("Its code is needed to add it again.");
+    FormAnswer const answer = FormButtons({"Remove", StudioIcon::Remove});
+    hotspots_.confirmRemove = FormButtonCenter(FormAnswer::Accept);
+    if (there && answer == FormAnswer::Accept) session_.Request({"remove", chosen_});
+    if (!there || answer != FormAnswer::None) CloseDialog();
+    EndDialog();
 }
 
 std::string ComputersPanel::PartOf(std::string const& id) const
@@ -441,44 +416,43 @@ void ComputersPanel::AskToAdd()
 
 void ComputersPanel::DrawAddWindow()
 {
-    float const em = ImGui::GetFontSize();
-    float const width = std::min(em * AddWindowWidthInEms, ImGui::GetMainViewport()->WorkSize.x * 0.9F);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.F), ImVec2(width, ImGui::GetMainViewport()->WorkSize.y * 0.9F));
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
-    if (!ImGui::BeginPopupModal(AddWindow, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (opening_ == Dialog::Add)
+    {
+        code_.fill('\0');
+        addProblem_.clear();
+        added_ = false;
+        notShown_ = false;
+        codeFocus_ = true;
+        OpenDialog(AddWindow);
+    }
+    if (!BeginDialog(AddWindow)) return;
     watching_ = true;
     ImGui::TextWrapped("On the other computer, install PPOStudio too and start ppokit-worker. Type the code it shows.");
     ImGui::Spacing();
     DrawFound();
     ImGui::Spacing();
     bool const adding = session_.Requested() != nullptr && session_.Requested()->front() == "add";
-    ImGui::BeginDisabled(adding);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Code");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(em * CodeWidthInEms);
-    if (std::exchange(codeFocus_, false)) ImGui::SetKeyboardFocusHere();
-    bool const entered = ImGui::InputTextWithHint("##code", "XXXX-XXXX-XXXX-XXXX", code_.data(), code_.size(),
-        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsUppercase);
-    ImGui::SameLine();
-    bool const clicked = AccentButton("Add");
-    hotspots_.confirmAdd = ItemCenter();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    bool const cancelled = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-    if ((entered || clicked) && !adding) AskToAdd();
+    if (BeginSettings("code", DialogColumns))
+    {
+        SettingLabel("Code", nullptr);
+        ImGui::BeginDisabled(adding);
+        if (std::exchange(codeFocus_, false)) ImGui::SetKeyboardFocusHere();
+        ImGui::InputTextWithHint("##code", "XXXX-XXXX-XXXX-XXXX", code_.data(), code_.size(), ImGuiInputTextFlags_CharsUppercase);
+        ImGui::EndDisabled();
+        SettingState(SettingMark::None);
+        EndSettings();
+    }
     if (adding) ImGui::TextColored(MutedText, "Asking the other computer...");
     if (!addProblem_.empty()) StatusLine(editor::Health::Watch, "Not added.", addProblem_.c_str());
-    ImGui::Spacing();
-    if (ImGui::TextLink("It does not appear")) notShown_ = !notShown_;
+    FoldLine("It does not appear", nullptr, notShown_);
     hotspots_.notShown = ItemCenter();
     if (notShown_) DrawNotShown();
-    if (added_ || cancelled)
-    {
-        if (cancelled && adding) session_.CancelRequests();
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
+    FormAnswer const answer = FormButtons({"Add", StudioIcon::New, nullptr, !adding});
+    hotspots_.confirmAdd = FormButtonCenter(FormAnswer::Accept);
+    if (answer == FormAnswer::Accept) AskToAdd();
+    if (answer == FormAnswer::Cancel && adding) session_.CancelRequests();
+    if (added_ || answer == FormAnswer::Cancel) CloseDialog();
+    EndDialog();
 }
 
 void ComputersPanel::DrawFound()

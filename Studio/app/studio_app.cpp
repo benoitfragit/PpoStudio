@@ -6,6 +6,7 @@
  */
 #include "studio_app.hpp"
 
+#include "form_panel.hpp"
 #include "page_keys.hpp"
 #include "studio_theme.hpp"
 
@@ -24,8 +25,6 @@ namespace {
 
 /** @brief Identifier of the question asked before leaving with unsaved changes; its title comes before it. */
 constexpr char UnsavedPopup[] = "###unsaved-changes";
-/** @brief Widest line of that question, in font sizes. */
-constexpr float QuestionWidthInEms = 34.F;
 
 } // namespace
 
@@ -56,25 +55,31 @@ bool StudioApp::OpenProject(std::filesystem::path const& folder)
     return true;
 }
 
-bool StudioApp::CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum)
+bool StudioApp::CreateProject(TemplateProject const& asked)
 {
-    return CreateProject(name, parent, enableCurriculum, tools::DefaultProjectTemplate);
+    return OpenWritten([&asked] { return tools::WriteNewProject(asked.name, asked.parent, false, asked.projectTemplate); });
 }
 
-bool StudioApp::CreateProject(std::string const& name, std::filesystem::path const& parent, bool enableCurriculum,
-    std::string const& projectTemplate)
+bool StudioApp::CreateProject(GuidedProject const& asked)
+{
+    return OpenWritten([&asked] { return tools::WriteTaskProject(asked.name, asked.parent, asked.task); });
+}
+
+bool StudioApp::OpenWritten(std::function<std::filesystem::path()> const& write)
 {
     std::filesystem::path folder;
     try
     {
-        folder = tools::WriteNewProject(name, parent, enableCurriculum, projectTemplate);
+        folder = write();
     }
     catch (std::exception const& error)
     {
         start_.ShowError(error.what());
         return false;
     }
-    return OpenProject(folder);
+    if (!OpenProject(folder)) return false;
+    start_.Created();
+    return true;
 }
 
 bool StudioApp::StartDemo()
@@ -154,22 +159,8 @@ void StudioApp::Draw()
     {
         start_.Draw();
         CloseMenuOnEscape();
-        if (std::optional<StartChoice> const choice = start_.TakeChoice())
-        {
-            if (choice->kind == StartChoice::Kind::Open)
-            {
-                OpenProject(choice->folder);
-            }
-            else if (choice->kind == StartChoice::Kind::Demo)
-            {
-                StartDemo();
-            }
-            else if (CreateProject(choice->name, choice->folder, choice->enableCurriculum, choice->projectTemplate))
-            {
-                // A project that could not be written or opened leaves the form as it was, with the reason.
-                start_.CloseCreateForm();
-            }
-        }
+        // A project that could not be written or opened leaves its form as it was, with the reason.
+        if (std::optional<StartChoice> const choice = start_.TakeChoice()) std::visit([this](auto const& asked) { Do(asked); }, *choice);
         return;
     }
     if (desktopPosition_) project_->SetDesktopPosition(*desktopPosition_);
@@ -214,52 +205,20 @@ void StudioApp::DrawUnsavedQuestion()
     }
     // The title says what is at stake; the identifier after ### stays the same whatever the title.
     ProjectWindow::LeaveQuestion const question = project_->UnsavedQuestion();
-    std::string const popup = question.title + UnsavedPopup;
-    if (!ImGui::IsPopupOpen(popup.c_str()))
-    {
-        ImGui::OpenPopup(popup.c_str());
-    }
-    if (!ImGui::BeginPopupModal(popup.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize))
-    {
-        return;
-    }
-    ImGui::PushTextWrapPos(ImGui::GetFontSize() * QuestionWidthInEms);
-    for (std::string const& line : question.lines)
-    {
-        ImGui::TextUnformatted(line.c_str());
-    }
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
+    std::string const title = question.title + UnsavedPopup;
+    if (!ImGui::IsPopupOpen(title.c_str())) OpenDialog(title.c_str());
+    if (!BeginDialog(title.c_str())) return;
+    for (std::string const& line : question.lines) ImGui::TextWrapped("%s", line.c_str());
+    FormAnswer const answer = FormButtons({"Save", StudioIcon::Save, "Save the changed project files, then continue."},
+        {"Discard", "Leave without writing the changes."});
     bool const quitting = pending_ == Pending::Quit;
-    bool done = false;
-    bool leave = false;
-    if (ImGui::Button("Cancel") || CancelPressed())
+    bool const leave = answer == FormAnswer::Accept ? project_->SaveAll() : answer == FormAnswer::Other;
+    if (answer != FormAnswer::None)
     {
-        done = true;
-    }
-    ItemTooltip("Stay in the project: nothing is saved, nothing is lost.");
-    ImGui::SameLine();
-    if (ImGui::Button("Discard"))
-    {
-        done = true;
-        leave = true;
-    }
-    ItemTooltip("Leave without writing the changes.");
-    ImGui::SameLine();
-    bool const save = AccentButton("Save");
-    ImGui::SetItemDefaultFocus();
-    if (save || (!done && AnswerPressed()))
-    {
-        done = true;
-        leave = project_->SaveAll();
-    }
-    ItemTooltip("Save the changed project files, then continue.");
-    if (done)
-    {
-        ImGui::CloseCurrentPopup();
+        CloseDialog();
         pending_ = Pending::None;
     }
-    ImGui::EndPopup();
+    EndDialog();
     if (leave)
     {
         FinishClose(quitting ? Pending::Quit : Pending::Back);

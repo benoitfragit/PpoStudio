@@ -62,8 +62,6 @@ void WatchedLines()
             && bureau.StateText() == "It has another version of PPOStudio.\nInstall 2.9.0 there.",
         "the meaning of a dot comes with what to do: " + bureau.StateText());
     Check(seen->Added().size() == 2, "one that was not added is not in the list");
-    Check(seen->Summary() == "This computer and PC-Salon", "only the computers used are named: " + seen->Summary());
-    Check(editor::ComputersSeen{}.Summary() == "This computer", "alone");
     Check(editor::ParseComputersSeen(R"({"schema":"ppokit.computers/1","event":"state","computers":[{"state":"sleeping","added":7}]})")
                 ->computers[0].Dot() == ComputerDot::Grey,
         "a state that is not known, and a value of another type, do not stop the reading");

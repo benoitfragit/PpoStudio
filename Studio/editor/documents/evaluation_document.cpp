@@ -150,6 +150,16 @@ bool IsRateMetric(std::string_view metric) noexcept
         && (metric[metric.size() - Suffix.size() - 1] == '_' || metric[metric.size() - Suffix.size() - 1] == '.');
 }
 
+std::string_view BuiltInMetricTitle(std::string_view metric) noexcept
+{
+    // An episode that ends before the time limit counts as a success, a lost one too: its share is not called one.
+    if (metric == "success_rate") return "Termination rate";
+    if (metric == "truncation_rate") return "Truncation rate";
+    if (metric == "mean_length") return "Mean episode length";
+    if (metric == "mean_return") return "Return per episode";
+    return {};
+}
+
 std::vector<std::uint32_t> EditableSuite::Seeds() const
 {
     if (!seedList.empty())
@@ -375,6 +385,16 @@ std::vector<std::filesystem::path> EvaluationDocument::FilesToSave() const
             files[index] = name + "_" + std::to_string(number) + ".json";
     }
     return files;
+}
+
+bool EvaluationDocument::SharesItsFile(std::size_t suite) const
+{
+    EditableSuite const& own = suites_.at(suite);
+    return std::any_of(suites_.begin(), suites_.end(), [&own](EditableSuite const& other) {
+        if (&other == &own || WithoutCase(other.name) != WithoutCase(own.name)) return false;
+        // Two suites that stay in their files may keep such names.
+        return other.name == own.name || !KeepsItsFile(other) || !KeepsItsFile(own);
+    });
 }
 
 bool EvaluationDocument::Save(std::string& error)

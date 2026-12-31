@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief Implementation of the "Find good settings" section (tune_panel.hpp).
+ * @brief Implementation of "Find good settings" (tune_panel.hpp).
  */
 #include "tune_panel.hpp"
 
+#include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/seed_trial.hpp"
 #include "ppokit/editor/settings_layout.hpp"
 
 #include <nlohmann/json.hpp>
@@ -28,8 +30,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-/** @brief Width of the progress bar of a search, in font sizes. */
-constexpr float ProgressBarWidthInEms = 16.F;
+/** @brief Longest progress bar of a search or of a trial, in font sizes. */
+constexpr float ProgressBarWidthInEms = 28.F;
 /** @brief Characters of the last console line shown under the progress. */
 constexpr std::size_t ConsoleLineCapacity = 110;
 /** @brief Significant digits of a margin in a sentence. */
@@ -255,7 +257,7 @@ TuneModel BuildTuneModel(editor::TuneDocument const& document, bool searching, T
     {
         for (std::uint64_t const updates : document.rungUpdates)
         {
-            model.columns.push_back("@" + std::to_string(updates) + " upd");
+            model.columns.push_back(editor::CountText(updates, "update"));
         }
         for (editor::TuneEntry const& entry : document.candidates)
         {
@@ -307,6 +309,35 @@ std::string DescribeTuneProgress(editor::TuneProgress const& progress)
         + std::to_string(std::min(progress.done + 1, progress.total)) + " of " + std::to_string(progress.total) + ".";
 }
 
+ToolProgress ReadToolProgress(TuneContext const& context)
+{
+    static std::vector<std::string> const nothing;
+    std::vector<std::string> const& console = context.console != nullptr ? *context.console : nothing;
+    if (context.tryingChange)
+    {
+        editor::SeedTrialProgress const trial = editor::ParseSeedTrialProgress(console);
+        if (trial.total == 0) return {"Trying: the program is starting.", 0.F};
+        return {"Trying: " + std::to_string(trial.done) + " of " + std::to_string(trial.total) + " trainings done.",
+            static_cast<float>(trial.done) / static_cast<float>(trial.total)};
+    }
+    editor::TuneProgress const search = editor::ParseTuneProgress(console);
+    return {DescribeTuneProgress(search), static_cast<float>(search.Fraction())};
+}
+
+void DrawToolProgress(TuneContext const& context)
+{
+    ToolProgress const progress = ReadToolProgress(context);
+    ImGui::BeginGroup();
+    StatusLine(editor::Health::Good, progress.text.c_str());
+    ThinBar(progress.fraction, std::min(ImGui::GetFontSize() * ProgressBarWidthInEms, ImGui::GetContentRegionAvail().x));
+    ImGui::EndGroup();
+    ItemTooltip("Stop, in the top bar, ends it. Your settings stay as they are.");
+    // Its line is there before the program says anything: what is under it does not move.
+    std::string const last = context.console != nullptr && !context.console->empty()
+        ? editor::ShortenText(context.console->back(), ConsoleLineCapacity) : std::string(" ");
+    MonoText(last.c_str(), FaintText);
+}
+
 TunePanel::TunePanel(fs::path checkpoints) : checkpoints_(std::move(checkpoints)) {}
 
 void TunePanel::ReadWhenChanged(bool searching)
@@ -328,104 +359,63 @@ void TunePanel::ReadWhenChanged(bool searching)
     model_ = BuildTuneModel(document_, searching, verdict_);
 }
 
+float TunePanel::ButtonWidth()
+{
+    return IconLabelButtonWidth(SearchLabel);
+}
+
+bool TunePanel::DrawButton(TuneContext const& context)
+{
+    hotspots_ = Hotspots{};
+    if (context.searching || context.tryingChange) return false;
+    char const* blocked = nullptr;
+    if (!context.runner) blocked = "The search is made by ppokit-run: this project trains with its own program.";
+    else if (!context.hasSuite) blocked = "Add an evaluation suite first (Evaluation page): it is what ranks the candidates.";
+    else if (!context.idle) blocked = "A program is running: the search can start when it has ended.";
+    bool const clicked = IconLabelButton(SearchLabel, StudioIcon::Search, blocked != nullptr ? blocked : WhatItDoes, blocked == nullptr);
+    hotspots_.search = ItemCenter();
+    return clicked;
+}
+
 std::optional<TuneAction> TunePanel::Draw(TuneContext const& context)
 {
     ReadWhenChanged(context.searching);
-    hotspots_ = Hotspots{};
-    std::optional<TuneAction> action;
-    // At rest the button says it all; a title only opens what a search left or does.
-    bool const atRest = !context.searching && model_.state == TuneModel::State::NotSearched;
-    if (!atRest) SectionHeader("Find good settings");
     if (context.searching)
     {
-        DrawProgress(context);
+        DrawToolProgress(context);
+    }
+    else if (model_.state == TuneModel::State::NotSearched)
+    {
+        return std::nullopt;
     }
     else
     {
         bool const fine = model_.state == TuneModel::State::WinnerReady || model_.state == TuneModel::State::CurrentWon
             || model_.state == TuneModel::State::NoClearWinner;
-        if (!atRest)
-        {
-            StatusLine(fine ? editor::Health::Good : editor::Health::Watch, model_.headline.c_str(), model_.detail.c_str());
-        }
+        StatusLine(fine ? editor::Health::Good : editor::Health::Watch, model_.headline.c_str(), model_.detail.c_str());
     }
-    if (DrawWinner(context))
-    {
-        action = TuneAction::Apply;
-    }
-    if (DrawSearchButton(context))
-    {
-        action = TuneAction::Search;
-    }
+    bool const apply = DrawWinner(context);
     DrawLeaderboard();
+    DrawSeeds();
+    return apply ? std::optional<TuneAction>(TuneAction::Apply) : std::nullopt;
+}
+
+void TunePanel::DrawSeeds()
+{
     if (model_.inconsistentSeedSummary)
     {
         MutedWrapped("Cannot compare scores by seed: inconsistent summary.");
+        return;
     }
-    else if (!model_.seedComparison.empty())
-    {
-        char const* label = !expandedChallenger_.empty() ? "Hide scores by seed###tune_seed_comparison"
-                                                        : "Compare scores by seed###tune_seed_comparison";
-        if (ImGui::TextLink(label))
-        {
-            expandedChallenger_ = expandedChallenger_.empty() ? document_.challenger : std::string{};
-        }
-        hotspots_.compare = ItemCenter();
-        if (!expandedChallenger_.empty())
-        {
-            MutedWrapped("Only seeds with scores for both finalists can be compared.");
-            for (auto const& line : model_.seedComparison)
-            {
-                ImGui::TextWrapped("%s", line.c_str());
-            }
-        }
-    }
-    return action;
-}
-
-bool TunePanel::DrawSearchButton(TuneContext const& context)
-{
-    if (context.searching)
-    {
-        return false;
-    }
-    char const* blocked = nullptr;
-    if (!context.runner)
-    {
-        blocked = "The search is made by ppokit-run: this project trains with its own program.";
-    }
-    else if (!context.hasSuite)
-    {
-        blocked = "Add an evaluation suite first (Evaluation page): it is what ranks the candidates.";
-    }
-    else if (!context.idle)
-    {
-        blocked = "A program is running: the search can start when it has ended.";
-    }
-    bool clicked = false;
-    ImGui::BeginDisabled(blocked != nullptr);
-    if (ImGui::Button(SearchLabel))
-    {
-        clicked = true;
-    }
-    ImGui::EndDisabled();
-    hotspots_.search = ItemCenter();
-    ItemTooltip(blocked != nullptr ? blocked : WhatItDoes);
-    // The one reason the user can remove: said without waiting for the pointer.
-    if (context.runner && !context.hasSuite) MutedWrapped(blocked);
-    return clicked;
-}
-
-void TunePanel::DrawProgress(TuneContext const& context)
-{
-    editor::TuneProgress const progress =
-        context.console != nullptr ? editor::ParseTuneProgress(*context.console) : editor::TuneProgress{};
-    StatusLine(editor::Health::Good, DescribeTuneProgress(progress).c_str(), model_.detail.c_str());
-    ThinBar(static_cast<float>(progress.Fraction()), ImGui::GetFontSize() * ProgressBarWidthInEms);
-    if (context.console != nullptr && !context.console->empty())
-    {
-        MonoText(editor::ShortenText(context.console->back(), ConsoleLineCapacity).c_str(), FaintText);
-    }
+    if (model_.seedComparison.empty()) return;
+    bool open = !expandedChallenger_.empty();
+    bool const before = open;
+    FoldLine("Scores by seed###tune_seed_comparison", nullptr, open);
+    hotspots_.compare = ItemCenter();
+    if (open != before) expandedChallenger_ = open ? document_.challenger : std::string{};
+    if (!open) return;
+    MutedWrapped("Only seeds with scores for both finalists can be compared.");
+    for (std::string const& line : model_.seedComparison) ImGui::TextWrapped("%s", line.c_str());
 }
 
 bool TunePanel::DrawWinner(TuneContext const& context)
@@ -450,7 +440,7 @@ bool TunePanel::DrawWinner(TuneContext const& context)
     hotspots_.apply = ItemCenter();
     ItemTooltip("Writes these values into training.json. The former file is kept beside it as "
                 "training.json.before-tune.");
-    ImGui::SameLine();
+    ImGui::Spacing();
     return clicked;
 }
 
@@ -513,73 +503,74 @@ void StackedScores(TuneRow const& row, std::vector<std::string> const& columns, 
 
 } // namespace
 
+namespace {
+
+/** @brief The columns of the leaderboard, and their titles over the first rows. */
+void SetUpLeaderboard(TuneModel const& model, LeaderboardWidths const& widths, bool titles)
+{
+    ImGui::TableSetupColumn("Rank", ImGuiTableColumnFlags_WidthFixed, widths.rank);
+    ImGui::TableSetupColumn("Candidate", ImGuiTableColumnFlags_WidthFixed, widths.candidate);
+    for (std::size_t i = 0; i < model.columns.size(); ++i)
+        ImGui::TableSetupColumn(model.columns[i].c_str(), ImGuiTableColumnFlags_WidthFixed, widths.scores[i]);
+    ImGui::TableSetupColumn("Changes", ImGuiTableColumnFlags_WidthStretch);
+    if (!titles) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
+    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, IM_COL32_BLACK_TRANS);
+    ImGui::TableHeadersRow();
+    ImGui::PopStyleColor(2);
+}
+
+/** @brief The rank, the name and the scores of a candidate, a cell each. */
+void DrawScores(TuneRow const& row, ImVec4 color)
+{
+    MonoText(row.rank.c_str(), color);
+    ImGui::TableNextColumn();
+    MonoText(row.name.c_str(), color);
+    ItemTooltip(row.intent.c_str());
+    for (std::string const& score : row.scores)
+    {
+        ImGui::TableNextColumn();
+        MonoText(score.c_str(), color);
+    }
+    ImGui::TableNextColumn();
+}
+
+/** @brief The candidates from `first` to `last`, a line each; one under the other where the columns do not fit. */
+void DrawCandidates(char const* id, TuneModel const& model, LeaderboardWidths const& widths, bool stacked, std::size_t first, std::size_t last)
+{
+    int const columns = stacked ? 1 : FixedColumns + static_cast<int>(model.columns.size());
+    if (!ImGui::BeginTable(id, columns, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit)) return;
+    if (stacked) ImGui::TableSetupColumn("Results", ImGuiTableColumnFlags_WidthStretch);
+    else SetUpLeaderboard(model, widths, first == 0);
+    for (std::size_t index = first; index < last; ++index)
+    {
+        TuneRow const& row = model.rows[index];
+        ImVec4 const color = row.winner ? HealthColor(editor::Health::Good) : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        if (stacked) StackedScores(row, model.columns, color);
+        else DrawScores(row, color);
+        ImGui::PushTextWrapPos();
+        MonoText(row.current ? CurrentSettings : row.changes.c_str(), FaintText);
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::EndTable();
+}
+
+} // namespace
+
 void TunePanel::DrawLeaderboard()
 {
-    if (model_.rows.empty())
-    {
-        return;
-    }
-    std::size_t const shown = allShown_ ? model_.rows.size() : std::min(model_.rows.size(), TuneRowsShown);
+    std::size_t const count = model_.rows.size();
+    if (count == 0) return;
+    std::size_t const best = std::min(count, TuneRowsShown);
     LeaderboardWidths widths;
-    bool const stacked = !widths.Fit(model_, shown);
-    int const columns = stacked ? 1 : FixedColumns + static_cast<int>(model_.columns.size());
-    if (ImGui::BeginTable("tune-leaderboard", columns, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
-    {
-        if (stacked)
-        {
-            ImGui::TableSetupColumn("Results", ImGuiTableColumnFlags_WidthStretch);
-        }
-        else
-        {
-            ImGui::TableSetupColumn("Rank", ImGuiTableColumnFlags_WidthFixed, widths.rank);
-            ImGui::TableSetupColumn("Candidate", ImGuiTableColumnFlags_WidthFixed, widths.candidate);
-            for (std::size_t i = 0; i < model_.columns.size(); ++i)
-            {
-                ImGui::TableSetupColumn(model_.columns[i].c_str(), ImGuiTableColumnFlags_WidthFixed, widths.scores[i]);
-            }
-            ImGui::TableSetupColumn("Changes", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
-            ImGui::TableHeadersRow();
-            ImGui::PopStyleColor();
-        }
-        for (std::size_t index = 0; index < shown; ++index)
-        {
-            TuneRow const& row = model_.rows[index];
-            ImVec4 const color = row.winner ? HealthColor(editor::Health::Good) : ImGui::GetStyleColorVec4(ImGuiCol_Text);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            if (stacked)
-            {
-                StackedScores(row, model_.columns, color);
-            }
-            else
-            {
-                MonoText(row.rank.c_str(), color);
-                ImGui::TableNextColumn();
-                MonoText(row.name.c_str(), color);
-                ItemTooltip(row.intent.c_str());
-                for (std::string const& score : row.scores)
-                {
-                    ImGui::TableNextColumn();
-                    MonoText(score.c_str(), color);
-                }
-                ImGui::TableNextColumn();
-            }
-            ImGui::PushTextWrapPos();
-            MonoText(row.current ? CurrentSettings : row.changes.c_str(), FaintText);
-            ImGui::PopTextWrapPos();
-        }
-        ImGui::EndTable();
-    }
-    if (model_.rows.size() > TuneRowsShown)
-    {
-        std::string const link = allShown_ ? std::string("Show the best only")
-            : "Show all " + std::to_string(model_.rows.size()) + " candidates";
-        if (ImGui::TextLink(link.c_str()))
-        {
-            allShown_ = !allShown_;
-        }
-    }
+    // Measured on every candidate: the columns stay where they are when the others are shown.
+    bool const stacked = !widths.Fit(model_, count);
+    DrawCandidates("tune-leaderboard", model_, widths, stacked, 0, best);
+    if (count == best) return;
+    if (FoldLine("Other candidates###tune-others", std::to_string(count - best).c_str(), allShown_))
+        DrawCandidates("tune-other-candidates", model_, widths, stacked, best, count);
 }
 
 } // namespace ppokit::studio

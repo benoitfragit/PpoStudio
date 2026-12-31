@@ -6,21 +6,19 @@
  */
 #include "team_critic_panel.hpp"
 
+#include "panel_rows.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
 #include <algorithm>
 #include <cstring>
-#include <limits>
+#include <string>
 #include <vector>
 
 namespace ppokit::studio {
 namespace {
 
 using Json = nlohmann::ordered_json;
-
-/** @brief Room for the name of a part, left of its field, in font sizes. */
-constexpr float LabelWidthInEms = 5.F;
 
 /** @brief What a part of the section is, in the words of the panel. */
 struct PartText final
@@ -37,13 +35,6 @@ constexpr PartText PartTexts[] = {
     {"living_fraction", "In play", "Agents still in play, divided by the most the task allows."},
     {"team_fraction", "Team size", "Agents of the team, divided by the most the task allows."},
 };
-
-/** @brief The name of a field, amber when what the field holds is refused; the field takes the width left. */
-void FieldLabel(char const* label, bool fault)
-{
-    ImGui::TextColored(fault ? HealthColor(editor::Health::Watch) : MutedText, "%s", label);
-    ImGui::SetNextItemWidth(-std::numeric_limits<float>::min());
-}
 
 /** @brief "critic.own" as "own": the title over the fields says what they are. */
 char const* ShortName(std::string const& group) noexcept
@@ -82,8 +73,8 @@ std::optional<Json> TeamCriticPanel::Draw(editor::TeamCriticForm const& form)
     }
     bool const offered = std::any_of(form.blocks.begin(), form.blocks.end(),
         [&form](schema::TeamCriticBlock const& block) { return block.name == form.features; });
-    FieldLabel("Block that describes an agent",
-        !form.features.empty() && !offered);
+    PanelName("Block", "The block of the actor that describes an agent: the critic sees what it gives for every agent of the team.",
+        !form.features.empty() && !offered ? PanelNameState::Refused : PanelNameState::Plain);
     if (ImGui::BeginCombo("##features", form.features.empty() ? "(choose)" : form.features.c_str()))
     {
         for (schema::TeamCriticBlock const& block : form.blocks)
@@ -97,29 +88,26 @@ std::optional<Json> TeamCriticPanel::Draw(editor::TeamCriticForm const& form)
         ImGui::EndCombo();
     }
     centers_["features"] = ItemCenter();
-    ItemTooltip("A block of the actor. The critic sees what it gives for every agent of the team.");
     if (form.paddingMatters)
     {
         bool padding = form.padding;
-        if (ImGui::Checkbox("Complete with zeros", &padding))
+        PanelName("Add zeros", "On: a block may have fewer values than the inputs of the critic; the places left hold zeros.");
+        if (ImGui::Checkbox("##padding", &padding))
         {
             change = Json{{"pad_features", padding ? Json(true) : Json()}};
         }
         centers_["pad_features"] = ItemCenter();
-        ItemTooltip("Accepts a block with fewer values than the critic groups: the places left hold zeros.");
     }
-    ImGui::Spacing();
-    ImGui::SeparatorText("Critic input of");
+    if (!Fold("Critic inputs", std::to_string(form.parts.size()).c_str(), true)) return change;
     for (editor::TeamCriticForm::Part const& part : form.parts)
     {
         auto const text = std::find_if(std::begin(PartTexts), std::end(PartTexts),
             [&part](PartText const& candidate) { return std::strcmp(candidate.key, part.part.key) == 0; });
         bool const known = text != std::end(PartTexts);
         bool const fits = std::find(part.choices.begin(), part.choices.end(), part.group) != part.choices.end();
-        float const start = ImGui::GetCursorPosX();
-        ImGui::AlignTextToFramePadding();
-        FieldLabel(known ? text->label : part.part.key, !part.group.empty() && !part.choices.empty() && !fits);
-        ImGui::SameLine(start + ImGui::GetFontSize() * LabelWidthInEms);
+        bool const refused = !part.group.empty() && !part.choices.empty() && !fits;
+        PanelName(known ? text->label : part.part.key, known ? text->help : nullptr,
+            refused ? PanelNameState::Refused : PanelNameState::Plain);
         ImGui::PushID(part.part.key);
         ImGui::BeginDisabled(part.choices.empty());
         if (ImGui::BeginCombo("##group", part.group.empty() ? "(choose)" : ShortName(part.group)))
@@ -135,7 +123,6 @@ std::optional<Json> TeamCriticPanel::Draw(editor::TeamCriticForm const& form)
         }
         centers_[part.part.key] = ItemCenter();
         ImGui::EndDisabled();
-        if (known) ItemTooltip(text->help);
         ImGui::PopID();
     }
     return change;

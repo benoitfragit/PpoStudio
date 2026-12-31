@@ -6,6 +6,7 @@
  *        of an action map and its undo, and what the Training page says and repairs once SAC is chosen.
  * @details The last part needs parsers that know SAC: without them the test returns 77 (skipped).
  */
+#include "page_text.hpp"
 #include "project_window.hpp"
 #include "studio_theme.hpp"
 
@@ -46,11 +47,7 @@ void Frame(studio::ProjectWindow& window, std::string* text = nullptr)
     ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
     if (text) ImGui::LogToBuffer(2);
     window.Draw();
-    if (text)
-    {
-        *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
-    }
+    if (text) *text = EndLog();
     ImGui::End();
     ImGui::Render();
 }
@@ -109,10 +106,10 @@ void OutdatedEnvironment(std::filesystem::path const& folder)
         Frame(window, &page);
         return page.find(studio::ProjectWindow::OutdatedSummary) != std::string::npos;
     };
-    Check(!window.EnvironmentOutdated() && !said() && page.find("These values work together.") != std::string::npos,
+    Check(!window.EnvironmentOutdated() && !said() && page.find("Main settings") != std::string::npos,
         "nothing to build at first: " + page);
     Check(window.ChangeActionMap({"push"}, "none") && window.EnvironmentOutdated() && said(), "the page says to build it again: " + page);
-    Check(page.find("Copy the command") != std::string::npos && page.find("These values work together.") == std::string::npos,
+    Check(page.find("Copy the command") != std::string::npos && page.find("work together") == std::string::npos,
         "with the command, and without saying that all is well: " + page);
     bool command = false;
     for (auto const& issue : window.Issues()) command = command || issue.command == "cmake --build build --config Release";

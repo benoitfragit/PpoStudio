@@ -43,6 +43,7 @@
 #include "ppokit/editor/run_compare.hpp"
 #include "ppokit/editor/seed_comparison.hpp"
 #include "ppokit/editor/settings_layout.hpp"
+#include "ppokit/editor/train_start.hpp"
 #include "ppokit/editor/training_lock.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/environment/python_game.hpp"
@@ -250,6 +251,14 @@ int Rewards(int argc, char** argv)
 // ---------------------------------------------------------------------------------------------
 // ppokit-run report
 
+/** @brief What the training of `project` is for: the verdict of its report says whether it got there. */
+editor::RunGoal GoalOf(schema::Project const& project)
+{
+    auto const arguments = schema::CommandArguments(project, schema::ProjectCommand::Train);
+    return {arguments ? editor::TrainGoalOf(*arguments) : std::string(),
+        editor::ResumeOfCurriculum(project).kind == editor::CurriculumResume::Kind::Completed};
+}
+
 int Compare(int argc, char** argv)
 {
     std::vector<fs::path> projects;
@@ -278,7 +287,7 @@ int Compare(int argc, char** argv)
         options.projectName = b.name;
         options.comparison = &result;
         options.ended = NoLongerTrains(b.Journal());
-        options.curriculumCompleted = editor::ResumeOfCurriculum(b).kind == editor::CurriculumResume::Kind::Completed;
+        options.goal = GoalOf(b);
         if (!log.updates.empty())
             options.xray = AssistantXray(b, log.updates.back().update, suite);
         std::cout << editor::RunReportHtml(log, options);
@@ -337,8 +346,7 @@ int Report(int argc, char** argv)
         if (fs::equivalent(journal, loaded->Journal(), error))
         {
             options.xray = AssistantXray(*loaded, log.updates.back().update, {});
-            options.curriculumCompleted =
-                editor::ResumeOfCurriculum(*loaded).kind == editor::CurriculumResume::Kind::Completed;
+            options.goal = GoalOf(*loaded);
         }
     }
     editor::WriteRunReport(output, log, options);

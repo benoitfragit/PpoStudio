@@ -7,11 +7,14 @@
 #include "project_window.hpp"
 
 #include "assistant_xray.hpp"
+#include "form_panel.hpp"
 #include "studio_icons.hpp"
 #include "open_file.hpp"
 #include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "task_header.hpp"
+#include "terminal_run_card.hpp"
+#include "top_bar.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/editor/console_lines.hpp"
@@ -55,10 +58,6 @@ namespace {
 
 /** @brief Width of the menu, in pixels at the studio font size. */
 constexpr float NavigationWidth = 190.F;
-/** @brief Least height of the lines of the Console page, in lines of text. */
-constexpr float MinimumConsoleLines = 8.F;
-/** @brief Width of the search field of the Console page, in font sizes. */
-constexpr float ConsoleSearchWidthInEms = 16.F;
 /** @brief Read-only runs and viewers never need to wait for an optimizer checkpoint. */
 constexpr auto InteractiveStopTimeout = std::chrono::seconds(2);
 /** @brief How often the "where Train starts from" line is read again from the disk. */
@@ -161,27 +160,6 @@ std::string FigureMetric(std::vector<editor::EditableRank> const& ranking)
     return ranking.empty() ? std::string() : ranking.front().metric;
 }
 
-/** @brief What an action holds: "heading, climb, from -1 to 1", or its components alone without bounds. */
-std::string ActionComponentsText(schema::ActionGroup const& group)
-{
-    std::string text;
-    for (std::string const& name : group.componentNames)
-    {
-        text += (text.empty() ? "" : ", ") + name;
-    }
-    if (group.head == schema::ActionHead::Gaussian && group.mapping != schema::ActionMapping::None)
-    {
-        char bounds[64];
-        std::snprintf(bounds, sizeof bounds, " (from %g to %g)", group.lowerBound, group.upperBound);
-        text += bounds;
-    }
-    else if (group.head == schema::ActionHead::Categorical)
-    {
-        text += " (" + std::to_string(group.categories) + " choices)";
-    }
-    return text;
-}
-
 /** @brief A game played for someone who looks: at its speed and until Stop, unless the command says how it plays. */
 void PlayToBeWatched(std::vector<std::string>& arguments)
 {
@@ -223,9 +201,11 @@ struct PageInfo final
 
 constexpr PageInfo OverviewPages[] = {{Section::Overview, "Overview", "Where the project stands: its last training, BEST and LATEST."}};
 constexpr PageInfo EnvironmentPages[] = {
-    {Section::Task, "Task", "What the agent sees, controls and is rewarded for."},
-    {Section::Environment, "Settings", "The settings of the simulation."},
+    {Section::Task, "Observations", "What the agent sees."},
+    {Section::Actions, "Actions", "What the agent controls."},
+    {Section::Rewards, "Rewards", "What the agent is rewarded for, and what it is judged on."},
     {Section::Curriculum, "Curriculum", "Optional: train on easy scenarios first."},
+    {Section::Environment, "Settings", "The settings of the simulation."},
 };
 constexpr PageInfo NetworkPages[] = {{Section::Network, "Network", "The blocks that turn what the agent sees into actions."}};
 constexpr PageInfo TrainingPages[] = {
@@ -240,24 +220,26 @@ constexpr PageInfo ConsolePages[] = {{Section::Console, "Console", "What the pro
 struct EntryInfo final
 {
     template <std::size_t Count>
-    constexpr EntryInfo(char const* name, PageInfo const (&list)[Count]) : label(name), pages(list), count(Count) {}
+    constexpr EntryInfo(char const* name, StudioIcon picture, PageInfo const (&list)[Count])
+        : label(name), icon(picture), pages(list), count(Count) {}
 
     PageInfo const* begin() const noexcept { return pages; }
     PageInfo const* end() const noexcept { return pages + count; }
 
     char const* label;
+    StudioIcon icon;
     PageInfo const* pages;
     std::size_t count;
 };
 
 /** @brief The menu follows the order of the work. */
 constexpr EntryInfo Entries[] = {
-    {"Overview", OverviewPages},
-    {"Environment", EnvironmentPages},
-    {"Network", NetworkPages},
-    {"Training", TrainingPages},
-    {"Evaluation", EvaluationPages},
-    {"Console", ConsolePages},
+    {"Overview", StudioIcon::Home, OverviewPages},
+    {"Environment", StudioIcon::World, EnvironmentPages},
+    {"Network", StudioIcon::Network, NetworkPages},
+    {"Training", StudioIcon::Curve, TrainingPages},
+    {"Evaluation", StudioIcon::Verdict, EvaluationPages},
+    {"Console", StudioIcon::Console, ConsolePages},
 };
 
 /** @brief Position in the menu of the entry that holds a page. */
@@ -276,6 +258,12 @@ PageInfo const& InfoOf(Section section) noexcept
     return OverviewPages[0];
 }
 
+/** @brief Whether a page shows a part of task.json. */
+bool IsTaskPage(Section section) noexcept
+{
+    return section == Section::Task || section == Section::Actions || section == Section::Rewards;
+}
+
 /** @brief What ppokit-new writes beside project.json for its reader: how to build the project, first. */
 constexpr char ReadmeFile[] = "README.md";
 /** @brief What the state of the run says while `ppokit-run timeline` runs. */
@@ -291,10 +279,6 @@ constexpr char TrialCommandWord[] = " sweep ";
 /** @brief Share of the threads of the PC a search trains on at the same time: the studio stays responsive. */
 constexpr std::size_t TuneThreadDivisor = 2;
 
-/** @brief Height of a menu entry, in text lines. */
-constexpr float NavigationEntryLines = 1.7F;
-/** @brief Room left of the text of a menu entry and right of its dot, in text lines. */
-constexpr float NavigationPaddingInLines = 0.7F;
 /** @brief Padding inside the menu, in text lines. */
 constexpr float NavigationInsetInLines = 0.45F;
 /** @brief Padding around the view of a section, in text lines: left and right, then top and bottom. */
@@ -302,49 +286,16 @@ constexpr ImVec2 SectionPaddingInLines{1.5F, 1.1F};
 /** @brief The player of a training: its share of the width, its top under the top bar and its own title bar, in font sizes. */
 constexpr float PlayerWidthShare = 0.38F;
 constexpr float PlayerTopInEms = 7.F;
-/** @brief Width of the weight of a reward on the Task page, in font sizes. */
-constexpr float RewardWeightWidthInEms = 5.F;
-/** @brief Width of the bar of a reward's estimate and of its number, in font sizes. */
-constexpr float RewardBarWidthInEms = 7.F;
-constexpr float RewardEstimateWidthInEms = 4.F;
-/** @brief A reward given once of which less than this is left at its start is shown in amber. */
-constexpr double FadedShare = 0.1;
-constexpr char RewardEstimateTitle[] = "Seen from the start";
 /** @brief The random play lasts two seconds; past this, the game does not answer. */
 constexpr auto RewardProbeTimeout = std::chrono::seconds(15);
 /** @brief Lines kept of a game that prints a lot: the measure is on one of the last. */
 constexpr std::ptrdiff_t RewardProbeLinesKept = 1000;
 /** @brief Narrowest window the page shares with the player; on a smaller one the player covers a part of it. */
 constexpr float SharedWindowInEms = 72.F;
-/** @brief Diameter of the dot before the state of the run, in font sizes. */
-constexpr float RunStateDotInEms = 0.42F;
-/** @brief Label of the button of the launch settings (launch_settings.cpp), to reserve its width. */
-constexpr char LaunchSettingsLabel[] = "Launch settings...";
 /** @brief Why the viewer cannot open: no observer of the network draws the game. */
 constexpr char NoVisualiserText[] = "This project has no visualiser to show the game.";
-/** @brief Width of the selector of an action's kind, in font sizes. */
-constexpr float ActionKindSelectorWidthInEms = 9.F;
-/** @brief Width, in font sizes, of the selector of the map of a continuous action. */
-constexpr float ActionMapSelectorWidthInEms = 5.F;
 /** @brief Width, in font sizes, of the selector of the environment the viewer watches. */
 constexpr float WatchedEnvironmentWidthInEms = 6.F;
-/** @brief Title, and identifier, of the confirmation of a change of map. */
-constexpr char ActionMapPopup[] = "Change action map";
-/** @brief The maps of a continuous action, in the order of the selector. */
-constexpr char const* ActionMaps[] = {"clip", "tanh", "none"};
-/** @brief The launch buttons of the top bar, in this order. */
-struct CommandButton final
-{
-    schema::ProjectCommand command;
-    char const* label;
-};
-
-constexpr CommandButton CommandButtons[] = {
-    {schema::ProjectCommand::Train, "Train"},
-    {schema::ProjectCommand::Evaluate, "Evaluate"},
-    {schema::ProjectCommand::Inference, "Play"},
-};
-
 char const* Verb(schema::ProjectCommand command) noexcept
 {
     switch (command)
@@ -377,12 +328,6 @@ std::string Elapsed(std::chrono::steady_clock::time_point start)
 {
     double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     return editor::FormatDuration(seconds);
-}
-
-/** @brief Width an ordinary button takes for `label`. */
-float ButtonWidth(char const* label)
-{
-    return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.F;
 }
 
 /** @brief The section whose view shows the part of the project a remark is about. */
@@ -430,6 +375,19 @@ std::string IssueTextOf(std::vector<ProjectWindow::SectionIssue> const& issues, 
     return text;
 }
 
+/** @brief The first problem of `section`, as the line of a part of the Overview says it: without its final point; empty for none. */
+std::string PartProblem(std::vector<ProjectWindow::SectionIssue> const& issues, ProjectWindow::Section section)
+{
+    for (ProjectWindow::SectionIssue const& issue : issues)
+    {
+        if (issue.section != section) continue;
+        std::string summary = issue.problem.summary;
+        if (!summary.empty() && summary.back() == '.') summary.pop_back();
+        return summary;
+    }
+    return {};
+}
+
 /**
  * @brief A remark of the project check as a problem. A remark reads "<what is wrong>: <what
  *        follows from it>."; the first part is the summary, the second the detail.
@@ -459,6 +417,14 @@ std::size_t EnvironmentsOf(editor::TrainSettingsDocument const& settings)
     }
     // An algorithm without that setting plays one environment, whatever the "ppo" section kept in the file says.
     return settings.Algorithm() != nullptr ? std::size_t{1} : settings.Values().Environments();
+}
+
+/** @brief Whether the training that ends saved its agent: one that had nothing left to train leaves the file as it was `before`. */
+bool Saved(std::filesystem::path const& checkpoint, std::optional<std::filesystem::file_time_type> const& before)
+{
+    std::error_code error;
+    auto const written = std::filesystem::last_write_time(checkpoint, error);
+    return !error && (!before || written != *before);
 }
 
 } // namespace
@@ -501,7 +467,8 @@ void ProjectWindow::Open()
     if (!projectError_.empty()) ReportUnreadable(Section::Task, "project.json", projectError_);
     for (schema::ProjectRemark const& remark : schema::CheckProjectParts(project_))
     {
-        openIssues_.push_back({SectionOf(remark.part), ProblemOf(remark.message)});
+        // "No suite yet" is what the page of the evaluation shows then.
+        openIssues_.push_back({SectionOf(remark.part), ProblemOf(remark.message), remark.part == schema::ProjectPart::Evaluation});
     }
     try { references_ = schema::LoadPolicyReferences(project_.root); }
     catch (std::exception const& error)
@@ -580,7 +547,7 @@ void ProjectWindow::Open()
         {
             evaluation_ = std::make_unique<EvaluationView>(
                 project_.Evaluations(), project_.Checkpoints(), task_->metrics, references_);
-            evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()});
+            evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()}, project_.name);
             evaluation_->SetWatchAvailable(task_->world && !CompiledEnvironment().empty()
                 && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Evaluate)).stem() == "ppokit-run");
             evaluation_->SelectSuite(suiteShown_);
@@ -829,7 +796,7 @@ void ProjectWindow::RefreshTrainStart()
 {
     trainStartReadAt_ = std::chrono::steady_clock::now();
     trainStart_.clear();
-    waitingWeights_.clear();
+    waitingWeights_ = {};
     curriculumCompleted_ = false;
     ReadRewardWeights();
     bool const wasNotBuilt = notBuilt_;
@@ -863,16 +830,17 @@ void ProjectWindow::RefreshTrainStart()
         if (AlgorithmToContinue() == chosen) launchSettings_.start = LaunchSettings::Start::Project;
         else freshForAlgorithm_ = true;
     }
-    editor::TrainStart start = editor::TrainStartOf(*arguments);
+    editor::TrainStart start = editor::TrainStartOf(*arguments, project_.environmentRunProfile);
     try
     {
-        start = editor::TrainStartOf(launchSettings_.Arguments(schema::ProjectCommand::Train, *arguments));
+        start = editor::TrainStartOf(launchSettings_.Arguments(schema::ProjectCommand::Train, *arguments), project_.environmentRunProfile);
     }
     catch (std::exception const&)
     {
         // Launch settings that cannot launch yet (an update budget of zero) say so themselves.
     }
-    if (start == editor::TrainStart::Default && training_ && training_->Document().Improves() && AlgorithmToContinue() == "imitation")
+    bool const asked = start == editor::TrainStart::Fresh || start == editor::TrainStart::Resume;
+    if (!asked && training_ && training_->Document().Improves() && AlgorithmToContinue() == "imitation")
     {
         // The copy is where this training starts, not a training to continue: it makes an agent of its own.
         launchSettings_.start = LaunchSettings::Start::Fresh;
@@ -882,14 +850,14 @@ void ProjectWindow::RefreshTrainStart()
     curriculumRuns_ = project_.RunsCommonCurriculum()
         && std::find(arguments->begin(), arguments->end(), "--no-curriculum") == arguments->end();
     trainStartMode_ = start;
-    waitingWeights_ = PendingWeightsText();
+    waitingWeights_ = ReadWaitingWeights();
     // Every stage passed and a Train that would continue: it has nothing left to train, and no caption promises a resume.
     curriculumCompleted_ = TrainContinuesCurriculum()
         && editor::ResumeOfCurriculum(project_).kind == editor::CurriculumResume::Kind::Completed;
     continuedAlgorithm_ = start == editor::TrainStart::Fresh ? std::string() : AlgorithmToContinue();
     trainStart_ = editor::DescribeTrainStart(editor::ReadTrainCheckpoint(project_.LatestCheckpoint()), start,
         curriculumCompleted_, training_ && training_->Document().Improves());
-    if (!waitingWeights_.empty()) trainStart_ += (trainStart_.empty() ? "" : "\n") + waitingWeights_;
+    if (std::string const weights = waitingWeights_.Text(); !weights.empty()) trainStart_ += (trainStart_.empty() ? "" : "\n") + weights;
 }
 
 void ProjectWindow::Report(std::string message, bool error)
@@ -1258,11 +1226,12 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         {
             // The training keeps the change of task.json: undoing it afterwards would make its models unusable.
             actionMapAfter_.clear();
-            goalSuite_ = GoalOf(launchArguments);
+            goalSuite_ = editor::TrainGoalOf(launchArguments);
             trainLimit_ = editor::TrainLimitOf(launchArguments);
             limitFromLaunchSettings_ = trainLimit_ != editor::TrainLimitOf(*arguments);
-            trainedFrom_ = editor::TrainStartOf(launchArguments) == editor::TrainStart::Fresh
-                ? std::nullopt : editor::ReadTrainCheckpoint(project_.LatestCheckpoint());
+            editor::TrainStart const start = editor::TrainStartOf(launchArguments, project_.environmentRunProfile);
+            startLeftToEnvironment_ = start == editor::TrainStart::Environment;
+            trainedFrom_ = start == editor::TrainStart::Fresh ? std::nullopt : editor::ReadTrainCheckpoint(project_.LatestCheckpoint());
         }
         if (command == schema::ProjectCommand::Train && program.stem() == "ppokit-run")
         {
@@ -1370,10 +1339,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
 
 void ProjectWindow::StartOverOnlyOnce()
 {
-    std::error_code error;
-    auto const written = std::filesystem::last_write_time(project_.LatestCheckpoint(), error);
-    bool const trained = !error && (!checkpointBefore_ || written != *checkpointBefore_);
-    if (trained && launchSettings_.start == LaunchSettings::Start::Fresh)
+    if (launchSettings_.start == LaunchSettings::Start::Fresh && Saved(project_.LatestCheckpoint(), checkpointBefore_))
     {
         launchSettings_.start = LaunchSettings::Start::Project;
     }
@@ -1724,6 +1690,7 @@ void ProjectWindow::Poll()
     if (dashboard_)
     {
         dashboard_->PollReport();
+        if (std::optional<ReportNotice> const notice = dashboard_->TakeReportNotice()) Report(notice->text, notice->problem);
         dashboard_->PollElsewhere();
     }
     if (!viewer_.Running()) { viewerControl_.reset(); viewerStopAt_.reset(); }
@@ -2082,19 +2049,25 @@ OverviewGuide ProjectWindow::GuideOfProject(runtime::RunLog const& log) const
 std::vector<OverviewPart> ProjectWindow::PartsOfProject() const
 {
     std::vector<OverviewPart> parts;
-    bool const built = !TrainsWithRunner() || project_.environmentLibrary.empty()
-        || !schema::FindLibrary(project_, project_.environmentLibrary, programs_).empty();
-    if (!project_.environmentLibrary.empty())
+    std::vector<SectionIssue> const issues = Issues();
+    std::vector<std::string> const missing = MissingLibraries(schema::ProjectCommand::Train);
+    bool const built = std::find(missing.begin(), missing.end(), project_.environmentLibrary) == missing.end();
+    // The rest of what is missing are the blocks of the project: until they are built, nothing can be said of the network.
+    bool const networkBuilt = missing.size() == (built ? 0U : 1U);
+    std::string const library = std::filesystem::path(project_.environmentLibrary).stem().string();
+    // What is wrong with a part comes before what it is made of.
+    std::string const task = PartProblem(issues, Section::Task);
+    if (!task.empty()) parts.push_back({"Environment", task, true});
+    else if (!built) parts.push_back({"Environment", library + ", not built yet", true});
+    else if (task_)
     {
-        std::string const library = std::filesystem::path(project_.environmentLibrary).stem().string();
-        parts.push_back({"Environment", library + (built ? "" : ", not built yet"), !built});
-    }
-    if (task_)
-    {
-        parts.push_back({"Task", "sees " + editor::CountText(task_->observation.size, "value") + ", controls "
+        parts.push_back({"Environment", "sees " + editor::CountText(task_->observation.size, "value") + ", controls "
                 + editor::CountText(task_->actionSize, "output") + ", " + editor::CountText(task_->rewards.size(), "reward"), false});
     }
-    if (network_)
+    else if (!library.empty()) parts.push_back({"Environment", library, false});
+    std::string const network = PartProblem(issues, Section::Network);
+    if (!network.empty()) parts.push_back({"Network", networkBuilt || !network_ ? network : "not built yet", true});
+    else if (network_)
     {
         editor::GraphDocument const& network = network_->Document();
         parts.push_back({"Network", editor::CountText(network.At(editor::Network::Actor).nodes.size(), "actor block") + ", "
@@ -2103,7 +2076,9 @@ std::vector<OverviewPart> ProjectWindow::PartsOfProject() const
     if (project_.RunsCommonCurriculum())
     {
         std::size_t const stages = scenario_.CurriculumStageCount();
-        if (stages > 0) parts.push_back({"Curriculum", editor::CountText(stages, "stage"), false});
+        std::string const curriculum = PartProblem(issues, Section::Curriculum);
+        if (!curriculum.empty()) parts.push_back({"Curriculum", curriculum, true});
+        else if (stages > 0) parts.push_back({"Curriculum", editor::CountText(stages, "stage"), false});
     }
     if (evaluation_)
     {
@@ -2140,10 +2115,7 @@ OverviewModel ProjectWindow::Overview() const
         std::filesystem::file_time_type const written = std::filesystem::last_write_time(project_.Journal(), error);
         if (!error)
         {
-            // C++17 does not convert the clock of files to the system clock: the age of the file is the same on both.
-            auto const age = std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::file_time_type::clock::now() - written);
-            std::time_t const now = std::time(nullptr);
-            model.when = WhenText(now - static_cast<std::time_t>(age.count()), now);
+            model.when = WhenText(written);
         }
         model.duration = editor::FormatDuration(log->updates.back().elapsedSeconds);
         if (editor::IsImitationJournal(*log))
@@ -2200,7 +2172,7 @@ std::vector<ProjectWindow::SectionIssue> ProjectWindow::Issues() const
             "environment still uses the old ones. Build it again: open a terminal in the folder of the project and run\n\n"
             + command + "\n\nThis line goes away once it is built."}, false, editor::ReadinessFix::None, true, command});
     }
-    // The problem of a page the project does not have is said on the Task page.
+    // The problem of a page the project does not have is said on the first one of the environment.
     for (SectionIssue& issue : issues)
     {
         if (!HasPage(issue.section)) issue.section = Section::Task;
@@ -2260,15 +2232,15 @@ void ProjectWindow::Draw()
     ImGui::GetWindowDrawList()->AddLine(ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMin().y),
         ImGui::GetItemRectMax(), ImGui::GetColorU32(Hairline));
     ImGui::SameLine(0.F, 0.F);
-    ImGuiWindowFlags const flags = ImGuiWindowFlags_NoBackground;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(line * SectionPaddingInLines.x, line * SectionPaddingInLines.y));
     // The page leaves its place to the player.
     bool const shared = viewer_.Running() && PlayerFits();
     float const player = shared ? ImGui::GetIO().DisplaySize.x - PlayerPlace().x : 0.F;
-    ImGui::BeginChild("section", ImVec2(-player, height), ImGuiChildFlags_AlwaysUseWindowPadding, flags);
+    LeaveRightSide(player);
+    BeginPageArea("section", ImVec2(-player, height));
     ImGui::PopStyleVar();
     DrawSection();
-    TaskKeyboard(section_ == Section::Task);
+    TaskKeyboard(IsTaskPage(section_));
     ImGui::EndChild();
     if (evaluation_)
     {
@@ -2309,39 +2281,39 @@ ImVec4 ProjectWindow::PlayerPlace() const
 
 void ProjectWindow::DrawTopBar()
 {
-    if (IconButton("back", StudioIcon::Back, "Back to the start screen (unsaved changes must be saved or discarded "
-                                             "first)."))
+    std::vector<TopButton> const buttons = running_ ? RunningButtons() : LaunchButtons();
+    TopBar bar;
+    bar.name = project_.name;
+    bar.folder = project_.root.u8string();
+    // What the start of a training said is not true while it is held: the state beside it says that it is paused.
+    bool const held = Paused() && !statusIsError_ && status_.rfind(Verb(*running_), 0) == 0;
+    bar.message = held ? std::string() : status_;
+    bar.problem = statusIsError_;
+    if (statusIsError_ && statusOffersFresh_) bar.remedy = "Start from scratch";
+    bar.state = RunStateText();
+    if (std::optional<editor::LoadedModel> const& model = loadedModel_.Model())
     {
-        closeRequested_ = true;
+        // What the program itself reported: the model really loaded, not the one selected.
+        if (running_) bar.state += " \xC2\xB7 " + model->role + ", update " + model->update;
+        bar.stateHelp = "Agent loaded: " + model->role + ", update " + model->update + "\n" + model->file + "\nSHA-256 " + model->sha256
+            + "\n\nReported by the program after it verified the file.";
     }
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    TitleText(project_.name.c_str());
-    ItemTooltip(project_.root.u8string().c_str());
-    float const nameEnd = ImGui::GetItemRectMax().x;
-
-    std::string const state = RunStateText();
-    bool const running = running_.has_value();
-    float const spacing = ImGui::GetStyle().ItemSpacing.x;
-    float const width = RunStateWidth(state) + spacing + (running ? RunningActionsWidth() : LaunchActionsWidth());
-    // The state and the actions end the line of the project; on a narrow window they go under it.
-    float const available = ImGui::GetContentRegionAvail().x;
-    if (nameEnd + spacing + width <= ImGui::GetCursorScreenPos().x + available)
+    for (TopButton const& button : buttons)
     {
-        ImGui::SameLine(ImGui::GetCursorPosX() + available - width);
+        bar.actions.push_back(button.action);
+        bar.actions.back().tooltip = button.help.c_str();
     }
-    DrawRunState(state);
-    ImGui::SameLine();
-    if (running)
+    if (!running_)
     {
-        DrawRunningActions();
+        bar.last = [this] { launchSettings_.Draw(project_, references_, TrainsWithRunner(), programs_, [this] { DrawComputers(); }); };
+        bar.lastWidth = LaunchSettings::OpenerWidth();
     }
-    else
-    {
-        DrawLaunchActions();
-    }
-    DrawMessages();
-    ImGui::Separator();
+    TopBarClick const click = studio::DrawTopBar(bar);
+    stopButtonCenter_ = running_ ? TopBarActionCenter(buttons.size() - 1) : ImVec2{};
+    DrawRunProblems();
+    if (click.back) closeRequested_ = true;
+    if (click.remedy) Repair(editor::ReadinessFix::StartFresh);
+    if (click.action) buttons[*click.action].press();
 }
 
 std::string ProjectWindow::RunStateText() const
@@ -2357,7 +2329,7 @@ std::string ProjectWindow::RunStateText() const
         {
             verb = "Waiting";
         }
-        else if (control_ && control_->Connected() && control_->LastState() == ipc::State::Paused)
+        else if (Paused())
         {
             verb = "Paused";
         }
@@ -2373,55 +2345,25 @@ std::string ProjectWindow::RunStateText() const
     return "Idle";
 }
 
-float ProjectWindow::RunStateWidth(std::string const& text) const
-{
-    return ImGui::GetFontSize() * RunStateDotInEms + ImGui::GetStyle().ItemInnerSpacing.x
-        + ImGui::CalcTextSize(text.c_str()).x;
-}
-
-void ProjectWindow::DrawRunState(std::string const& text) const
-{
-    float const diameter = ImGui::GetFontSize() * RunStateDotInEms;
-    float const height = ImGui::GetFrameHeight();
-    ImVec2 const corner = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(diameter, height));
-    // Green while nothing is wrong, whether a program runs or not; the messages under the bar say the rest.
-    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(corner.x + diameter * 0.5F, corner.y + height * 0.5F),
-        diameter * 0.5F, ImGui::GetColorU32(HealthColor(editor::Health::Good)));
-    ImGui::SameLine(0.F, ImGui::GetStyle().ItemInnerSpacing.x);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "%s", text.c_str());
-}
-
 bool ProjectWindow::Pausable() const noexcept
 {
     return control_ && control_->Connected() && !stopRequested_;
 }
 
-void ProjectWindow::DrawPauseButton()
+bool ProjectWindow::Paused() const noexcept
 {
-    bool const paused = control_->LastState() == ipc::State::Paused;
-    if (ImGui::Button(paused ? "Resume" : "Pause"))
-    {
-        control_->Request(paused ? ipc::Command::Resume : ipc::Command::Pause);
-    }
-    ItemTooltip(paused ? "Continue the run where it paused." : "Hold the run after its current step; nothing is lost.");
+    return running_ && control_ && control_->Connected() && control_->LastState() == ipc::State::Paused;
 }
 
-float ProjectWindow::LaunchActionsWidth() const
+ProjectWindow::TopButton ProjectWindow::PauseButton()
 {
-    float const spacing = ImGui::GetStyle().ItemSpacing.x;
-    float width = ButtonWidth(LaunchSettingsLabel);
-    for (CommandButton const& button : CommandButtons)
-    {
-        bool const primary = button.command == schema::ProjectCommand::Train;
-        width += (primary ? IconLabelButtonWidth(button.label) : ButtonWidth(button.label)) + spacing;
-    }
-    if (Pausable())
-    {
-        width += ButtonWidth("Resume") + spacing;
-    }
-    return width;
+    bool const paused = control_->LastState() == ipc::State::Paused;
+    TopButton button;
+    button.action.label = paused ? "Resume" : "Pause";
+    button.action.icon = paused ? StudioIcon::Train : StudioIcon::Pause;
+    button.help = paused ? "Continue the run where it paused." : "Hold the run after its current step; nothing is lost.";
+    button.press = [this, paused] { control_->Request(paused ? ipc::Command::Resume : ipc::Command::Pause); };
+    return button;
 }
 
 bool ProjectWindow::CanLaunch(schema::ProjectCommand command) const
@@ -2441,73 +2383,45 @@ std::string ProjectWindow::UnreadyText() const
     return text.empty() ? text : "Before training, on the Training page:" + text;
 }
 
-void ProjectWindow::DrawLaunchActions()
+ProjectWindow::TopButton ProjectWindow::LaunchButton(schema::ProjectCommand command)
+{
+    bool const train = command == schema::ProjectCommand::Train;
+    bool const evaluate = command == schema::ProjectCommand::Evaluate;
+    bool const offered = schema::CommandArguments(project_, command).has_value();
+    // A project not built yet starts nothing, a project not trained yet has nothing to evaluate
+    // or to play: the buttons are dimmed and say what to do.
+    bool const notBuilt = train ? notBuilt_ : evaluate ? evaluationNotBuilt_ : playNotBuilt_;
+    std::string const nothing = offered && !notBuilt ? NothingToRun(command) : std::string();
+    std::string const unready = train ? UnreadyText() : std::string();
+    TopButton button;
+    // Train is the only filled button of the window.
+    button.action.label = train ? "Train" : evaluate ? "Evaluate" : "Play";
+    button.action.icon = train ? StudioIcon::Train : evaluate ? StudioIcon::Verdict : StudioIcon::Watch;
+    button.action.emphasized = train;
+    button.action.enabled = CanLaunch(command) && !notBuilt && nothing.empty() && unready.empty();
+    button.press = [this, command] { Launch(command); };
+    if (!offered) button.help = "project.json has no such command.";
+    else if (notBuilt) button.help = NotBuiltTooltip;
+    else if (!nothing.empty()) button.help = nothing;
+    else if (!unready.empty()) button.help = unready;
+    else if (train && dashboard_ && dashboard_->TrainsElsewhere())
+        button.help = "A training already runs in this project, in a terminal or another window.";
+    else button.help = CommandHelp(command) + (train && !trainStart_.empty() ? "\n\n" + trainStart_ : std::string());
+    if (std::string const promise = train && offered ? computers_.Promise() : std::string(); !promise.empty()) button.help += "\n\n" + promise;
+    return button;
+}
+
+std::vector<ProjectWindow::TopButton> ProjectWindow::LaunchButtons()
 {
     // The checkpoint changes on disk (a run from a terminal) and the launch settings in their
     // panel: where Train starts from is read again every second while nothing runs.
-    if (!trainStartReadAt_ || std::chrono::steady_clock::now() - *trainStartReadAt_ >= TrainStartPeriod)
-    {
-        RefreshTrainStart();
-    }
-    if (Pausable())
-    {
-        // A terminal run followed here can be paused; its own terminal stops it.
-        DrawPauseButton();
-        ImGui::SameLine();
-    }
-    for (CommandButton const& button : CommandButtons)
-    {
-        bool const offered = schema::CommandArguments(project_, button.command).has_value();
-        // A project not built yet starts nothing, a project not trained yet has nothing to evaluate
-        // or to play: the buttons are dimmed and say what to do.
-        bool const notBuilt = button.command == schema::ProjectCommand::Train ? notBuilt_
-            : button.command == schema::ProjectCommand::Evaluate ? evaluationNotBuilt_ : playNotBuilt_;
-        std::string const nothing = offered && !notBuilt ? NothingToRun(button.command) : std::string();
-        bool const primary = button.command == schema::ProjectCommand::Train;
-        std::string const unready = primary ? UnreadyText() : std::string();
-        bool const enabled = CanLaunch(button.command) && !notBuilt && nothing.empty() && unready.empty();
-        std::string help = offered ? CommandHelp(button.command) : "project.json has no such command.";
-        if (offered && notBuilt)
-        {
-            help = NotBuiltTooltip;
-        }
-        else if (!nothing.empty())
-        {
-            help = nothing;
-        }
-        else if (primary && !unready.empty())
-        {
-            help = unready;
-        }
-        else if (primary && dashboard_ && dashboard_->TrainsElsewhere())
-        {
-            help = "A training already runs in this project, in a terminal or another window.";
-        }
-        else if (primary && offered && !trainStart_.empty())
-        {
-            help += "\n\n" + trainStart_;
-        }
-        if (std::string const promise = primary && offered ? computers_.Promise() : std::string(); !promise.empty()) help += "\n\n" + promise;
-        bool pressed = false;
-        if (primary)
-        {
-            // The only filled button of the window.
-            pressed = IconLabelButton(button.label, StudioIcon::Train, help.c_str(), enabled, true);
-        }
-        else
-        {
-            ImGui::BeginDisabled(!enabled);
-            pressed = ImGui::Button(button.label);
-            ImGui::EndDisabled();
-            ItemTooltip(help.c_str());
-        }
-        if (pressed)
-        {
-            Launch(button.command);
-        }
-        ImGui::SameLine();
-    }
-    launchSettings_.Draw(project_, references_, TrainsWithRunner(), programs_, [this] { DrawComputers(); });
+    if (!trainStartReadAt_ || std::chrono::steady_clock::now() - *trainStartReadAt_ >= TrainStartPeriod) RefreshTrainStart();
+    std::vector<TopButton> buttons;
+    // A terminal run followed here can be paused; its own terminal stops it.
+    if (Pausable()) buttons.push_back(PauseButton());
+    for (schema::ProjectCommand const command : {schema::ProjectCommand::Train, schema::ProjectCommand::Evaluate, schema::ProjectCommand::Inference})
+        buttons.push_back(LaunchButton(command));
+    return buttons;
 }
 
 bool ProjectWindow::AlgorithmShares() const
@@ -2557,91 +2471,32 @@ std::string ProjectWindow::ShareWithComputers(std::vector<std::string>& argument
     return {};
 }
 
-float ProjectWindow::RunningActionsWidth() const
+std::vector<ProjectWindow::TopButton> ProjectWindow::RunningButtons()
 {
-    float width = ButtonWidth(StopLabel());
-    if (Pausable())
-    {
-        width += ButtonWidth("Resume") + ImGui::GetStyle().ItemSpacing.x;
-    }
-    return width;
+    std::vector<TopButton> buttons;
+    if (Pausable()) buttons.push_back(PauseButton());
+    TopButton stop;
+    stop.action.label = StopLabel();
+    stop.action.icon = StudioIcon::Stop;
+    stop.help = stopRequested_ ? "End the program at once (the last complete checkpoint stays)."
+        : running_ == schema::ProjectCommand::Train ? "Ask training to save a checkpoint and stop after the current update."
+                                                    : "Stop the run and its automatically opened viewer.";
+    stop.press = [this] { StopOrKill(); };
+    buttons.push_back(std::move(stop));
+    return buttons;
 }
 
-void ProjectWindow::DrawRunningActions()
+void ProjectWindow::DrawRunProblems()
 {
-    if (Pausable())
-    {
-        DrawPauseButton();
-        ImGui::SameLine();
-    }
-    char const* stopHelp = "Stop the run and its automatically opened viewer.";
-    if (stopRequested_) stopHelp = "End the program at once (the last complete checkpoint stays).";
-    else if (running_ == schema::ProjectCommand::Train)
-        stopHelp = "Ask training to save a checkpoint and stop after the current update.";
-    bool const pressed = ImGui::Button(StopLabel());
-    ItemTooltip(stopHelp);
-    stopButtonCenter_ = ItemCenter();
-    if (pressed) StopOrKill();
-}
-
-void ProjectWindow::DrawMessages()
-{
-    // The line of the status is kept when there is none, so that a message does not push the page down.
-    if (status_.empty())
-    {
-        ImGui::Dummy(ImVec2(0.F, ImGui::GetTextLineHeight()));
-    }
-    else
-    {
-        ImGui::BeginGroup();
-        if (statusIsError_)
-        {
-            StatusLine(editor::Health::Watch, status_.c_str());
-            if (statusOffersFresh_)
-            {
-                ContinueLine(ImGui::CalcTextSize("From scratch").x + 2.F * ImGui::GetStyle().FramePadding.x);
-                if (ImGui::SmallButton("From scratch")) Repair(editor::ReadinessFix::StartFresh);
-            }
-        }
-        else
-        {
-            MutedWrapped(status_.c_str());
-        }
-        ImGui::EndGroup();
-    }
-    if (control_)
-    {
-        if (!control_->LastError().empty())
-        {
-            StatusLine(editor::Health::Watch, control_->LastError().c_str());
-        }
-        auto const command = control_->LastCommandResult();
-        if (command && command->state == ipc::CommandState::Indeterminate)
-        {
-            StatusLine(editor::Health::Watch, "The run did not confirm the last command.", command->message.c_str());
-        }
-    }
-    if (std::optional<editor::LoadedModel> const& model = loadedModel_.Model())
-    {
-        // What the program itself reported: the model really loaded, not the one selected. On the line
-        // of the status, so that the page does not move.
-        ImGui::SameLine();
-        ImGui::TextColored(FaintText, "%s", ("Model: " + model->role + ", update " + model->update).c_str());
-        std::string const details = "Role " + model->role + "\nFile " + model->file + "\nCheckpoint update " + model->update
-            + "\nSHA-256 " + model->sha256 + "\n\nReported by the program after it verified the file.";
-        ItemTooltip(details.c_str());
-    }
+    if (!control_) return;
+    if (!control_->LastError().empty()) StatusLine(editor::Health::Watch, control_->LastError().c_str());
+    auto const command = control_->LastCommandResult();
+    if (command && command->state == ipc::CommandState::Indeterminate)
+        StatusLine(editor::Health::Watch, "The run did not confirm the last command.", command->message.c_str());
 }
 
 void ProjectWindow::DrawWatchedEnvironment()
 {
-    if (!ChoosesWatchedEnvironment())
-    {
-        return;
-    }
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "The viewer shows");
-    ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * WatchedEnvironmentWidthInEms);
     std::string const current = "Env " + std::to_string(watchedEnvironment_);
     if (ImGui::BeginCombo("##watched-environment", current.c_str()))
@@ -2794,10 +2649,10 @@ std::string ProjectWindow::CurriculumCompletedAt() const
     return {};
 }
 
-std::string ProjectWindow::GoalOf(std::vector<std::string> const& arguments)
+editor::RunGoal ProjectWindow::GoalOfRun() const
 {
-    auto const goal = std::find(arguments.begin(), arguments.end(), "--until-passed");
-    return goal != arguments.end() && std::next(goal) != arguments.end() ? *std::next(goal) : std::string();
+    return {goalSuite_ ? *goalSuite_ : editor::TrainGoalOf(NextArguments(schema::ProjectCommand::Train)),
+        project_.RunsCommonCurriculum() && scenario_.SavedCurriculum().kind == editor::CurriculumResume::Kind::Completed};
 }
 
 std::vector<std::string> ProjectWindow::NextArguments(schema::ProjectCommand command) const
@@ -2854,7 +2709,7 @@ std::string ProjectWindow::TrainingEndText(std::string const& what, bool goalMis
     if (TrainsWithRunner())
     {
         dashboard_->Refresh();
-        if (runtime::RunLog const* const log = dashboard_->Log()) shortfall = editor::GoalShortfall(*log, goalSuite_);
+        if (runtime::RunLog const* const log = dashboard_->Log()) shortfall = editor::GoalShortfall(*log, GoalOfRun().suite);
     }
     // ppokit-run found every stage passed and trained nothing: "finished" would hide that nothing happened.
     constexpr std::string_view NothingLeft = "The curriculum is completed: nothing is left to train.";
@@ -2872,8 +2727,11 @@ std::string ProjectWindow::TrainingEndText(std::string const& what, bool goalMis
                        + ". To train further, change a stage or switch off \"Use a curriculum\".")
             + withoutGoal;
     }
-    // The length was reached before it started: its journal and its tests are those of the run before.
-    if (TrainsWithRunner() && trainedFrom_ && trainedFrom_->update && checkpoint && checkpoint->update == trainedFrom_->update)
+    // The length was reached before it started: its journal and its tests are those of the run before. An environment that
+    // decides may have started over, up to the same update; without one, only the weights of the rewards were saved.
+    bool const startedOver = startLeftToEnvironment_ && Saved(project_.LatestCheckpoint(), checkpointBefore_);
+    if (TrainsWithRunner() && trainedFrom_ && trainedFrom_->update && checkpoint && checkpoint->update == trainedFrom_->update
+        && !startedOver)
     {
         return editor::NothingTrainedText(trainLimit_, limitFromLaunchSettings_);
     }
@@ -2882,9 +2740,14 @@ std::string ProjectWindow::TrainingEndText(std::string const& what, bool goalMis
         return what + " finished." + withoutGoal;
     }
     std::vector<std::string> const next = NextArguments(schema::ProjectCommand::Train);
+    std::optional<std::uint64_t> const reached = checkpoint ? checkpoint->update : std::nullopt;
+    // Without a number of updates, a run profile gives a last update: the one this training just reached.
+    bool const numbered = std::any_of(next.begin(), next.end(),
+        [](std::string const& argument) { return argument == "--updates" || argument == "--until-curriculum"; });
+    std::optional<std::uint64_t> const limit = editor::TrainLimitOf(next);
     return editor::GoalNotReachedText(shortfall,
-               editor::TrainFurtherStep(editor::TrainStartOf(next), editor::TrainLimitOf(next),
-                   checkpoint ? checkpoint->update : std::nullopt),
+               editor::TrainFurtherStep(editor::TrainStartOf(next, project_.environmentRunProfile),
+                   limit || numbered || !project_.environmentRunProfile ? limit : reached, reached),
                BestPlayWouldShow())
         + withoutGoal;
 }
@@ -2899,7 +2762,7 @@ editor::ProgramFailure ProjectWindow::Failure(std::string const& what, int code)
     else if (failure.cause == editor::FailureCause::Killed && running_ == schema::ProjectCommand::Train && TrainsWithRunner()
         && !tuneRunning_ && !timelineRunning_)
     {
-        failure.text += " " + editor::TrainAgainStep(editor::TrainStartOf(NextArguments(schema::ProjectCommand::Train)),
+        failure.text += " " + editor::TrainAgainStep(editor::TrainStartOf(NextArguments(schema::ProjectCommand::Train), project_.environmentRunProfile),
             editor::ReadTrainCheckpoint(project_.LatestCheckpoint()));
     }
     else if (failure.cause == editor::FailureCause::NoPolicy)
@@ -2936,7 +2799,7 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
     }
     else if (recordingReplay_ && !userStopped_ && (code == 0 || code == NotPassedExitCode))
     {
-        Report("Replay ready. Choose Watch next to an episode.", false);
+        Report("Replay ready. Press the play icon of an episode.", false);
     }
     else if (recordingXray_ && !userStopped_ && (code == 0 || code == NotPassedExitCode))
     {
@@ -2997,14 +2860,6 @@ void ProjectWindow::StopOrKill()
     RequestStop();
 }
 
-void ProjectWindow::DrawNavigation()
-{
-    for (std::size_t entry = 0; entry < std::size(Entries); ++entry)
-    {
-        DrawNavigationEntry(entry);
-    }
-}
-
 bool ProjectWindow::HasPage(Section section) const
 {
     if (section == Section::Environment) return project_.SettingsFile().has_value();
@@ -3057,52 +2912,33 @@ std::string ProjectWindow::HelpOf(Section section) const
     return help;
 }
 
-/**
- * @brief One entry: its name, a tinted background when one of its pages is shown, and at most
- *        one dot, the most pressing of its pages; the tooltip says what it is about.
- */
-void ProjectWindow::DrawNavigationEntry(std::size_t entry)
+MenuEntry ProjectWindow::MenuEntryOf(std::size_t entry) const
 {
-    char const* const label = Entries[entry].label;
-    float const line = ImGui::GetTextLineHeight();
-    float const height = line * NavigationEntryLines;
-    float const width = ImGui::GetContentRegionAvail().x;
-    ImVec2 const topLeft = ImGui::GetCursorScreenPos();
-    bool const selected = EntryOf(section_) == entry;
-    if (ImGui::InvisibleButton(label, ImVec2(width, height)) && !selected)
-    {
-        Open(PageOfEntry(entry));
-    }
-    bool const hovered = ImGui::IsItemHovered();
-    ImVec2 const bottomRight(topLeft.x + width, topLeft.y + height);
-    ImDrawList& drawList = *ImGui::GetWindowDrawList();
-    if (selected || hovered)
-    {
-        drawList.AddRectFilled(topLeft, bottomRight, ImGui::GetColorU32(RaisedSurface), ImGui::GetStyle().FrameRounding);
-    }
-    drawList.AddText(ImVec2(topLeft.x + line * NavigationPaddingInLines, topLeft.y + (height - line) * 0.5F),
-        selected ? ImGui::GetColorU32(ImGuiCol_Text) : ImGui::GetColorU32(MutedText), label);
-
-    // The marks are listed from the most pressing on; a page without one says nothing.
-    PageMark mark = PageMark::None;
-    std::string help;
+    MenuEntry line;
+    line.label = Entries[entry].label;
+    line.icon = Entries[entry].icon;
+    // One dot at most, the most pressing of its pages; they are listed from the most pressing on.
     for (PageMark const candidate : {PageMark::Problem, PageMark::Live, PageMark::Unsaved, PageMark::None})
     {
         for (Section const page : PagesOfEntry(entry))
         {
             if (MarkOf(page) != candidate) continue;
-            help += (help.empty() ? "" : "\n") + HelpOf(page);
-            mark = candidate;
+            line.help += (line.help.empty() ? "" : "\n") + HelpOf(page);
+            line.mark = candidate;
         }
-        if (!help.empty()) break;
+        if (!line.help.empty()) break;
     }
-    for (PageInfo const& page : Entries[entry])
-    {
-        navigationCenters_[static_cast<std::size_t>(page.section)] = ImVec2(topLeft.x + width * 0.5F, topLeft.y + height * 0.5F);
-    }
-    DrawPageMark(mark, ImVec2(bottomRight.x - line * NavigationPaddingInLines, topLeft.y + height * 0.5F));
-    // A problem must be readable at once: no hover delay.
-    ItemTooltip(help.c_str(), mark == PageMark::Problem ? ImGuiHoveredFlags_None : ImGuiHoveredFlags_DelayShort);
+    return line;
+}
+
+void ProjectWindow::DrawNavigation()
+{
+    std::vector<MenuEntry> entries;
+    for (std::size_t entry = 0; entry < std::size(Entries); ++entry) entries.push_back(MenuEntryOf(entry));
+    std::optional<std::size_t> const clicked = SideMenu(entries, EntryOf(section_));
+    for (std::size_t entry = 0; entry < std::size(Entries); ++entry)
+        for (PageInfo const& page : Entries[entry]) navigationCenters_[static_cast<std::size_t>(page.section)] = SideMenuCenter(entry);
+    if (clicked) Open(PageOfEntry(*clicked));
 }
 
 ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
@@ -3167,9 +3003,11 @@ bool ProjectWindow::SectionUnsaved(Section section) const
 void ProjectWindow::DrawSectionIssues()
 {
     bool any = false;
+    // While task.json does not read, its three pages have the same reason to be empty.
+    Section const subject = !task_ && IsTaskPage(section_) ? Section::Task : section_;
     for (SectionIssue const& issue : frameIssues_)
     {
-        if (issue.section == section_ && !issue.shownByView)
+        if (issue.section == subject && !issue.shownByView)
         {
             if (!issue.readiness)
             {
@@ -3187,7 +3025,7 @@ void ProjectWindow::DrawSectionIssues()
                 bool const records = issue.fix == editor::ReadinessFix::RecordTeacher;
                 ImGui::BeginDisabled(ConfigurationLocked() || (records && evaluationNotBuilt_));
                 if (ImGui::SmallButton(records ? "Record the teacher"
-                            : issue.fix == editor::ReadinessFix::StartFresh ? "From scratch" : "Fix")) Repair(issue.fix);
+                            : issue.fix == editor::ReadinessFix::StartFresh ? "Start from scratch" : "Fix")) Repair(issue.fix);
                 ImGui::EndDisabled();
                 if (records && evaluationNotBuilt_) ItemTooltip(NotBuiltTooltip);
             }
@@ -3214,7 +3052,7 @@ void ProjectWindow::DrawSectionIssues()
 void ProjectWindow::DrawSection()
 {
     ApplyEditingPolicy();
-    // Without a settings file or a curriculum the environment has only its task to show.
+    // Without a settings file or a curriculum the environment has the pages of its task only.
     if (!HasPage(section_)) section_ = Section::Task;
     std::size_t const entry = EntryOf(section_);
     lastPages_[entry] = section_;
@@ -3261,6 +3099,8 @@ void ProjectWindow::DrawPage()
         DrawEvaluation();
         break;
     case Section::Task:
+    case Section::Actions:
+    case Section::Rewards:
         DrawTask();
         break;
     case Section::Run:
@@ -3305,8 +3145,7 @@ void ProjectWindow::DrawOverview()
     {
         // The parts carry the names of their pages (PartsOfProject).
         std::string const& name = overview_.parts[*click.part].name;
-        if (name == "Environment") Open(Section::Environment);
-        else if (name == "Task") Open(Section::Task);
+        if (name == "Environment") Open(task_ ? Section::Task : Section::Environment);
         else if (name == "Network") Open(Section::Network);
         else if (name == "Curriculum") Open(Section::Curriculum);
         else Open(Section::Evaluation);
@@ -3320,19 +3159,15 @@ void ProjectWindow::OpenCurriculum()
 
 void ProjectWindow::DrawNetwork()
 {
-    ViewHeader("Network", "The blocks that turn what the agent sees into actions.\n"
-                          "Drag from pin to pin to connect. Double-click a block for its settings. Del removes.");
     if (network_)
     {
         network_->Draw();
         if (network_->TakeFileRequest()) TakeNetworkFile();
         return;
     }
+    ViewHeader("Network", "The blocks that turn what the agent sees into actions.");
     // Without a network the first line of the view already says why (DrawSectionIssues).
-    if (!task_)
-    {
-        MutedWrapped("The network needs a valid task.json first.");
-    }
+    if (!task_) EmptyState(StudioIcon::Network, "The network needs a valid task.json first.");
 }
 
 void ProjectWindow::WatchEpisode(std::size_t index)
@@ -3391,7 +3226,7 @@ void ProjectWindow::DrawEvaluation()
         }
         if (evaluation_ && evaluation_->TakeMetricsRequest())
         {
-            section_ = Section::Task;
+            section_ = Section::Rewards;
         }
         if (evaluation_)
         {
@@ -3407,12 +3242,14 @@ void ProjectWindow::DrawEvaluation()
     }
     if (BeginViewColumn("evaluation"))
     {
-        ViewHeader("Evaluation",
-            "Plays the trained agent on games it never trained on, and checks what it reaches.");
-        // With a task, the first line of the view says which suite does not read (DrawSectionIssues).
-        if (!task_) MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
-        else if (auto const action = EvaluationView::DrawExportButtons())
-            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action);
+        // An agent can be exported even when a suite does not read: the first line of the view says which one (DrawSectionIssues).
+        std::optional<std::size_t> const action = task_ ? ViewHeader("Evaluation", EvaluationPurpose, {ExportViewAction(), ImportViewAction()})
+                                                        : ViewHeader("Evaluation", EvaluationPurpose);
+        std::optional<editor::ExportAction> asked;
+        if (task_) asked = FormatMenu(action == 0U, ViewActionCenter(0));
+        else EmptyState(StudioIcon::Verdict, "The suites need a valid task.json first.");
+        if (action == 1U) asked = editor::ExportAction::ImportOnnx;
+        if (asked) exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *asked);
     }
     EndViewColumn();
 }
@@ -3467,8 +3304,7 @@ void ProjectWindow::DrawCurriculum()
     if (BeginViewColumn("curriculum"))
     {
         RefreshCurriculum();
-        scenario_.DrawCurriculumHeader();
-        if (DrawCurriculumSwitch()) scenario_.DrawCurriculum();
+        if (std::optional<bool> const use = scenario_.DrawCurriculum()) SwitchCurriculum(*use);
     }
     EndViewColumn();
 }
@@ -3496,28 +3332,10 @@ void ProjectWindow::SwitchCurriculum(bool enabled)
     }
 }
 
-bool ProjectWindow::DrawCurriculumSwitch()
-{
-    bool enabled = project_.curriculumEnabled;
-    bool const running = Running();
-    ImGui::BeginDisabled(running);
-    if (ImGui::Checkbox("Use a curriculum", &enabled)) SwitchCurriculum(enabled);
-    ImGui::EndDisabled();
-    if (running) ItemTooltip("Stop the running program to change this.");
-    else ItemTooltip("On: Train follows the stages below, from easy to hard.\n"
-                "Off: Train runs standard training on the environment as configured. The stages and the "
-                "progress already made stay saved: switching the curriculum on again continues at the same "
-                "stage.\n"
-                "Evaluation, BEST, checkpoints, resume and inference work the same either way.");
-    ImGui::Spacing();
-    return project_.curriculumEnabled;
-}
-
 void ProjectWindow::DrawTraining()
 {
     if (training_)
     {
-        training_->SetReady(UnreadyText().empty());
         TuneContext context = TuneState();
         std::vector<std::string> const console = tuneRunning_
             ? ConsoleSince(trialRunning_ ? TrialCommandWord : TuneCommandWord) : std::vector<std::string>();
@@ -3692,6 +3510,9 @@ void ProjectWindow::ReadTaskSnapshot()
     if (texts.empty()) throw std::runtime_error("The task file could not be read.");
     task_ = schema::ParseTaskSchema(texts.begin()->second, project_.Task().filename().u8string());
     taskOnDisk_ = std::move(texts);
+    actionMaps_.clear();
+    for (schema::ActionGroup const& group : task_->actions)
+        actionMaps_.push_back(group.head == schema::ActionHead::Gaussian ? editor::ActionMapOf(TaskText(), group.name) : std::string());
 }
 
 void ProjectWindow::CheckTaskWrite() const
@@ -3855,181 +3676,153 @@ void ProjectWindow::AskActionMap(std::vector<std::string> groups, std::string ma
 
 void ProjectWindow::DrawActionMapConfirmation()
 {
-    if (std::exchange(actionMapAsked_, false)) ImGui::OpenPopup(ActionMapPopup);
-    ImVec2 const area = ImGui::GetMainViewport()->WorkSize;
-    ImGui::SetNextWindowSize({std::min(32.F * ImGui::GetFontSize(), area.x * 0.94F), 0.F});
-    if (!ImGui::BeginPopupModal(ActionMapPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
-    {
-        return;
-    }
+    std::string const title = "Use " + actionMap_ + " at the limits?###action-map";
+    if (std::exchange(actionMapAsked_, false)) OpenDialog(title.c_str());
+    if (!BeginDialog(title.c_str())) return;
     std::string names;
     for (std::string const& group : actionMapGroups_) names += (names.empty() ? "'" : ", '") + group + "'";
-    ImGui::TextWrapped("Apply %s to %s?", actionMap_.c_str(), names.c_str());
-    ImGui::SeparatorText("What this changes");
-    ImGui::TextWrapped("The task file will be updated. You can undo this change.");
-    if (!CompiledEnvironment().empty()) ImGui::TextWrapped("Rebuild the environment before running the project.");
+    ImGui::TextWrapped("Changes %s in task.json. You can undo it.", names.c_str());
+    if (!CompiledEnvironment().empty()) ImGui::TextWrapped("Build the environment again before running the project.");
     DrawTaskModelImpact(project_);
-    ImGui::Separator();
-    bool const change = ImGui::Button("Change");
-    ImGui::SetItemDefaultFocus();
-    if (change || AnswerPressed())
-    {
-        ChangeActionMap(actionMapGroups_, actionMap_);
-        actionMapSource_.clear();
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel") || CancelPressed())
+    FormAnswer const answer = FormButtons({"Change", StudioIcon::Check});
+    if (answer == FormAnswer::Accept) ChangeActionMap(actionMapGroups_, actionMap_);
+    if (answer != FormAnswer::None)
     {
         actionMapSource_.clear();
-        ImGui::CloseCurrentPopup();
+        CloseDialog();
     }
-    ImGui::EndPopup();
+    EndDialog();
+}
+
+EnvironmentCheckModel ProjectWindow::CheckShown() const
+{
+    EnvironmentCheckModel check;
+    check.offered = TrainsWithRunner();
+    check.running = environmentCheck_.Running();
+    check.refusal = !task_ ? "The check needs a valid task.json first." : notBuilt_ ? NotBuiltTooltip : nullptr;
+    check.report = environmentCheck_.Report() ? &*environmentCheck_.Report() : nullptr;
+    return check;
+}
+
+TaskModel ProjectWindow::TaskShown() const
+{
+    TaskModel model;
+    model.header.check = CheckShown();
+    if (!task_) return model; // The first line of the page says why (DrawSectionIssues).
+    model.header.addsCurriculum = !task_->scenario.empty() && TrainsWithRunner() && !project_.HasDeclaredCurriculum();
+    model.header.curriculumRefusal = ConfigurationLocked() ? TaskLocked : nullptr;
+    model.task = &*task_;
+    model.blocked = TaskEditBlocked();
+    model.locked = ConfigurationLocked();
+    model.maps = actionMaps_;
+    model.mapUndo = CanUndoActionMap();
+    model.facts = {project_.Task().u8string(), project_.environmentLibrary, project_.networkLibrary, HasPage(Section::Curriculum)};
+    return model;
+}
+
+RewardModel ProjectWindow::RewardsShown()
+{
+    RewardModel model;
+    model.editable = TrainsWithRunner();
+    model.running = Running();
+    model.probe = rewardProbe_ ? &*rewardProbe_ : nullptr;
+    model.refused = !rewardProbe_ && !rewardProbeRuns_ && !rewardProbeOf_.empty();
+    model.gamma = TrainingGamma();
+    // The training that runs has taken those that waited.
+    model.pending = running_ == schema::ProjectCommand::Train ? waitingWeights_.kept : waitingWeights_.Text();
+    return model;
+}
+
+void ProjectWindow::Answer(TaskAction action)
+{
+    switch (action)
+    {
+    case TaskAction::None:
+        break;
+    case TaskAction::Check:
+        environmentCheck_.Start(schema::FindProgram(project_, schema::ProjectCommand::Train, programs_),
+            project_.manifestName.empty() ? project_.root : project_.Manifest());
+        checkAsked_ = true; // Also from its own dialog, to play again: it is open already then.
+        break;
+    case TaskAction::Stop:
+        environmentCheck_.Stop();
+        break;
+    case TaskAction::OpenFile:
+        if (!OpenWithDefaultProgram(project_.Task())) Report("No program opens " + project_.Task().u8string() + ".", true);
+        break;
+    case TaskAction::AddCurriculum:
+        AddCurriculum();
+        break;
+    }
+}
+
+void ProjectWindow::Answer(TaskClick click)
+{
+    Answer(click.header);
+    if (click.edit) taskDialog_.emplace(std::move(*click.edit), TaskText());
+    if (!click.mapOf.empty()) AskActionMap({click.mapOf}, click.map);
+    if (click.undoMap) (void)UndoActionMap();
+    if (click.curriculum) OpenCurriculum();
+}
+
+void ProjectWindow::Answer(RewardClick click)
+{
+    Answer(click.header);
+    if (click.edit) taskDialog_.emplace(std::move(*click.edit), TaskText());
+    if (click.keepLongest) KeepLongestEpisode();
+    // A click can deactivate one weight and activate the next in either row order.
+    // Commit against the outgoing snapshot before recording the new field's starting point.
+    if (!click.changed.empty()) ChangeRewardWeight(click.changed, rewardView_.weight);
+    if (click.left)
+    {
+        rewardView_.typed.clear();
+        weightBefore_.clear();
+    }
+    if (click.entered) weightBefore_ = TaskText();
+    if (click.evaluation) section_ = Section::Evaluation;
+    if (click.progress)
+    {
+        section_ = Section::Run;
+        dashboard_->SelectTab(TrainingDashboardView::Tab::Rewards);
+    }
 }
 
 void ProjectWindow::DrawTask()
 {
-    if (BeginViewColumn("task"))
+    TaskModel const model = TaskShown();
+    if (section_ == Section::Task) Answer(DrawObservations(model, taskView_));
+    else if (section_ == Section::Actions) Answer(DrawActions(model, taskView_));
+    else
     {
-        TaskAction const action = DrawTaskHeader(TrainsWithRunner(), environmentCheck_.Running(), environmentCheck_.Report(),
-            notBuilt_ ? NotBuiltTooltip : nullptr);
-        if (action == TaskAction::Check)
-        {
-            environmentCheck_.Start(schema::FindProgram(project_, schema::ProjectCommand::Train, programs_),
-                project_.manifestName.empty() ? project_.root : project_.Manifest());
-        }
-        else if (action == TaskAction::Stop) environmentCheck_.Stop();
-        else if (action == TaskAction::OpenFile && !OpenWithDefaultProgram(project_.Task()))
-        {
-            Report("No program opens " + project_.Task().u8string() + ".", true);
-        }
-        // Without a task the first line of the view says why (DrawSectionIssues).
-        bool const compact = ImGui::GetContentRegionAvail().x < 19.F * ImGui::GetFontSize();
-        if (compact) ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, 2.F);
-        // ImGui remembers the selected tab. Never inherit it from another open project.
-        std::string const tabs = "task-tabs##" + project_.Task().generic_u8string();
-        if (task_ && ImGui::BeginTabBar(tabs.c_str(), ImGuiTabBarFlags_FittingPolicyScroll))
-        {
-            if (ImGui::BeginTabItem("Observations"))
-            {
-                DrawTaskObservation();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem("Actions"))
-            {
-                DrawActionKinds();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem("Rewards"))
-            {
-                DrawTaskRewards();
-                ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
-        }
-        if (compact) ImGui::PopStyleVar();
-        if (task_)
-        {
-            DrawTaskMetrics();
-            ImGui::Spacing();
-            if (ImGui::TextLink(taskDetailsShown_ ? "Hide details###task-details" : "Show details###task-details"))
-            {
-                taskDetailsShown_ = !taskDetailsShown_;
-            }
-            ItemTooltip("The file, the modules and the scenario parameters of the task.");
-            if (taskDetailsShown_)
-            {
-                DrawTaskDetails();
-            }
-            if (!task_->scenario.empty() && TrainsWithRunner() && !project_.HasDeclaredCurriculum())
-            {
-                constexpr char addCurriculum[] = "+ Add curriculum";
-                if (taskDetailsShown_) ImGui::Spacing();
-                else ContinueLine(ImGui::CalcTextSize(addCurriculum).x + 2.F * ImGui::GetFontSize(), ImGui::GetFontSize());
-                ImGui::BeginDisabled(ConfigurationLocked());
-                if (ImGui::TextLink(addCurriculum))
-                {
-                    try
-                    {
-                        editor::CreateCurriculum(project_, *task_, projectOnDisk_);
-                        projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
-                        OpenCurriculum();
-                        Report("Curriculum created and enabled.", false);
-                    }
-                    catch (std::exception const& error)
-                    {
-                        Report(std::string("Cannot create curriculum: ") + error.what(), true);
-                    }
-                }
-                ImGui::EndDisabled();
-                HelpMark("Create and enable a plan with one stage. Check its settings before training.");
-            }
-        }
+        if (task_) ProbeRewards();
+        Answer(DrawRewards(model, taskView_, RewardsShown(), rewardView_));
     }
-    EndViewColumn();
-    if (taskScrollTo_)
-    {
-        ImGui::SetScrollFromPosY(*taskScrollTo_ - ImGui::GetWindowPos().y, 0.5F);
-        taskScrollTo_.reset();
-    }
+    Answer(DrawEnvironmentCheck(CheckShown(), std::exchange(checkAsked_, false)));
     // A successful submission can invalidate every reference held by a row. Do it last.
     DrawTaskDialog();
 }
 
-namespace {
-
-constexpr char TaskLocked[] = "Stop the running program to edit this task.";
-
-void TaskRowName(std::string const& name)
+void ProjectWindow::AddCurriculum()
 {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextWrapped("%s", name.c_str());
+    try
+    {
+        editor::CreateCurriculum(project_, *task_, projectOnDisk_);
+        projectOnDisk_ = editor::TextsOnDisk({project_.Manifest()});
+        OpenCurriculum();
+        Report("Curriculum created and enabled.", false);
+    }
+    catch (std::exception const& error)
+    {
+        Report(std::string("Cannot create curriculum: ") + error.what(), true);
+    }
 }
-
-} // namespace
 
 char const* ProjectWindow::TaskEditBlocked() const noexcept
 {
     if (ConfigurationLocked()) return TaskLocked;
     if (!projectError_.empty()) return "Fix the project file before editing the task.";
-    if (Unsaved()) return "Save or revert the other changes in this project before editing the task.";
+    if (Unsaved()) return "Save or revert the other changes of the project first.";
     return nullptr;
-}
-
-void ProjectWindow::DrawTaskAdd(editor::TaskSection section, char const* label)
-{
-    char const* blocked = TaskEditBlocked();
-    ImGui::BeginDisabled(blocked != nullptr);
-    if (AccentButton(label)) taskDialog_.emplace(editor::EditTaskEntry(*task_, section), TaskText());
-    ImGui::EndDisabled();
-    if (blocked) MutedWrapped(blocked);
-}
-
-void ProjectWindow::DrawTaskControls(editor::TaskSection section, std::string const& name, bool last)
-{
-    if (taskSavedRow_ == name)
-    {
-        taskScrollTo_ = ImGui::GetCursorScreenPos().y;
-        taskSavedRow_.clear();
-    }
-    char const* blocked = TaskEditBlocked();
-    ImGui::PushID(name.c_str());
-    ImGui::BeginDisabled(blocked != nullptr);
-    if (ImGui::Button("Edit")) taskDialog_.emplace(editor::EditTaskEntry(*task_, section, name), TaskText());
-    if (blocked) ItemTooltip(blocked, ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(last);
-    if (ImGui::Button("Delete"))
-    {
-        auto edit = editor::EditTaskEntry(*task_, section, name);
-        edit.remove = true;
-        taskDialog_.emplace(std::move(edit), TaskText());
-    }
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
-    if (last || blocked)
-        ItemTooltip(blocked ? blocked : "Keep at least one entry. Add another first.", ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::PopID();
 }
 
 void ProjectWindow::DrawTaskDialog()
@@ -4040,7 +3833,7 @@ void ProjectWindow::DrawTaskDialog()
     if (result == TaskDialog::Result::Saved)
     {
         auto const& entry = taskDialog_->Entry();
-        if (!entry.remove) taskSavedRow_ = entry.name;
+        if (!entry.remove) taskView_.savedRow = entry.name;
         if (editor::ChangesTaskContract(entry)) NoteCompiledContract();
         Reload();
         trainStartReadAt_.reset();
@@ -4051,100 +3844,27 @@ void ProjectWindow::DrawTaskDialog()
     readAgainAt_.reset();
 }
 
-void ProjectWindow::DrawTaskObservation()
+ProjectWindow::WaitingWeights ProjectWindow::ReadWaitingWeights() const
 {
-    auto const& groups = task_->observation.groups;
-    std::string const count = editor::CountText(task_->observation.size, "value") + " in " + editor::CountText(groups.size(), "group");
-    DrawTaskAdd(editor::TaskSection::Observation, "+ Add observation");
-    SectionHeader("The agent sees", count.c_str());
-    bool const narrow = ImGui::GetContentRegionAvail().x < 30.F * ImGui::GetFontSize();
-    if (!ImGui::BeginTable("observation", narrow ? 1 : 2, ImGuiTableFlags_BordersInnerH)) return;
-    ImGui::TableSetupColumn("Observation", ImGuiTableColumnFlags_WidthStretch);
-    if (!narrow) ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed);
-    for (auto const& group : groups)
-    {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        TaskRowName(group.name);
-        std::string const size = group.isSet ? "up to " + std::to_string(group.capacity) + " x " + std::to_string(group.features)
-                                             : editor::CountText(group.features, "value");
-        ContinueLine(ImGui::CalcTextSize(size.c_str()).x);
-        ImGui::TextColored(FaintText, "%s", size.c_str());
-        if (group.isSet) ItemTooltip("Maximum number of items and values per item.");
-        std::string names;
-        for (auto const& field : group.featureNames) names += (names.empty() ? "" : ", ") + field;
-        if (!names.empty()) MutedWrapped(names.c_str());
-        if (!narrow) ImGui::TableNextColumn();
-        DrawTaskControls(editor::TaskSection::Observation, group.name, groups.size() == 1);
-    }
-    ImGui::EndTable();
-}
-
-void ProjectWindow::DrawTaskMetrics()
-{
-    if (task_->metrics.empty())
-    {
-        return;
-    }
-    SectionHeader("It is judged on");
-    bool const narrow = ImGui::GetContentRegionAvail().x < 38.F * ImGui::GetFontSize();
-    if (ImGui::BeginTable("metrics", narrow ? 1 : 3, ImGuiTableFlags_BordersInnerH))
-    {
-        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
-        if (!narrow)
-        {
-            ImGui::TableSetupColumn("Metric", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Unit", ImGuiTableColumnFlags_WidthFixed);
-        }
-        for (auto const& metric : task_->metrics)
-        {
-            bool const flag = metric.kind == schema::MetricKind::Flag;
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", metric.label.empty() ? metric.name.c_str() : metric.label.c_str());
-            if (!narrow) ImGui::TableNextColumn();
-            // The name the conditions of an evaluation use.
-            ImGui::PushTextWrapPos(0.F);
-            MonoText((metric.name + (flag ? ".rate" : ".mean")).c_str(), FaintText);
-            ImGui::PopTextWrapPos();
-            ItemTooltip(flag ? "Yes or no in each episode: the evaluation uses the share of episodes."
-                             : "A number in each episode: the evaluation uses the mean.");
-            char const* unit = flag ? "yes/no" : metric.unit.c_str();
-            if (narrow) ContinueLine(ImGui::CalcTextSize(unit).x);
-            else ImGui::TableNextColumn();
-            ImGui::TextColored(FaintText, "%s", unit);
-        }
-        ImGui::EndTable();
-    }
-    if (ImGui::TextLink("Evaluation"))
-    {
-        section_ = Section::Evaluation;
-    }
-    HelpMark("Set the values to reach for these metrics in Evaluation.");
-}
-
-std::string ProjectWindow::PendingWeightsText() const
-{
-    if (!task_) return {};
-    std::string taken;
-    std::string kept;
+    WaitingWeights waiting;
+    if (!task_) return waiting;
     for (editor::RewardWeightChange const& change :
         editor::RewardWeightChanges(project_, *task_, trainStartMode_ == editor::TrainStart::Fresh))
     {
         char weights[64];
         if (change.taken && change.trained) std::snprintf(weights, sizeof weights, " %g (now %g)", change.wanted, *change.trained);
         else std::snprintf(weights, sizeof weights, " %g", change.taken ? change.wanted : *change.trained);
-        std::string& text = change.taken ? taken : kept;
+        std::string& text = change.taken ? waiting.taken : waiting.kept;
         text += (text.empty() ? "" : ", ") + change.label + weights;
     }
-    if (!taken.empty()) taken = "At the next Train: " + taken + ".";
-    if (!kept.empty()) kept = "The training keeps " + kept + ".";
-    return taken + (taken.empty() || kept.empty() ? "" : "\n") + kept;
+    if (!waiting.taken.empty()) waiting.taken = "At the next Train: " + waiting.taken + ".";
+    if (!waiting.kept.empty()) waiting.kept = "The training keeps " + waiting.kept + ".";
+    return waiting;
 }
 
 void ProjectWindow::KeepLongestEpisode()
 {
-    std::size_t const steps = static_cast<std::size_t>(longestEpisode_);
+    std::size_t const steps = static_cast<std::size_t>(rewardView_.longestEpisode);
     try
     {
         // The measured one is not kept: it follows the game when its time limit changes.
@@ -4205,12 +3925,12 @@ void ProjectWindow::PollRewardProbe()
         return;
     }
     rewardProbeRuns_ = false;
-    // A game that cannot be played leaves the weights alone on the page: Train says why.
+    // Nothing when the game could not be played: the page of the rewards says so.
     rewardProbe_ = editor::FindRewardProbe(rewardProbeLines_);
     rewardProbeLines_.clear();
     if (rewardProbe_)
     {
-        longestEpisode_ = static_cast<double>(editor::SavedLongestEpisode(project_).value_or(rewardProbe_->longestEpisode));
+        rewardView_.longestEpisode = static_cast<double>(editor::SavedLongestEpisode(project_).value_or(rewardProbe_->longestEpisode));
     }
 }
 
@@ -4250,330 +3970,8 @@ void ProjectWindow::ProbeRewards()
     }
     catch (std::exception const&)
     {
-        // As above: an estimate that cannot be made is not shown.
-        rewardProbe_.reset();
+        rewardProbe_.reset(); // As above.
     }
-}
-
-namespace {
-
-/** @brief When a reward was given, for its tooltip. */
-char const* TimingText(editor::RewardTiming timing) noexcept
-{
-    switch (timing)
-    {
-    case editor::RewardTiming::EveryStep: return "at every step";
-    case editor::RewardTiming::Sometimes: return "now and then, as often as in random play";
-    case editor::RewardTiming::Once: return "once, here at the last step";
-    case editor::RewardTiming::AtTheEnd: return "when the episode ends, here at its last step";
-    case editor::RewardTiming::NeverSeen: break;
-    }
-    return "never";
-}
-
-/** @brief A bar from the middle, to the right for points won and to the left for points lost, then the number. */
-void DrawEstimate(double value, double largest, ImVec4 const& color)
-{
-    float const em = ImGui::GetFontSize();
-    float const height = ImGui::GetFrameHeight();
-    ImVec2 const origin = ImGui::GetCursorScreenPos();
-    float const width = em * RewardBarWidthInEms;
-    float const middle = origin.x + width / 2.F;
-    float const top = origin.y + height * 0.32F;
-    float const bottom = origin.y + height * 0.68F;
-    ImDrawList* const draw = ImGui::GetWindowDrawList();
-    float const share = largest > 0.0 ? static_cast<float>(value / largest) : 0.F;
-    // Never thinner than a line: a reward that nearly vanished is still one.
-    float const length = std::copysign(std::max(std::abs(share) * (width / 2.F), 1.5F), share);
-    if (value != 0.0)
-    {
-        draw->AddRectFilled({std::min(middle, middle + length), top}, {std::max(middle, middle + length), bottom},
-            ImGui::GetColorU32(color), 2.F);
-    }
-    draw->AddLine({middle, origin.y + height * 0.18F}, {middle, origin.y + height * 0.82F}, ImGui::GetColorU32(FrameOutline));
-    char text[32];
-    std::snprintf(text, sizeof text, "%+.*f", std::abs(value) < 0.095 ? 3 : 2, value);
-    if (std::abs(value) < 0.0005) std::snprintf(text, sizeof text, value == 0.0 ? "0" : "~0");
-    PushMonoFont();
-    float const textWidth = ImGui::CalcTextSize(text).x;
-    float const right = origin.x + width + em * RewardEstimateWidthInEms;
-    draw->AddText({right - textWidth, origin.y + ImGui::GetStyle().FramePadding.y}, ImGui::GetColorU32(color), text);
-    PopMonoFont();
-    ImGui::Dummy({width + em * RewardEstimateWidthInEms, height});
-}
-
-} // namespace
-
-void ProjectWindow::DrawTaskRewards()
-{
-    DrawTaskAdd(editor::TaskSection::Reward, "+ Add reward");
-    ProbeRewards();
-    double const gamma = TrainingGamma();
-    std::size_t const longest = static_cast<std::size_t>(std::max(1.0, longestEpisode_));
-    // Without a measure of every reward of this task, the page is the one it was.
-    bool const estimated = rewardProbe_
-        && std::equal(rewardProbe_->channels.begin(), rewardProbe_->channels.end(), task_->rewards.begin(), task_->rewards.end(),
-            [](editor::RewardSample const& sample, schema::RewardChannel const& channel) { return sample.name == channel.name; });
-    std::size_t const channels = task_->rewards.size();
-    SectionHeader("It is rewarded for", editor::CountText(channels, "channel").c_str());
-    // A program of its own reads its weights where it wants.
-    bool const editable = TrainsWithRunner();
-    // Ctrl+S leaves the field, and a weight is written when its field is left.
-    (void)SavePressed();
-    std::string changed;
-    bool activated = false;
-    bool deactivated = false;
-    std::vector<editor::RewardEstimate> estimates;
-    double largest = 0.0;
-    for (std::size_t index = 0; estimated && index < task_->rewards.size(); ++index)
-    {
-        schema::RewardChannel const& channel = task_->rewards[index];
-        double const weight = rewardBeingEdited_ == channel.name ? rewardWeight_ : channel.weight;
-        estimates.push_back(editor::EstimateReward(rewardProbe_->channels[index], weight, gamma, longest));
-        if (!channel.potential) largest = std::max(largest, std::abs(estimates.back().fromStart));
-    }
-    bool const narrow = ImGui::GetContentRegionAvail().x < (estimated ? 48.F : 34.F) * ImGui::GetFontSize();
-    if (ImGui::BeginTable("rewards", narrow ? 1 : estimated ? 4 : 3, ImGuiTableFlags_BordersInnerH))
-    {
-        ImGui::TableSetupColumn("Reward", ImGuiTableColumnFlags_WidthStretch);
-        if (!narrow)
-        {
-            ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed);
-            ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed);
-            if (estimated) ImGui::TableSetupColumn(RewardEstimateTitle, ImGuiTableColumnFlags_WidthFixed);
-            ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
-            ImGui::TableHeadersRow();
-            ImGui::PopStyleColor();
-            if (estimated) ItemTooltip("Estimate over the longest episode, seen from the first step.");
-        }
-        for (schema::RewardChannel const& channel : task_->rewards)
-        {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            TaskRowName(channel.label);
-            if (channel.label != channel.name) MutedWrapped(("ID: " + channel.name).c_str());
-            if (!narrow) ImGui::TableNextColumn();
-            else
-            {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Weight");
-                ImGui::SameLine();
-            }
-            if (editable)
-            {
-                ImGui::PushID(channel.name.c_str());
-                double weight = rewardBeingEdited_ == channel.name ? rewardWeight_ : channel.weight;
-                ImGui::BeginDisabled(ConfigurationLocked());
-                ImGui::SetNextItemWidth(ImGui::GetFontSize() * RewardWeightWidthInEms);
-                if (NumberField("##weight", weight, "%g"))
-                {
-                    rewardBeingEdited_ = channel.name;
-                    rewardWeight_ = weight;
-                }
-                if (ImGui::IsItemActivated()) activated = true;
-                if (ImGui::IsItemDeactivated()) deactivated = true;
-                // Enter on the value already there asks for it too, when the training keeps another one.
-                bool const entered = ImGui::IsItemDeactivated()
-                    && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
-                if (ImGui::IsItemDeactivatedAfterEdit() || entered)
-                {
-                    changed = channel.name;
-                    rewardWeight_ = weight;
-                }
-                ImGui::EndDisabled();
-                ImGui::PopID();
-            }
-            else
-            {
-                char weight[32];
-                std::snprintf(weight, sizeof weight, "%g", channel.weight);
-                MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            }
-            ItemTooltip(ConfigurationLocked() ? TaskLocked : "The weight multiplies the points for this reward.");
-            if (!narrow) ImGui::TableNextColumn();
-            DrawTaskControls(editor::TaskSection::Reward, channel.name, channels == 1);
-            if (!estimated) continue;
-            if (narrow) MutedWrapped(RewardEstimateTitle);
-            else ImGui::TableNextColumn();
-            std::size_t const index = static_cast<std::size_t>(&channel - task_->rewards.data());
-            editor::RewardEstimate const& estimate = estimates[index];
-            editor::RewardSample const& sample = rewardProbe_->channels[index];
-            if (sample.notFinite != 0)
-            {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(HealthColor(editor::Health::Watch), "not a number");
-                ItemTooltip("The game gave a value that is not a finite number (a division by zero?): fix it before training.");
-                continue;
-            }
-            if (channel.potential || estimate.timing == editor::RewardTiming::NeverSeen)
-            {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(FaintText, "%s", channel.potential ? "guides only" : "not seen");
-                ItemTooltip(channel.potential
-                        ? "A potential: it guides the agent and adds almost nothing over an episode."
-                        : "Random play never got this reward: its points are not known yet.");
-                continue;
-            }
-            bool const once = estimate.timing == editor::RewardTiming::AtTheEnd || estimate.timing == editor::RewardTiming::Once;
-            bool const faded = once && estimate.sum != 0.0
-                && estimate.fromStart / estimate.sum < FadedShare;
-            DrawEstimate(estimate.fromStart, largest,
-                faded ? HealthColor(editor::Health::Watch) : estimate.fromStart < 0.0 ? FaintText : PrimaryAccent);
-            char range[96] = "";
-            // A mean hides what it is made of: gains and losses, or a small cost and a crash.
-            if (estimate.most - estimate.least > 0.01 * std::max(std::abs(estimate.least), std::abs(estimate.most)))
-                std::snprintf(range, sizeof range, " on average, from %+.3g to %+.3g", estimate.least, estimate.most);
-            char help[640];
-            std::snprintf(help, sizeof help,
-                "%s%+.3g%s %s.\nOver %zu steps: %+.3g in all, %+.3g seen from the first step (gamma %g).\n"
-                "Given in %.3g %% of %zu episodes played at random.",
-                faded ? "Hardly visible from the start of the episode.\n" : "", estimate.each, range, TimingText(estimate.timing),
-                longest, estimate.sum, estimate.fromStart, gamma, 100.0 * static_cast<double>(sample.episodes) / static_cast<double>(std::max<std::size_t>(1, rewardProbe_->episodes)),
-                rewardProbe_->episodes);
-            ItemTooltip(help);
-        }
-        ImGui::EndTable();
-    }
-    if (estimated)
-    {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(MutedText, "Longest episode");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * RewardWeightWidthInEms);
-        double steps = longestEpisode_;
-        if (NumberField("##longest-episode", steps, "%.0f")) longestEpisode_ = std::clamp(std::round(steps), 1.0, 1e7);
-        bool const typed = ImGui::IsItemDeactivatedAfterEdit();
-        std::size_t const played = rewardProbe_->longestEpisode;
-        bool const measured = longest == played;
-        ItemTooltip(!measured ? "The length you typed. It changes the estimates, not the game."
-                : rewardProbe_->reachedTimeLimit
-                ? "The time limit of the game, seen in random play. Another value changes the estimates, not the game."
-                : "The longest episode of random play, which never reached the time limit of the game: type that limit. "
-                  "It changes the estimates, not the game.");
-        ContinueLine(10.F * ImGui::GetFontSize());
-        ImGui::TextColored(MutedText, "steps, gamma %g", gamma);
-        if (!measured && !typed)
-        {
-            ContinueLine(ImGui::CalcTextSize("Reset").x);
-            if (ImGui::TextLink("Reset###reset-longest-episode"))
-            {
-                longestEpisode_ = static_cast<double>(played);
-                KeepLongestEpisode();
-            }
-            ItemTooltip(("Back to " + std::to_string(played) + ", the longest episode of random play.").c_str());
-        }
-        if (typed) KeepLongestEpisode();
-    }
-    // A click can deactivate one weight and activate the next in either row order.
-    // Commit against the outgoing snapshot before recording the new field's starting point.
-    if (!changed.empty()) ChangeRewardWeight(changed, rewardWeight_);
-    if (deactivated)
-    {
-        rewardBeingEdited_.clear();
-        weightBefore_.clear();
-    }
-    if (activated) weightBefore_ = TaskText();
-    if (!changed.empty()) return;
-    if (editable && !Running())
-    {
-        if (!waitingWeights_.empty()) MutedWrapped(waitingWeights_.c_str());
-        return;
-    }
-    if (ImGui::TextLink("Progress"))
-    {
-        section_ = Section::Run;
-        dashboard_->SelectTab(TrainingDashboardView::Tab::Rewards);
-    }
-    HelpMark("Change reward weights during training under Progress.");
-}
-
-void ProjectWindow::DrawTaskDetails()
-{
-    SectionHeader("Contract", task_->name.c_str());
-    MutedWrapped(project_.Task().u8string().c_str());
-    CopyLink("Copy the path", project_.Task().u8string());
-    ImGui::TextWrapped("Validated schema  %s  |  %zu observations  |  %zu actions", task_->name.c_str(),
-        task_->observation.size, task_->actionSize);
-    ImGui::TextWrapped("Environment module  %s   Network module  %s", project_.environmentLibrary.c_str(),
-        project_.networkLibrary.c_str());
-    if (!task_->contract.empty())
-    {
-        ImGui::TextWrapped("Contract  %s", task_->contract.c_str());
-    }
-    // What a stage may set speaks of a curriculum: only for a project that declares one, which has the page the link opens.
-    if (!task_->scenario.empty() && HasPage(Section::Curriculum))
-    {
-        SectionHeader("Scenario parameters");
-        for (schema::ScenarioParameter const& parameter : task_->scenario)
-        {
-            MonoText(parameter.name.c_str(), MutedText);
-        }
-        if (ImGui::TextLink("Open the curriculum"))
-        {
-            OpenCurriculum();
-        }
-        HelpMark("Each stage can set these scenario parameters.");
-    }
-}
-
-void ProjectWindow::DrawActionKinds()
-{
-    bool const locked = ConfigurationLocked();
-    char const* blocked = TaskEditBlocked();
-    DrawTaskAdd(editor::TaskSection::Action, "+ Add action");
-    SectionHeader("The agent controls", editor::CountText(task_->actionSize, "output").c_str());
-    float const em = ImGui::GetFontSize();
-    bool const narrow = ImGui::GetContentRegionAvail().x < 38.F * em;
-    if (ImGui::BeginTable("actions", narrow ? 1 : 3, ImGuiTableFlags_BordersInnerH))
-    {
-        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
-        if (!narrow)
-        {
-            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed);
-            ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed);
-        }
-        for (auto const& group : task_->actions)
-        {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            TaskRowName(group.name);
-            MutedWrapped(ActionComponentsText(group).c_str());
-            if (!narrow) ImGui::TableNextColumn();
-            ImGui::PushID(group.name.c_str());
-            ImGui::BeginDisabled(blocked != nullptr);
-            ImGui::SetNextItemWidth(em * ActionKindSelectorWidthInEms);
-            auto head = group.head;
-            if (TaskActionSelector(head))
-            {
-                auto edit = editor::EditTaskEntry(*task_, editor::TaskSection::Action, group.name);
-                edit.kind.head = head;
-                taskDialog_.emplace(std::move(edit), TaskText());
-            }
-            ImGui::EndDisabled();
-            if (blocked) ItemTooltip(blocked, ImGuiHoveredFlags_AllowWhenDisabled);
-            if (group.head == schema::ActionHead::Gaussian)
-            {
-                ImGui::BeginDisabled(locked);
-                std::string const current = editor::ActionMapOf(TaskText(), group.name);
-                if (narrow) ContinueLine(em * ActionMapSelectorWidthInEms);
-                else ImGui::SameLine();
-                ImGui::SetNextItemWidth(em * ActionMapSelectorWidthInEms);
-                if (ImGui::BeginCombo("##map", current.c_str()))
-                {
-                    for (char const* map : ActionMaps)
-                        if (ImGui::Selectable(map, current == map) && current != map) AskActionMap({group.name}, map);
-                    ImGui::EndCombo();
-                }
-                ItemTooltip(locked ? TaskLocked : "Clip cuts off at the limits, tanh eases into them, none sends the value unchanged.");
-                ImGui::EndDisabled();
-            }
-            ImGui::PopID();
-            if (!narrow) ImGui::TableNextColumn();
-            DrawTaskControls(editor::TaskSection::Action, group.name, task_->actions.size() == 1);
-        }
-        ImGui::EndTable();
-    }
-    DrawActionMapUndo();
 }
 
 bool ProjectWindow::ChangeActionKind(std::string const& group, editor::ActionKind const& kind)
@@ -4646,37 +4044,50 @@ void ProjectWindow::RefreshCurriculum()
     scenario_.ReloadCurriculumStatus();
 }
 
+ViewAction ProjectWindow::ViewerAction()
+{
+    bool const open = viewer_.Running();
+    auto const now = std::chrono::steady_clock::now();
+    if (!viewerOfferedAt_ || now - *viewerOfferedAt_ >= OverviewPeriod)
+    {
+        viewerOfferedAt_ = now;
+        viewerOffered_ = HasObservers();
+    }
+    // A project without a visualiser has no game to show: nothing offers to.
+    return {open ? "Close viewer" : "Open viewer", open ? "Closes the window of the game." : "Shows the game this training plays, in its own window.",
+        !viewerStopAt_.has_value(), false, open || viewerOffered_ ? ViewAction::Place::Header : ViewAction::Place::Hidden, std::nullopt};
+}
+
 void ProjectWindow::DrawRun()
 {
     if (BeginViewColumn("run"))
     {
-        bool const viewerOpen = viewer_.Running();
-        std::optional<std::size_t> const action = ViewHeader("Run",
-            nullptr,
-            {{viewerOpen ? "Close viewer" : "Open viewer",
-                viewerOpen ? "Close the viewer process." : "Open ppokit-viewer on the run's world.",
-                !viewerStopAt_.has_value()}});
-        if (action)
+        dashboard_->OfferConnection(!control_ && !running_ && TrainingTakesOrders());
+        if (dashboard_->DrawHeader(ViewerAction()))
         {
-            if (viewerOpen) RequestViewerStop();
+            if (viewer_.Running()) RequestViewerStop();
             else OpenViewer();
         }
-        DrawWatchedEnvironment();
-        if (control_) DrawCommandLineRun();
-        dashboard_->OfferConnection(!control_ && !running_ && TrainingTakesOrders());
+        if (control_ && !running_) DrawCommandLineRun();
         RefreshCurriculum();
-        dashboard_->SetCurriculumCompleted(project_.RunsCommonCurriculum()
-            && scenario_.SavedCurriculum().kind == editor::CurriculumResume::Kind::Completed);
-        dashboard_->Draw({}, StageLine());
+        dashboard_->SetGoal(GoalOfRun());
+        ProgressPage page;
+        page.staged = project_.RunsCommonCurriculum();
+        page.stage = StageLine();
+        page.team = task_ && task_->maximumAgents > 1;
+        if (ChoosesWatchedEnvironment())
+        {
+            page.corner = [this] { DrawWatchedEnvironment(); };
+            page.cornerWidth = ImGui::GetFontSize() * WatchedEnvironmentWidthInEms;
+        }
+        dashboard_->Draw(page);
         if (std::optional<std::string> const suite = dashboard_->TakeXrayRequest()) RecordXray(*suite);
         if (std::optional<std::string> const setting = dashboard_->TakeSettingRequest())
         {
             OpenTrainingSetting(*setting);
         }
         DrawLastConsoleLine();
-        // Rarely needed: in the "..." menu, and under everything else before the first curves.
         if (dashboard_->TakeConnectionRequest()) ConnectTerminalRun();
-        if (!control_ && dashboard_->Log() == nullptr) DrawCommandLineRun();
     }
     EndViewColumn();
 }
@@ -4958,25 +4369,21 @@ void ProjectWindow::ConnectTerminalRun()
 
 void ProjectWindow::DrawCommandLineRun()
 {
-    if (running_ || !TrainingTakesOrders())
+    bool const connected = control_->Connected();
+    switch (DrawTerminalRun(connected))
     {
-        return;
-    }
-    if (!control_)
-    {
-        if (ImGui::TextLink(ConnectRunLabel)) ConnectTerminalRun();
-        ItemTooltip(ConnectRunHelp);
-        return;
-    }
-    if (ImGui::Button("Copy --control argument"))
+    case TerminalRunClick::Copy:
         ImGui::SetClipboardText(("--control " + control_->Endpoint()).c_str());
-    ItemTooltip("Append this private argument when starting the training from a terminal.");
-    ImGui::SameLine();
-    if (ImGui::Button("Disconnect")) { dashboard_->SetSupervisor(nullptr); control_.reset(); }
-    if (control_ && control_->Connected())
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Stop attached run")) control_->Request(ipc::Command::Stop);
+        break;
+    case TerminalRunClick::Stop:
+        control_->Request(ipc::Command::Stop);
+        break;
+    case TerminalRunClick::Disconnect:
+        dashboard_->SetSupervisor(nullptr);
+        control_.reset();
+        break;
+    case TerminalRunClick::None:
+        break;
     }
 }
 
@@ -5018,120 +4425,13 @@ void ProjectWindow::DrawLastConsoleLine()
 
 void ProjectWindow::FilterConsole(ConsoleFilter filter, std::string const& search)
 {
-    consoleFilter_ = filter;
-    std::snprintf(consoleSearch_.data(), consoleSearch_.size(), "%s", search.c_str());
+    consoleState_.filter = filter;
+    std::snprintf(consoleState_.search.data(), consoleState_.search.size(), "%s", search.c_str());
 }
 
 void ProjectWindow::DrawConsole()
 {
-    // The lines take what is left of the height of the page, under the header of the column.
-    float const bottom = ImGui::GetCursorScreenPos().y + ImGui::GetContentRegionAvail().y;
-    if (BeginViewColumn("console"))
-    {
-        std::string const search = consoleSearch_.data();
-        std::vector<std::size_t> const& shown = console_.Shown(consoleFilter_, search);
-        std::optional<std::size_t> const action = ViewHeader("Console",
-            "Everything the program writes while it trains, evaluates or plays.",
-            {{"Copy", "Copy the lines shown to the clipboard.", !shown.empty()},
-                {"Clear", "Empty the console.", !console_.Lines().empty()}});
-        if (action == std::optional<std::size_t>(0))
-        {
-            std::string text;
-            for (std::size_t const line : shown)
-            {
-                text += console_.Lines()[line] + "\n";
-            }
-            ImGui::SetClipboardText(text.c_str());
-        }
-        else if (action == std::optional<std::size_t>(1))
-        {
-            console_.Clear();
-        }
-        DrawConsoleFilters();
-        float const height = std::max(bottom - ImGui::GetCursorScreenPos().y - ImGui::GetStyle().WindowPadding.y,
-            ImGui::GetTextLineHeightWithSpacing() * MinimumConsoleLines);
-        DrawConsoleLines(height);
-    }
-    EndViewColumn();
-}
-
-void ProjectWindow::DrawConsoleFilters()
-{
-    struct Choice final
-    {
-        ConsoleFilter filter;
-        char const* label;
-        char const* help;
-    };
-    static constexpr Choice Choices[] = {
-        {ConsoleFilter::All, "All", "Every line."},
-        {ConsoleFilter::Evaluations, "Evaluations", "The lines about evaluation campaigns and the BEST policy."},
-        {ConsoleFilter::Warnings, "Warnings", "Warnings, errors, refusals, and a program that ended on a failure."},
-    };
-    std::string const search = consoleSearch_.data();
-    bool first = true;
-    for (Choice const& choice : Choices)
-    {
-        // The count follows the search, so that a tab says what it will show.
-        std::string const label = std::string(choice.label) + " \xC2\xB7 "
-            + std::to_string(console_.Shown(choice.filter, search).size()) + "###console-" + choice.label;
-        if (!first)
-        {
-            ImGui::SameLine(0.F, 0.F);
-        }
-        first = false;
-        if (ToggleChip(label.c_str(), consoleFilter_ == choice.filter, choice.help))
-        {
-            consoleFilter_ = choice.filter;
-        }
-    }
-    ContinueLine(ImGui::GetFontSize() * ConsoleSearchWidthInEms);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ConsoleSearchWidthInEms);
-    ImGui::InputTextWithHint("##console-search", "Find in the console\xE2\x80\xA6", consoleSearch_.data(), consoleSearch_.size());
-    ContinueLine(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Follow the end").x);
-    ImGui::Checkbox("Follow the end", &followConsole_);
-    ItemTooltip("Keep the last line in view while the program writes.");
-    ImGui::Spacing();
-}
-
-void ProjectWindow::DrawConsoleLines(float height)
-{
-    // The filters above may have changed what is shown.
-    std::vector<std::size_t> const& shown = console_.Shown(consoleFilter_, consoleSearch_.data());
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, PanelSurface);
-    ImGui::BeginChild("console-lines", ImVec2(0.F, height),
-        ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::PopStyleColor();
-    if (shown.empty())
-    {
-        MutedWrapped(console_.Lines().empty() ? "Nothing yet: the program writes here once it is started."
-                                      : "No line matches this filter and this search.");
-    }
-    PushMonoFont();
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(shown.size()));
-    while (clipper.Step())
-    {
-        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
-        {
-            std::string const& text = console_.Lines()[shown[static_cast<std::size_t>(row)]];
-            editor::ConsoleLine const sorted = editor::ClassifyConsoleLine(text);
-            // Green for good news, amber for what to look at, muted for the studio's own lines.
-            ImVec4 color = ImGui::GetStyleColorVec4(ImGuiCol_Text);
-            if (sorted.good) color = HealthColor(editor::Health::Good);
-            else if (sorted.warning) color = HealthColor(editor::Health::Watch);
-            else if (sorted.command) color = MutedText;
-            ImGui::PushStyleColor(ImGuiCol_Text, color);
-            ImGui::TextUnformatted(text.c_str());
-            ImGui::PopStyleColor();
-        }
-    }
-    PopMonoFont();
-    if (followConsole_ && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.F)
-    {
-        ImGui::SetScrollHereY(1.F);
-    }
-    ImGui::EndChild();
+    if (studio::DrawConsole(console_, consoleState_).clear) console_.Clear();
 }
 
 } // namespace ppokit::studio

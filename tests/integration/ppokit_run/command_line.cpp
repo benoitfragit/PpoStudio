@@ -150,7 +150,7 @@ void NotBuiltYet(fs::path const& root)
     std::ofstream(folder / "CMakeLists.txt") << "cmake_minimum_required(VERSION 3.21)\nproject(MyGame LANGUAGES CXX)\n";
     auto const before = files();
     // bench, tune and sweep train copies of the project: the lines are those of the project itself.
-    for (std::string const command : {std::string("train"), std::string("eval"), std::string("play"),
+    for (std::string const& command : {std::string("train"), std::string("eval"), std::string("play"),
              std::string("bench --updates 1 --threads 1"), std::string("tune --budget-updates 1 --seeds 2 --parallel 1"),
              "sweep --spec \"" + spec.string() + "\""})
     {
@@ -196,7 +196,7 @@ void NotBuiltYet(fs::path const& root)
 }
 
 /**
- * @brief After the kind of an action changes in task.json (the Studio's Task page), nothing
+ * @brief After the kind of an action changes in task.json (the Studio's Actions page), nothing
  *        runs until the actor has a head of that kind and the environment was rebuilt for it.
  */
 void ActionKindChange(fs::path const& root)

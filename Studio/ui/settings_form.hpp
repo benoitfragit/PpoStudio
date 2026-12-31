@@ -36,6 +36,8 @@ public:
      * @param pointer JSON pointer of a number or a switch, from the root of the file.
      */
     virtual bool CanEdit(std::string const& pointer) const = 0;
+    /** @brief Whether the values that may be changed are only shown for now (a program reads them): their fields stay, greyed. */
+    virtual bool Locked() const { return false; }
     /** @brief Whether a whole number of the file may become a decimal one: some write 1 for 1.0. */
     virtual bool TakesDecimals(std::string const&) const { return false; }
     /**
@@ -94,6 +96,13 @@ struct EditableLayout final
  * @return The editable values grouped by object, and the tables that hold editable values.
  */
 EditableLayout LayOutEditable(editor::SettingsJson const& document, SettingsFormAccess const& access);
+
+/**
+ * @brief Room the widget of one editable setting takes: a field, or one for each number of a short list.
+ * @param value The value of the setting.
+ * @return A width in font sizes, for the values of a list of settings (BeginSettings).
+ */
+float EditableSettingWidthInEms(editor::SettingsJson const& value);
 
 /**
  * @brief Draws the widget of one editable setting: a field, a switch, or the fields of a short list.

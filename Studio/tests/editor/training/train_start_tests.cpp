@@ -40,6 +40,9 @@ void ReadsTheCommand()
     Check(TrainStartOf({"train", "--fresh"}) == TrainStart::Fresh, "--fresh");
     Check(TrainStartOf({"train", "--resume", "--fresh"}) == TrainStart::Fresh, "--fresh wins, as in ppokit-run");
     Check(TrainStartOf({"train", "--project", "--fresh-air"}) == TrainStart::Default, "only the exact option counts");
+    Check(TrainStartOf({"train"}, true) == TrainStart::Environment && TrainStartOf({"train", "--resume"}, true) == TrainStart::Resume
+            && TrainStartOf({"train", "--fresh"}, true) == TrainStart::Fresh,
+        "an environment with a run profile decides the start until an option does");
 }
 
 void SaysWhereTrainStarts()
@@ -57,6 +60,10 @@ void SaysWhereTrainStarts()
         "a required resume");
     Check(DescribeTrainStart(checkpoint, TrainStart::Fresh)
             == "Latest checkpoint: update 870. Train starts from scratch and archives that run.", "a fresh start");
+    Check(DescribeTrainStart(checkpoint, TrainStart::Environment)
+                == "Latest checkpoint: update 870. Train continues from it or starts from scratch, as the environment decides."
+            && DescribeTrainStart(std::nullopt, TrainStart::Environment) == "No checkpoint yet: Train starts a new training.",
+        "nothing is promised in the place of the environment");
     Check(ppokit::editor::DescribeTrainStart(TrainCheckpoint{870}, TrainStart::Fresh, false, true)
             == "Latest checkpoint: update 870. Train starts from the copy and archives that run.", "a fresh start from a copy");
     Check(DescribeTrainStart(TrainCheckpoint{}, TrainStart::Default)
@@ -87,6 +94,10 @@ void SaysHowToTrainFurther()
     Check(TrainLimitOf({"train", "--until-update", "60"}) == std::uint64_t{60}
             && TrainLimitOf({"train", "--until-update", "60", "--until-update", "80"}) == std::uint64_t{80},
         "--until-update names the update, and the last one counts");
+    using ppokit::editor::TrainGoalOf;
+    Check(TrainGoalOf({"train", "--until-passed", "land", "--until-passed", "land_far"}) == "land_far"
+            && TrainGoalOf({"train", "--until-passed"}).empty() && TrainGoalOf({"train"}).empty(),
+        "--until-passed names the suite, and the last one counts");
 
     Check(TrainFurtherStep(TrainStart::Default, std::nullopt, 60) == "Press Train to continue"
             && TrainFurtherStep(TrainStart::Resume, 800, 60) == "Press Train to continue"
@@ -99,6 +110,8 @@ void SaysHowToTrainFurther()
             && TrainFurtherStep(TrainStart::Fresh, 20, 20)
                 == "Choose Continue and a longer length in Launch settings to train further",
         "from scratch, Train would start over: the start is what to change, and the length when it is reached");
+    Check(TrainFurtherStep(TrainStart::Environment, 30, 30) == "Choose Continue and a longer length in Launch settings to train further",
+        "and so when the environment decides: it may start over");
 
     Check(GoalNotReachedText("'pong_validation' at 75 % of 95 %", "Press Train to continue")
             == "Goal not reached: 'pong_validation' at 75 % of 95 %. Press Train to continue.",
@@ -125,6 +138,8 @@ void SaysHowToTrainFurther()
     Check(TrainAgainStep(TrainStart::Default, std::nullopt) == "Press Train to start again."
             && TrainAgainStep(TrainStart::Fresh, TrainCheckpoint{40}) == "Press Train to start again.",
         "without a save, or from scratch, Train starts again");
+    Check(TrainAgainStep(TrainStart::Environment, TrainCheckpoint{40}) == "Choose Continue in Launch settings to continue from update 40.",
+        "an environment that decides may start over: continuing is a choice to make");
 }
 
 void ReadsTheCheckpointOnDisk()

@@ -144,15 +144,6 @@ std::vector<Computer> ComputersSeen::Added() const
     return added;
 }
 
-std::string ComputersSeen::Summary() const
-{
-    std::vector<std::string> names;
-    for (Computer const& computer : computers)
-        if (computer.added && computer.enabled) names.push_back(computer.name);
-    if (names.empty()) return "This computer";
-    return "This computer and " + (names.size() == 1 ? names[0] : std::to_string(names.size()) + " others");
-}
-
 std::optional<ComputersSeen> ParseComputersSeen(std::string_view line)
 {
     Json const root = ObjectOf(line, "ppokit.computers/1");

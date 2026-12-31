@@ -6,7 +6,13 @@
  *        a status line in plain words, settings that say "default" or offer Reset, the link
  *        to the advanced settings, and a sentence with blanks that wraps in a narrow column.
  */
+#include "page_text.hpp"
+#include "card.hpp"
+#include "form_panel.hpp"
+#include "segments.hpp"
+#include "step_field.hpp"
 #include "studio_icons.hpp"
+#include "stepper.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -15,10 +21,12 @@
 #include <imnodes.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -38,6 +46,14 @@ void Check(bool condition, std::string const& description)
 bool Has(std::string const& text, std::string const& part)
 {
     return text.find(part) != std::string::npos;
+}
+
+/** @brief How many times `part` occurs in `text`. */
+int Occurrences(std::string const& text, std::string const& part)
+{
+    int count = 0;
+    for (std::size_t found = text.find(part); found != std::string::npos; found = text.find(part, found + part.size())) ++count;
+    return count;
 }
 
 /** @brief Middle of the item just drawn. */
@@ -60,8 +76,7 @@ std::string Frame(std::function<void()> const& content, float width = 1000.F)
     ImGui::Begin("view", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::LogToBuffer(4);
     content();
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;
@@ -88,14 +103,15 @@ void DimmedButtonsHaveAnOutline()
     Check(button(true, true) == 0, "one that can be pressed is a plain block");
 }
 
-/** @brief The text of the frame drawn with the pointer at `point`: its tooltip included. */
-std::string Hover(std::function<void()> const& content, ImVec2 point)
+/** @brief The text of the frame drawn with the pointer at `point`, long enough for a tooltip that waits a little. */
+std::string Hover(std::function<void()> const& content, ImVec2 point, float width = 1000.F)
 {
+    constexpr int LongerThanTheDelay = 40;
     ImGui::GetIO().AddMousePosEvent(point.x, point.y);
-    Frame(content);
-    std::string const text = Frame(content);
+    for (int frame = 0; frame < LongerThanTheDelay; ++frame) Frame(content, width);
+    std::string const text = Frame(content, width);
     ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
-    Frame(content);
+    Frame(content, width);
     return text;
 }
 
@@ -173,7 +189,60 @@ void HeaderActionsFitANarrowWindow()
         under = ImGui::GetItemRectMin().y;
     }, width);
     Check(right <= width, "on a narrow window the actions stay inside the window");
-    Check(under > top + ImGui::GetTextLineHeight(), "on a narrow window the actions go under the title");
+    Check(under > top + ImGui::GetTextLineHeight(), "under a title that leaves them no room");
+}
+
+/** @brief A header has one line: the last actions that do not fit go to its menu, the one to press never does. */
+void HeaderKeepsOneLine()
+{
+    std::optional<std::size_t> clicked;
+    float line = 0.F;
+    auto const draw = [&]() {
+        float const top = ImGui::GetCursorScreenPos().y;
+        auto const chosen = studio::ViewHeader("Evaluation", nullptr,
+            {{"Revert", nullptr}, {"Save", nullptr, true, true}, {"Evaluate now", nullptr}, {"Export", nullptr}});
+        if (chosen) clicked = chosen;
+        line = ImGui::GetCursorScreenPos().y - top;
+    };
+    std::string text = Frame(draw);
+    float const wide = line;
+    Check(Has(text, "[ Revert ] [ Save ] [ Evaluate now ] [ Export ]"), "with room for all, the header has them all: " + text);
+    std::size_t const names = text.size();
+    for (float const width : {340.F, 260.F, 180.F})
+    {
+        std::string const narrow = Frame(draw, width);
+        bool inside = true;
+        for (std::size_t action = 0; action < 4; ++action) inside = inside && studio::ViewActionCenter(action).x < width;
+        Check(narrow.size() < names && line == wide && inside, "at " + std::to_string(width) + " the header still has one line: " + narrow);
+        Check(Has(narrow, "[ Save ]") && !Has(narrow, "Export"), "the last one leaves first, the one to press stays: " + narrow);
+    }
+    Click(draw, studio::ViewActionCenter(3), 180.F);
+    text = Frame(draw, 180.F);
+    Check(!clicked && Has(text, "Export"), "the menu has it: " + text);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    Frame(draw, 180.F);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    Frame(draw, 180.F);
+}
+
+/** @brief The room of a page is the same with and without something to scroll. */
+void AScrollBarMovesNothing()
+{
+    auto const room = [](int lines) {
+        float width = 0.F;
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            Frame([&]() {
+                studio::BeginPageArea("page", ImVec2(0.F, 0.F));
+                width = ImGui::GetContentRegionAvail().x;
+                for (int index = 0; index < lines; ++index) ImGui::TextUnformatted("line");
+                ImGui::EndChild();
+            });
+        }
+        return width;
+    };
+    float const little = room(1);
+    Check(little > 0.F && room(500) == little && room(1) == little, "what is on the right stays where it is once the page scrolls");
 }
 
 void SectionSubtitleFitsTheColumn()
@@ -209,7 +278,59 @@ void StatusLineSaysTheStateInPlainWords()
         "a status line shows what is wrong and what to do");
 }
 
-void SettingsSayDefaultOrOfferReset()
+/** @brief A state on one line: what is under it does not move when the words get longer, and nothing of them is lost. */
+void AStateKeepsItsLine()
+{
+    std::string const refusal = "Not saved: stage 'far' sets the distance from 0.5 to 9, and the task allows 0.2 to 1.5.";
+    std::string sentence;
+    std::string detail;
+    ImVec2 middle{};
+    ImVec2 under{};
+    auto const draw = [&]() {
+        studio::StatusInLine(editor::Health::Watch, sentence, detail, 200.F);
+        middle = ItemCenter();
+        ImGui::Button("under");
+        under = ItemCenter();
+    };
+    sentence = "Not started yet.";
+    Frame(draw);
+    float const rest = under.y;
+    sentence = refusal;
+    std::string const text = Frame(draw);
+    Check(under.y == rest && Has(text, refusal), "a long state takes the line of a short one: " + text);
+    Check(middle.x * 2.F < 230.F, "it ends where it was told to");
+    Check(Occurrences(Hover(draw, middle), refusal) == 2, "and it is whole in its tooltip");
+    sentence = "Far";
+    detail = refusal;
+    Frame(draw);
+    Check(under.y == rest && Occurrences(Hover(draw, middle), refusal) == 2, "so is its detail");
+}
+
+/** @brief A list whose values are wider than a field gives them their room, and keeps the names in their column. */
+void WideValuesHaveTheirRoom()
+{
+    constexpr float RangeInEms = 16.F;
+    float valueRoom = 0.F;
+    float valueStart = 0.F;
+    auto const list = [&](float valueInEms) {
+        Frame([&]() {
+            if (!studio::BeginSettings("ranges", valueInEms)) return;
+            studio::SettingLabel("Distance", nullptr);
+            valueStart = ImGui::GetCursorScreenPos().x;
+            valueRoom = ImGui::GetContentRegionAvail().x;
+            studio::SettingState(studio::SettingMark::Changed);
+            studio::EndSettings();
+        });
+    };
+    list(0.F);
+    float const usualStart = valueStart;
+    Check(valueRoom < RangeInEms * ImGui::GetFontSize(), "a list of fields has the usual column of values");
+    list(RangeInEms);
+    Check(valueRoom >= RangeInEms * ImGui::GetFontSize() - 0.5F && valueStart == usualStart,
+        "a list of ranges has a wider one, that starts at the same place");
+}
+
+void ChangedSettingsGoBackToTheirDefault()
 {
     double learningRate = 1e-3;
     double const defaultRate = 3e-4;
@@ -227,7 +348,7 @@ void SettingsSayDefaultOrOfferReset()
         ImGui::InputDouble("##learning-rate", &learningRate);
         bool const changed = learningRate != defaultRate;
         if (studio::SettingState(changed ? studio::SettingMark::Changed : studio::SettingMark::Default,
-                changed ? "default 0.0003" : nullptr))
+                changed ? "0.0003" : nullptr))
         {
             learningRate = defaultRate;
         }
@@ -242,12 +363,12 @@ void SettingsSayDefaultOrOfferReset()
     Check(Has(changed, "Main settings") && Has(changed, "five of them"), "a section shows its title and its subtitle");
     Check(Has(changed, "Learning rate") && !Has(changed, "Size of each learning step."), "a setting shows its name alone");
     Check(Has(Hover(draw, help), "Size of each learning step."), "the \"?\" beside its name explains it");
-    Check(Has(changed, "default 0.0003") && Has(changed, "Reset"), "a changed setting shows its default and offers Reset");
+    Check(!Has(changed, "0.0003") && Has(Hover(draw, reset), "Back to 0.0003"), "a changed setting has an icon that says its default");
     Check(Has(changed, "steps") && Has(changed, "this PC has 16 threads"), "a setting shows its unit and its comparison");
     Click(draw, reset);
-    Check(learningRate == defaultRate, "Reset puts the default value back");
+    Check(learningRate == defaultRate, "it puts the default value back");
     std::string const atDefault = Frame(draw);
-    Check(Has(atDefault, "default") && !Has(atDefault, "Reset"), "a setting at its default says so and offers no Reset");
+    Check(!Has(atDefault, "default") && !Has(Hover(draw, reset), "Back to"), "a setting at its default says nothing about it");
 }
 
 void SettingsFitAfterResize()
@@ -268,7 +389,7 @@ void SettingsFitAfterResize()
         ImGui::Button("0.001");
         valueTop = ImGui::GetItemRectMin().y;
         if (studio::SettingState(changed ? studio::SettingMark::Changed : studio::SettingMark::Default,
-                changed ? "default 0.0003" : nullptr))
+                changed ? "0.0003" : nullptr))
         {
             changed = false;
         }
@@ -282,7 +403,7 @@ void SettingsFitAfterResize()
         rows = ImGui::TableGetRowIndex() + 1;
         studio::EndSettings();
     };
-    for (float width : {1050.F, 480.F, 320.F, 1050.F})
+    for (float width : {1050.F, 380.F, 320.F, 1050.F})
     {
         changed = true;
         std::string const text = Frame(draw, width);
@@ -295,29 +416,96 @@ void SettingsFitAfterResize()
             Check(labelSpace > width * 0.8F && valueTop >= labelBottom, "narrow settings give the label its own line");
         }
         Check(rows == 2 && Has(text, "steps"), "each setting keeps one row and its unit");
-        Check(Has(text, "Reset") && resetFits, "Reset stays inside the window");
-        Click(draw, reset, width);
-        Check(!changed && !Has(Frame(draw, width), "Reset"), "Reset responds and disappears at the default");
+        Check(resetFits && Has(Hover(draw, reset, width), "Back to 0.0003"), "the way back to the default stays inside the window");
+        ImVec2 const icon = reset;
+        Click(draw, icon, width);
+        Check(!changed && !Has(Hover(draw, icon, width), "Back to"), "it responds and disappears at the default");
     }
 }
 
-void AdvancedSettingsHideBehindALink()
+/** @brief What one step of each kind gives, up then down again. */
+void NumbersMoveByOneStep()
+{
+    using studio::NumberStep;
+    struct Case { double value; studio::NumberRange range; double up; double down; };
+    Case const cases[] = {
+        {4., {1., 64., NumberStep::One, true}, 5., 3.},
+        {64., {1., 64., NumberStep::One, true}, 64., 63.},
+        {512., {1., 1e6, NumberStep::Factor, true}, 1024., 256.},
+        {1., {1., 1e6, NumberStep::Factor, true}, 2., 1.},
+        {0.0003, {0., 1., NumberStep::Factor}, 0.0006, 0.00015},
+        {0.99, {0., 0.9999, NumberStep::Horizon}, 0.995, 0.98},
+        {1., {0., 1., NumberStep::Horizon}, 1., 0.999},
+        {0.2, {0., 1., NumberStep::Digit}, 0.3, 0.1},
+        {0.1, {0., 1., NumberStep::Digit}, 0.2, 0.09},
+        {0., {0., 1., NumberStep::Digit}, 0.01, 0.},
+        {0.01, {0., 1., NumberStep::Digit}, 0.02, 0.},
+        {0.5, {0., 100., NumberStep::Digit}, 0.6, 0.4},
+        {0.1, {0., 100., NumberStep::Digit}, 0.2, 0.},
+        {-0.5, {-100., 100., NumberStep::Digit}, -0.4, -0.6},
+        {0.05, {0., 100., NumberStep::Digit}, 0.06, 0.04},
+    };
+    for (Case const& tried : cases)
+    {
+        double const up = studio::SteppedNumber(tried.value, tried.range, true);
+        double const down = studio::SteppedNumber(tried.value, tried.range, false);
+        Check(std::abs(up - tried.up) < 1e-12 && std::abs(down - tried.down) < 1e-12,
+            std::to_string(tried.value) + " goes to " + std::to_string(up) + " and to " + std::to_string(down));
+    }
+    Check(studio::SteppedNumber(4., {1., 64., NumberStep::One, true}, true, true) == 14., "Ctrl makes ten steps at once");
+}
+
+/** @brief The fields of a list have the same ends, whatever they hold and whatever follows them. */
+void FieldsShareOneWidth()
+{
+    double rate = 3e-4;
+    double steps = 2048.;
+    int choice = 0;
+    char const* const choices[] = {"one", "another"};
+    std::vector<ImVec2> ends;
+    auto const draw = [&]() {
+        ends.clear();
+        auto const keep = [&] { ends.push_back(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().x)); };
+        if (!studio::BeginSettings("fields")) return;
+        studio::SettingLabel("A choice", nullptr);
+        ImGui::Combo("##choice", &choice, choices, 2);
+        keep();
+        studio::SettingState(studio::SettingMark::None);
+        studio::SettingLabel("A rate with a longer name", "Its explanation.");
+        studio::StepField("##rate", rate, {0., 1., studio::NumberStep::Factor});
+        keep();
+        studio::SettingState(studio::SettingMark::Changed, "0.001");
+        studio::SettingLabel("Data", nullptr);
+        studio::StepField("##steps", steps, {1., 1e6, studio::NumberStep::Factor, true});
+        keep();
+        studio::SettingUnit("steps");
+        studio::SettingState(studio::SettingMark::None, "a note");
+        studio::EndSettings();
+    };
+    for (float const width : {1000.F, 320.F})
+    {
+        Frame(draw, width);
+        Frame(draw, width);
+        for (ImVec2 const& end : ends)
+            Check(end.x == ends.front().x && end.y == ends.front().y, "a field goes from " + std::to_string(end.x) + " to " + std::to_string(end.y)
+                    + ", the first from " + std::to_string(ends.front().x) + " to " + std::to_string(ends.front().y));
+    }
+}
+
+void AdvancedSettingsFoldAndUnfold()
 {
     bool shown = false;
     ImVec2 link{};
     auto const draw = [&]() {
-        studio::AdvancedSettingsLink(8, shown);
+        studio::AdvancedSettingsFold(8, shown);
         link = ImVec2(ImGui::GetWindowPos().x + ImGui::GetStyle().WindowPadding.x + 20.F, ImGui::GetItemRectMin().y + 4.F);
     };
     std::string const hidden = Frame(draw);
-    Check(Has(hidden, "Show 8 advanced settings"), "hidden, the advanced settings are counted");
+    Check(Has(hidden, "Advanced settings") && Has(hidden, "8"), "folded, the advanced settings are named and counted: " + hidden);
     Click(draw, link);
-    Check(shown, "a click on the link shows the advanced settings");
-    std::string const open = Frame(draw);
-    Check(Has(open, "Hide advanced settings"), "shown, the link hides them");
-    bool single = false;
-    Check(Has(Frame([&]() { studio::AdvancedSettingsLink(1, single); }), "Show 1 advanced setting"),
-        "one advanced setting is counted in the singular");
+    Check(shown, "a click on their name shows the advanced settings");
+    Click(draw, link);
+    Check(!shown, "another one folds them again");
 }
 
 void SentenceWithBlanksWraps()
@@ -471,6 +659,85 @@ void TheDotOfATabIsBesideTheHelp()
         "the help of a tab has the size of the text, not of the names of the tabs");
 }
 
+/** @brief The dot of a choice comes and goes while a page is read: no name moves, and the dot keeps to its choice. */
+void TheDotOfAChoiceMovesNothing()
+{
+    auto const draw = [](bool marked) {
+        return [marked]() {
+            studio::Segments("views", {{"Rewards", "", false}, {"Learning", "", marked}, {"Probes", "", false}}, 0);
+        };
+    };
+    Frame(draw(false));
+    ImVec2 const learning = studio::SegmentCenter(1);
+    ImVec2 const probes = studio::SegmentCenter(2);
+    Check(Drawn(studio::HealthColor(editor::Health::Watch)).IsInverted(), "a choice without a remark has no dot");
+    Frame(draw(true));
+    ImRect const dot = Drawn(studio::HealthColor(editor::Health::Watch));
+    Check(!dot.IsInverted() && dot.Min.x > learning.x && dot.Max.x < probes.x, "the dot is in its choice");
+    Check(studio::SegmentCenter(1).x == learning.x && studio::SegmentCenter(2).x == probes.x, "and moves neither its name nor the next one");
+}
+
+/** @brief A text with exactly its width is drawn whole, wherever the rounding puts it. */
+void ATextThatFitsIsNeverCut()
+{
+    static constexpr char Words[] = "Training."; // static: read in the lambdas under it
+    auto const glyphs = [](float left, float missing) {
+        int vertices = 0;
+        Frame([&]() {
+            ImGui::SetCursorScreenPos(ImVec2(left, 20.F));
+            int const first = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+            studio::TrimmedText(Words, ImGui::CalcTextSize(Words).x - missing, studio::MutedText);
+            vertices = ImGui::GetWindowDrawList()->VtxBuffer.Size - first;
+        });
+        return vertices / 4;
+    };
+    int const whole = static_cast<int>(sizeof(Words)) - 1;
+    bool fits = true;
+    for (int place = 0; place < 400; ++place) fits = fits && glyphs(20.F + 0.37F * static_cast<float>(place), 0.F) == whole;
+    Check(fits, "a text that fits keeps all its letters");
+    Check(glyphs(20.F, 12.F) != whole, "one that does not is cut");
+    auto const tooltip = [](float width) {
+        ImVec2 text;
+        auto const draw = [&]() {
+            studio::TrimmedText(Words, width, studio::MutedText, "What it is.");
+            text = ItemCenter();
+        };
+        Frame(draw);
+        return Hover(draw, text);
+    };
+    Check(Has(tooltip(500.F), "What it is.") && Has(tooltip(30.F), std::string(Words) + "\nWhat it is."), "its tooltip explains it, and has it whole once it is cut");
+}
+
+int errors = 0;
+
+/** @brief Figures out of sight, or in a window too small for them, are skipped without an error of ImGui. */
+void FiguresOutOfSightAreSkipped()
+{
+    ImGuiContext& context = *ImGui::GetCurrentContext();
+    context.ErrorCallback = [](ImGuiContext*, void*, char const*) { ++errors; };
+    bool const stops = ImGui::GetIO().ConfigErrorRecoveryEnableAssert;
+    ImGui::GetIO().ConfigErrorRecoveryEnableAssert = false;
+    auto const draw = [](float top, bool read) {
+        return [top, read]() {
+            // ImGui hides nothing from a log: without one, a card out of sight is skipped.
+            if (!read) ImGui::LogFinish();
+            ImGui::SetCursorPosY(top);
+            studio::BeginCard("card", "Card");
+            studio::BeginFigures("figures", 2);
+            studio::DrawFigure({"Update", "100", "ended", editor::Health::Unknown, ""});
+            studio::DrawFigure({"Success", "56 %", "goal 95 %", editor::Health::Watch, ""});
+            studio::EndFigures();
+            studio::EndCard();
+        };
+    };
+    Frame(draw(0.F, true));
+    Check(Has(Frame(draw(0.F, true)), "56 %"), "the figures of a card are drawn");
+    for (float const top : {20000.F, 20000.F, 0.F, 20000.F, 20000.F}) Frame(draw(top, false));
+    Check(errors == 0, "a card out of sight ends no table that was not begun");
+    ImGui::GetIO().ConfigErrorRecoveryEnableAssert = stops;
+    context.ErrorCallback = nullptr;
+}
+
 /** @brief The accent says "this one works now": it never colors what cannot be clicked. */
 void TheAccentMarksWhatCanBeClicked()
 {
@@ -499,6 +766,221 @@ void TheAccentMarksWhatCanBeClicked()
     Check(!Drawn(studio::PrimaryAccent).IsInverted(), "it has it when there is");
 }
 
+/** @brief One key pressed, then released. */
+void Press(std::function<void()> const& content, ImGuiKey key)
+{
+    ImGui::GetIO().AddKeyEvent(key, true);
+    Frame(content);
+    ImGui::GetIO().AddKeyEvent(key, false);
+    Frame(content);
+}
+
+/** @brief A dialog has its main button on the right; Enter presses it, Escape cancels, and a field takes Escape first. */
+void DialogsAnswerTheSameEverywhere()
+{
+    using studio::FormAnswer;
+    std::string text;
+    char typed[16] = "lander";
+    bool open = false;
+    bool ready = true;
+    FormAnswer answer = FormAnswer::None;
+    std::function<void()> const page = [&]
+    {
+        if (std::exchange(open, false)) studio::OpenDialog("Rename###rename");
+        if (!studio::BeginDialog("Rename###rename")) return;
+        ImGui::InputText("##name", typed, sizeof typed);
+        FormAnswer const given = studio::FormButtons({"Rename", studio::StudioIcon::Check, "Give it this name.", ready}, {"Discard"});
+        if (given != FormAnswer::None)
+        {
+            answer = given;
+            studio::CloseDialog();
+        }
+        studio::EndDialog();
+    };
+    auto const ask = [&]
+    {
+        open = true;
+        answer = FormAnswer::None;
+        for (int frame = 0; frame < 3; ++frame) text = Frame(page);
+    };
+    auto const center = [](FormAnswer button) { return studio::FormButtonCenter(button); };
+
+    ask();
+    Check(Has(text, "Rename") && !Has(text, "###"), "a dialog shows its title, not its identifier: " + text);
+    Check(center(FormAnswer::Other).x < center(FormAnswer::Cancel).x && center(FormAnswer::Cancel).x < center(FormAnswer::Accept).x
+            && center(FormAnswer::Other).y == center(FormAnswer::Accept).y,
+        "its buttons are on one line: the other one on the left, then Cancel and the main one");
+    Click(page, center(FormAnswer::Other));
+    Check(answer == FormAnswer::Other, "the button on the left answers");
+    ask();
+    Press(page, ImGuiKey_Enter);
+    Check(answer == FormAnswer::Accept, "Enter presses the main button");
+    ready = false;
+    ask();
+    Press(page, ImGuiKey_Enter);
+    Check(answer == FormAnswer::None, "not while it is dimmed");
+    Press(page, ImGuiKey_Escape);
+    Check(answer == FormAnswer::Cancel, "Escape cancels");
+    ready = true;
+    ask();
+    ImGuiWindow const* const dialog = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+    Click(page, ImVec2(dialog->Pos.x + 40.F, (center(FormAnswer::Accept).y + dialog->Pos.y) * 0.5F));
+    Check(ImGui::GetIO().WantTextInput, "a click in the field gives it the keyboard");
+    Press(page, ImGuiKey_Escape);
+    Check(answer == FormAnswer::None && !ImGui::GetIO().WantTextInput, "Escape leaves the field first");
+    Press(page, ImGuiKey_Escape);
+    Check(answer == FormAnswer::Cancel, "then the dialog");
+}
+
+/** @brief Beside the game a dialog is in the middle of the room that is left: nothing of it is under the game. */
+void DialogsStayBesideTheGame()
+{
+    constexpr float Game = 500.F;
+    bool open = true;
+    bool beside = true;
+    auto const page = [&]
+    {
+        if (beside) studio::LeaveRightSide(Game);
+        if (std::exchange(open, false)) studio::OpenDialog("Stop?###stop");
+        if (!studio::BeginDialog("Stop?###stop")) return;
+        if (studio::FormButtons({"Stop", studio::StudioIcon::Check}) != studio::FormAnswer::None) studio::CloseDialog();
+        studio::EndDialog();
+    };
+    auto const middleIs = [&](float x)
+    {
+        for (int frame = 0; frame < 3; ++frame) Frame(page);
+        ImGuiWindow const* const dialog = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+        return dialog->Pos.x > 0.F && std::abs(dialog->Pos.x + dialog->Size.x * 0.5F - x) <= 1.F;
+    };
+    float const window = ImGui::GetIO().DisplaySize.x;
+    Check(middleIs((window - Game) * 0.5F), "beside the game, a dialog is in the middle of the page");
+    beside = false;
+    Check(middleIs(window * 0.5F), "without it, in the middle of the window");
+    Press(page, ImGuiKey_Escape);
+}
+
+/** @brief Beside the game, the tooltip of a button at the edge of the page stays on the page. */
+void TooltipsStayBesideTheGame()
+{
+    constexpr float Game = 500.F;
+    float const edge = ImGui::GetIO().DisplaySize.x - Game;
+    bool beside = true;
+    ImVec2 button;
+    auto const page = [&]
+    {
+        if (beside) studio::LeaveRightSide(Game);
+        ImGui::SetCursorScreenPos(ImVec2(edge - 60.F, 100.F));
+        ImGui::Button("Add");
+        button = ItemCenter();
+        studio::ItemTooltip("Stop the running program to edit this task.", ImGuiHoveredFlags_None);
+    };
+    Frame(page);
+    ImGui::GetIO().AddMousePosEvent(button.x, button.y);
+    auto const tooltip = [&]
+    {
+        for (int frame = 0; frame < 3; ++frame) Frame(page);
+        ImGuiWindow const* const window = ImGui::FindWindowByName("##Tooltip_00");
+        bool const shown = window != nullptr && window->Active && !window->Hidden;
+        return shown ? ImVec2(window->Pos.x + window->Size.x, window->Pos.y) : ImVec2(-1.F, -1.F);
+    };
+    ImVec2 const moved = tooltip();
+    Check(moved.x > 0.F && moved.x <= edge && moved.y > button.y, "the tooltip is under the button, and not under the game");
+    beside = false;
+    Check(tooltip().x > edge, "without the game it goes where there is room");
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(page);
+}
+
+/** @brief Escape, or the same text typed again, gives back the number of the start with the digits the field does not show. */
+void ANumberLeftAsItWasKeepsItsDigits()
+{
+    constexpr double Rate = 0.000123456789;
+    double rate = Rate;
+    ImVec2 field{};
+    auto const draw = [&] {
+        ImGui::SetNextItemWidth(200.F);
+        studio::StepField("##rate", rate, {0., 1., studio::NumberStep::Factor});
+        field = ImVec2(ImGui::GetItemRectMin().x + 20.F, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5F);
+    };
+    auto const type = [&](char const* text) {
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        for (int frame = 0; frame < 3; ++frame) Frame(draw);
+    };
+    Frame(draw);
+    Click(draw, field);
+    type("9");
+    Check(rate == 1., "the number typed is taken at once, within its range: " + std::to_string(rate));
+    Press(draw, ImGuiKey_Escape);
+    Frame(draw);
+    Check(rate == Rate, "Escape gives the number back whole");
+    Click(draw, field);
+    type("0.000123457");
+    Press(draw, ImGuiKey_Enter);
+    Frame(draw);
+    Check(rate == Rate, "what the field showed is no other number");
+}
+
+/** @brief Tab goes through the fields of a page, whatever the cards they are in. */
+void TabLeavesACard()
+{
+    char first[16] = "one";
+    char second[16] = "two";
+    ImVec2 field;
+    bool inSecond = false;
+    auto const page = [&]
+    {
+        studio::BeginCard("first", "First");
+        ImGui::InputText("##first", first, sizeof first);
+        field = ItemCenter();
+        studio::EndCard();
+        studio::BeginCard("second", "Second");
+        ImGui::InputText("##second", second, sizeof second);
+        inSecond = ImGui::IsItemActive();
+        studio::EndCard();
+    };
+    Frame(page);
+    Click(page, field);
+    Check(ImGui::GetIO().WantTextInput && !inSecond, "a click in the first card gives its field the keyboard");
+    Press(page, ImGuiKey_Tab);
+    Frame(page);
+    Check(inSecond, "Tab goes to the field of the next card");
+    Press(page, ImGuiKey_Escape);
+}
+
+/** @brief The steps of a form on one line: their names in order, a click on one that can be shown, and why another cannot be yet. */
+void StepsAreNamedAndClicked()
+{
+    std::optional<std::size_t> clicked;
+    ImVec2 first{};
+    ImVec2 last{};
+    float right = 0.F;
+    auto const steps = [&]
+    {
+        // The line of the steps takes the width: the first one starts it, the last one ends it.
+        ImVec2 const corner = ImGui::GetCursorScreenPos();
+        float const inside = ImGui::GetFontSize();
+        right = corner.x + ImGui::GetContentRegionAvail().x;
+        first = ImVec2(corner.x + inside, corner.y + inside * 0.8F);
+        last = ImVec2(right - inside, corner.y + inside * 0.8F);
+        if (auto const step = studio::Stepper({"Name", "Rules", "Players"}, 1, 2)) clicked = step;
+        Check(ImGui::GetCurrentWindow()->DC.CursorMaxPos.x <= right + 1.F, "the steps stay inside their width");
+    };
+    std::string const text = Frame(steps);
+    std::size_t const rules = text.find("Rules");
+    Check(text.find("Name") < rules && rules != std::string::npos && rules < text.find("Players"), "the steps are named, in order: " + text);
+    Check(Has(text, "2") && Has(text, "3") && !Has(text, "1"), "each has its number, or a tick once it is done: " + text);
+    Click(steps, first);
+    Check(clicked == std::optional<std::size_t>(0), "a click on a step that is done asks for it");
+    clicked.reset();
+    Click(steps, last);
+    Check(!clicked, "one that comes later cannot be asked for");
+    ImGui::GetIO().AddMousePosEvent(last.x, last.y);
+    bool told = false;
+    for (int frame = 0; frame < 60 && !told; ++frame) told = Has(Frame(steps), "Finish the steps before it first.");
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Check(told, "and says why");
+}
+
 int Run()
 {
     IMGUI_CHECKVERSION();
@@ -514,17 +996,32 @@ int Run()
 
     HeaderSaysWhatTheViewIsFor();
     HeaderActionsFitANarrowWindow();
+    HeaderKeepsOneLine();
+    AScrollBarMovesNothing();
     SectionSubtitleFitsTheColumn();
     StatusLineSaysTheStateInPlainWords();
-    SettingsSayDefaultOrOfferReset();
+    AStateKeepsItsLine();
+    WideValuesHaveTheirRoom();
+    ChangedSettingsGoBackToTheirDefault();
     SettingsFitAfterResize();
-    AdvancedSettingsHideBehindALink();
+    NumbersMoveByOneStep();
+    FieldsShareOneWidth();
+    AdvancedSettingsFoldAndUnfold();
     SentenceWithBlanksWraps();
     SentenceHoldsBoxesButtonsAndLinks();
     ColumnIsBounded();
     BarsStayInsideTheirWidth();
     TheDotOfATabIsBesideTheHelp();
+    TheDotOfAChoiceMovesNothing();
+    ATextThatFitsIsNeverCut();
+    FiguresOutOfSightAreSkipped();
     DimmedButtonsHaveAnOutline();
+    DialogsAnswerTheSameEverywhere();
+    DialogsStayBesideTheGame();
+    TooltipsStayBesideTheGame();
+    ANumberLeftAsItWasKeepsItsDigits();
+    TabLeavesACard();
+    StepsAreNamedAndClicked();
     // Last: with the colors and the outlines of the studio.
     ImNodes::CreateContext();
     studio::ApplyStudioTheme();

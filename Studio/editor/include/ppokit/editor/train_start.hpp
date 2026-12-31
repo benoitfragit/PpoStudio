@@ -34,6 +34,8 @@ enum class TrainStart
     Resume,
     /** @brief `--fresh`: the previous run is archived and training starts over. */
     Fresh,
+    /** @brief No option, in a project whose environment decides ("runProfile"): what it answers is not known here. */
+    Environment,
 };
 
 /** @brief The training checkpoint found on disk. */
@@ -49,8 +51,12 @@ struct TrainCheckpoint final
  */
 std::string AlgorithmOfCheckpoint(std::filesystem::path const& file);
 
-/** @brief The start the arguments of a train command ask for (`--fresh` wins over `--resume`, as in ppokit-run). */
-TrainStart TrainStartOf(std::vector<std::string> const& arguments);
+/**
+ * @brief The start the arguments of a train command ask for (`--fresh` wins over `--resume`, as in ppokit-run).
+ * @param environmentDecides The project has a run profile (schema::Project::environmentRunProfile): without an option
+ *        ppokit-run asks its environment.
+ */
+TrainStart TrainStartOf(std::vector<std::string> const& arguments, bool environmentDecides = false);
 
 /**
  * @brief Reads the training checkpoint of a project.
@@ -73,6 +79,9 @@ std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint,
  *        a number of updates more (`--updates N`, or nothing said).
  */
 std::optional<std::uint64_t> TrainLimitOf(std::vector<std::string> const& arguments);
+
+/** @brief The suite a train command stops at when it passes (`--until-passed SUITE`); empty without one. */
+std::string TrainGoalOf(std::vector<std::string> const& arguments);
 
 /**
  * @brief What the next Train needs to train further, after a training that ended short of its goal:

@@ -34,13 +34,21 @@ constexpr float MaximumDisplayScale = 3.F;
 constexpr float HeadingScale = 1.12F;
 /** @brief Tooltips wrap after this many font sizes. */
 constexpr float TooltipWidthInFonts = 32.F;
+/** @brief Distance from the pointer to a tooltip, in font sizes. */
+constexpr float TooltipGapInFonts = 1.5F;
+
+/** @brief Width of the right side of the window that the game covers, and the frame that said so last (LeaveRightSide). */
+float rightSide = 0.F;
+int rightSideFrame = -2;
+/** @brief Frame of the last tooltip that was moved: a second text for the same item goes under the first one. */
+int movedTooltipFrame = -1;
 /** @brief Diameter of the "?" of an explanation, in font sizes. */
 constexpr float HelpMarkInEms = 1.F;
 /** @brief Size of its question mark, as a share of body text. */
 constexpr float HelpMarkTextScale = 0.75F;
 
 /** @brief Rounding of frames, buttons, panels and popups, in pixels. */
-constexpr float SmallRounding = 4.F;
+constexpr float SmallRounding = 6.F;
 
 ImFont* headingFont = nullptr;
 ImFont* monoFont = nullptr;
@@ -129,6 +137,11 @@ ImFont* AddFont(std::filesystem::path const& path, float size, ImFontConfig cons
     return io.Fonts->AddFontDefault(&fallback);
 }
 
+/** @brief Room beside a plot, in pixels at the studio font size: half of "10000", the last label of the updates, stands out of its end. */
+constexpr float PlotSidePadding = 26.F;
+/** @brief The curves of every plot take the colors of the studio, in order. */
+constexpr char CurveColormap[] = "ppostudio";
+
 void StyleImPlot()
 {
     if (ImPlot::GetCurrentContext() == nullptr)
@@ -137,7 +150,7 @@ void StyleImPlot()
     }
     ImPlotStyle& plot = ImPlot::GetStyle();
     plot.LineWeight = 1.8F;
-    plot.PlotPadding = ImVec2(10.F, 10.F);
+    plot.PlotPadding = ImVec2(PlotSidePadding, 10.F);
     plot.PlotBorderSize = 0.F;
     // A curve or a threshold at the very top or bottom of its range stays off the frame.
     plot.FitPadding = ImVec2(0.F, 0.08F);
@@ -146,6 +159,8 @@ void StyleImPlot()
     plot.Colors[ImPlotCol_LegendBg] = ImVec4(PanelSurface.x, PanelSurface.y, PanelSurface.z, 0.92F);
     plot.Colors[ImPlotCol_LegendBorder] = ImVec4(0.F, 0.F, 0.F, 0.F);
     plot.Colors[ImPlotCol_AxisGrid] = Hairline;
+    ImPlotColormap const known = ImPlot::GetColormapIndex(CurveColormap);
+    plot.Colormap = known >= 0 ? known : ImPlot::AddColormap(CurveColormap, CurveColors.data(), static_cast<int>(CurveColors.size()));
 }
 
 void StyleImNodes()
@@ -181,6 +196,23 @@ void StyleImNodes()
     colors[ImNodesCol_PinHovered] = IM_COL32(255, 255, 255, 255);
     colors[ImNodesCol_BoxSelector] = IM_COL32(109, 183, 255, 40);
     colors[ImNodesCol_BoxSelectorOutline] = IM_COL32(109, 183, 255, 160);
+    // The small map: its blocks lighter than its ground, what is selected in the accent.
+    ImU32 const mapGround = ImGui::ColorConvertFloat4ToU32(PanelSurface);
+    ImU32 const mapLine = ImGui::ColorConvertFloat4ToU32(FrameOutline);
+    ImU32 const mapDetail = ImGui::ColorConvertFloat4ToU32(FaintText);
+    ImU32 const mapSelected = ImGui::ColorConvertFloat4ToU32(PrimaryAccent);
+    colors[ImNodesCol_MiniMapBackground] = mapGround;
+    colors[ImNodesCol_MiniMapBackgroundHovered] = mapGround;
+    colors[ImNodesCol_MiniMapOutline] = mapLine;
+    colors[ImNodesCol_MiniMapOutlineHovered] = mapDetail;
+    colors[ImNodesCol_MiniMapNodeBackground] = mapLine;
+    colors[ImNodesCol_MiniMapNodeBackgroundHovered] = mapDetail;
+    colors[ImNodesCol_MiniMapNodeBackgroundSelected] = mapSelected;
+    colors[ImNodesCol_MiniMapNodeOutline] = mapLine;
+    colors[ImNodesCol_MiniMapLink] = mapDetail;
+    colors[ImNodesCol_MiniMapLinkSelected] = mapSelected;
+    colors[ImNodesCol_MiniMapCanvas] = IM_COL32(86, 102, 126, 24);
+    colors[ImNodesCol_MiniMapCanvasOutline] = mapDetail;
 }
 
 } // namespace
@@ -236,7 +268,7 @@ void ApplyStudioTheme()
     colors[ImGuiCol_TextDisabled] = MutedText;
     colors[ImGuiCol_WindowBg] = BackgroundSurface;
     colors[ImGuiCol_ChildBg] = PanelSurface;
-    colors[ImGuiCol_PopupBg] = ImVec4(PanelSurface.x, PanelSurface.y, PanelSurface.z, 0.98F);
+    colors[ImGuiCol_PopupBg] = PanelSurface;
     colors[ImGuiCol_Border] = FrameOutline;
     colors[ImGuiCol_BorderShadow] = transparent;
     colors[ImGuiCol_FrameBg] = BackgroundSurface;
@@ -320,12 +352,22 @@ void MonoText(char const* text, ImVec4 color)
     PopMonoFont();
 }
 
-void TitleText(char const* text, float scale)
+void PushTitleFont(float scale)
 {
     // Without a loaded heading font (headless tests) ImGui keeps the current font.
     ImGui::PushFont(headingFont, ImGui::GetStyle().FontSizeBase * scale);
-    ImGui::TextUnformatted(text);
+}
+
+void PopTitleFont()
+{
     ImGui::PopFont();
+}
+
+void TitleText(char const* text, float scale)
+{
+    PushTitleFont(scale);
+    ImGui::TextUnformatted(text);
+    PopTitleFont();
 }
 
 bool AccentButton(char const* label)
@@ -341,6 +383,36 @@ bool AccentButton(char const* label)
     return pressed;
 }
 
+void LeaveRightSide(float width)
+{
+    rightSide = width;
+    rightSideFrame = ImGui::GetFrameCount();
+}
+
+float RightSideTaken()
+{
+    // A page that is no longer drawn has nothing on its right any more.
+    return ImGui::GetFrameCount() - rightSideFrame <= 1 ? rightSide : 0.F;
+}
+
+/** @brief Moves the next tooltip to the left, when a part of it would be under the game. */
+static void KeepTooltipInSight(char const* text)
+{
+    float const taken = RightSideTaken();
+    if (taken <= 0.F || movedTooltipFrame == ImGui::GetFrameCount()) return;
+    ImGuiViewport const& viewport = *ImGui::GetMainViewport();
+    ImVec2 const pointer = ImGui::GetMousePos();
+    ImVec2 const padding = ImGui::GetStyle().WindowPadding;
+    ImVec2 const lines = ImGui::CalcTextSize(text, nullptr, false, ImGui::GetFontSize() * TooltipWidthInFonts);
+    float const gap = ImGui::GetFontSize() * TooltipGapInFonts;
+    float const width = lines.x + 2.F * padding.x;
+    float const end = viewport.WorkPos.x + viewport.WorkSize.x - taken;
+    if (pointer.x >= end || pointer.x + gap + width <= end) return;
+    float const lowest = viewport.WorkPos.y + viewport.WorkSize.y - lines.y - 2.F * padding.y;
+    ImGui::SetNextWindowPos(ImVec2(std::max(viewport.WorkPos.x, end - width), std::min(pointer.y + gap, lowest)));
+    movedTooltipFrame = ImGui::GetFrameCount();
+}
+
 void ItemTooltip(char const* text, ImGuiHoveredFlags hoverFlags)
 {
     if (text == nullptr || text[0] == '\0'
@@ -348,6 +420,7 @@ void ItemTooltip(char const* text, ImGuiHoveredFlags hoverFlags)
     {
         return;
     }
+    KeepTooltipInSight(text);
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * TooltipWidthInFonts);
     ImGui::TextUnformatted(text);
@@ -376,22 +449,18 @@ void HelpMark(char const* help)
     if (help != nullptr) ItemTooltip(help, ImGuiHoveredFlags_None);
 }
 
+void FaintLine(char const* text)
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, FaintText);
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
+}
+
 void MutedWrapped(char const* text)
 {
     ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
     ImGui::TextWrapped("%s", text);
     ImGui::PopStyleColor();
-}
-
-bool ToggleChip(char const* label, bool selected, char const* tooltip)
-{
-    ImVec4 const fill = selected ? ImVec4(PrimaryAccent.x, PrimaryAccent.y, PrimaryAccent.z, 0.22F) : PanelSurface;
-    ImGui::PushStyleColor(ImGuiCol_Button, fill);
-    ImGui::PushStyleColor(ImGuiCol_Text, selected ? PrimaryAccent : MutedText);
-    bool const pressed = ImGui::Button(label);
-    ImGui::PopStyleColor(2);
-    ItemTooltip(tooltip);
-    return pressed;
 }
 
 bool BeginPanel(char const* id, ImVec2 size)

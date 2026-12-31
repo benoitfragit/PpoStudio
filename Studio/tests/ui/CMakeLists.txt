@@ -45,49 +45,63 @@ target_link_libraries(PPOKitStudioComputersTests PRIVATE ppokit_studio_view)
 target_compile_definitions(PPOKitStudioComputersTests PRIVATE PPOKIT_COMPUTERS_PROGRAM="$<TARGET_FILE:ppokit_computers_program>")
 add_dependencies(PPOKitStudioComputersTests ppokit_computers_program)
 add_test(NAME PPOKitStudioComputersTests COMMAND PPOKitStudioComputersTests)
-# The project window and its overview run headless on a copy of the reach project.
-add_executable(PPOKitStudioProjectTests project_window_tests.cpp)
-target_link_libraries(PPOKitStudioProjectTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
-target_compile_definitions(PPOKitStudioProjectTests PRIVATE
-    PPOKIT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures"
-    PPOKIT_STUDIO_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt"
-    PPOKIT_REACH_PROJECT="${PROJECT_BINARY_DIR}/tests/scaffold/reach"
-    PPOKIT_FLIGHT_PC7_PROJECT="${PROJECT_SOURCE_DIR}/tests/fixtures/pc7_project"
-    PPOKIT_REACH_PROGRAM="$<TARGET_FILE:ppokit-run>"
-    PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_environment>"
-    PPOKIT_REACH_NETWORK="$<TARGET_FILE:reach_network>"
-    PPOKIT_RUN_PROGRAM="$<TARGET_FILE:ppokit-run>"
-    PPOKIT_COMPUTERS_PROGRAM="$<TARGET_FILE:ppokit_computers_program>"
-    PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>"
-    PPOKIT_TEST_VIEW="$<TARGET_FILE:ppokit_test_view>")
-add_dependencies(PPOKitStudioProjectTests ppokit-run ppokit_computers_program reach_environment reach_network ppokit_test_components
-    ppokit_test_view)
-if (PPOSTUDIO_PPOTRIAL_DIR)
-    # With a PPOTrial checkout (optional), its projects are also opened read-only by the navigation tests.
-    target_compile_definitions(PPOKitStudioProjectTests PRIVATE PPOKIT_REPOSITORY_ROOT="${PPOSTUDIO_PPOTRIAL_DIR}")
-endif()
-if (TARGET flight_environment)
-    target_compile_definitions(PPOKitStudioProjectTests PRIVATE PPOKIT_FLIGHT_ENVIRONMENT="$<TARGET_FILE:flight_environment>")
-    add_dependencies(PPOKitStudioProjectTests flight_environment)
-endif()
-if (TARGET blue_environment)
-    target_compile_definitions(PPOKitStudioProjectTests PRIVATE
-        PPOKIT_BLUE_ENVIRONMENT="$<TARGET_FILE:blue_environment>"
-        PPOKIT_BLUE_VISUALISER="$<TARGET_FILE:blue_visualiser>")
-    add_dependencies(PPOKitStudioProjectTests blue_environment blue_visualiser)
-endif()
-if (TARGET pong_environment)
-    # A project with a game window (a world and its visualiser), for what Play does when it is closed.
-    target_compile_definitions(PPOKitStudioProjectTests PRIVATE
-        PPOKIT_PONG_PROJECT="${PROJECT_SOURCE_DIR}/examples/pong/project"
-        PPOKIT_PONG_ENVIRONMENT="$<TARGET_FILE:pong_environment>"
-        PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>"
-        PPOKIT_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
-    add_dependencies(PPOKitStudioProjectTests pong_environment pong_visualiser ppokit_graph_network)
-endif()
-add_test(NAME PPOKitStudioProjectTests COMMAND PPOKitStudioProjectTests)
+# The project window runs headless on short copies of projects: one program per subject, which run at the same time.
+function(ppokit_add_project_window_tests name source)
+    add_executable(${name} "project_window/${source}")
+    target_link_libraries(${name} PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
+    target_compile_definitions(${name} PRIVATE
+        PPOKIT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures"
+        PPOKIT_STUDIO_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt"
+        PPOKIT_REACH_PROJECT="${PROJECT_BINARY_DIR}/tests/scaffold/reach"
+        PPOKIT_FLIGHT_PC7_PROJECT="${PROJECT_SOURCE_DIR}/tests/fixtures/pc7_project"
+        PPOKIT_REACH_PROGRAM="$<TARGET_FILE:ppokit-run>"
+        PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_environment>"
+        PPOKIT_REACH_NETWORK="$<TARGET_FILE:reach_network>"
+        PPOKIT_RUN_PROGRAM="$<TARGET_FILE:ppokit-run>"
+        PPOKIT_COMPUTERS_PROGRAM="$<TARGET_FILE:ppokit_computers_program>"
+        PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>"
+        PPOKIT_TEST_VIEW="$<TARGET_FILE:ppokit_test_view>")
+    add_dependencies(${name} ppokit-run ppokit_computers_program reach_environment reach_network ppokit_test_components ppokit_test_view)
+    if (PPOSTUDIO_PPOTRIAL_DIR)
+        # With a PPOTrial checkout (optional), its projects are also opened read-only by the navigation tests.
+        target_compile_definitions(${name} PRIVATE PPOKIT_REPOSITORY_ROOT="${PPOSTUDIO_PPOTRIAL_DIR}")
+    endif()
+    if (TARGET flight_environment)
+        target_compile_definitions(${name} PRIVATE PPOKIT_FLIGHT_ENVIRONMENT="$<TARGET_FILE:flight_environment>")
+        add_dependencies(${name} flight_environment)
+    endif()
+    if (TARGET blue_environment)
+        target_compile_definitions(${name} PRIVATE
+            PPOKIT_BLUE_ENVIRONMENT="$<TARGET_FILE:blue_environment>"
+            PPOKIT_BLUE_VISUALISER="$<TARGET_FILE:blue_visualiser>")
+        add_dependencies(${name} blue_environment blue_visualiser)
+    endif()
+    if (TARGET pong_environment)
+        # A project with a game window (a world and its visualiser), for what Play does when it is closed.
+        target_compile_definitions(${name} PRIVATE
+            PPOKIT_PONG_PROJECT="${PROJECT_SOURCE_DIR}/examples/pong/project"
+            PPOKIT_PONG_ENVIRONMENT="$<TARGET_FILE:pong_environment>"
+            PPOKIT_PONG_VISUALISER="$<TARGET_FILE:pong_visualiser>"
+            PPOKIT_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
+        add_dependencies(${name} pong_environment pong_visualiser ppokit_graph_network)
+    endif()
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+ppokit_add_project_window_tests(PPOKitStudioProjectShellTests shell_tests.cpp)
+ppokit_add_project_window_tests(PPOKitStudioProjectFilesTests files_tests.cpp)
+ppokit_add_project_window_tests(PPOKitStudioProjectOverviewTests overview_tests.cpp)
+ppokit_add_project_window_tests(PPOKitStudioProjectEnvironmentTests environment_tests.cpp)
+ppokit_add_project_window_tests(PPOKitStudioProjectCurriculumTests curriculum_tests.cpp)
+ppokit_add_project_window_tests(PPOKitStudioProjectTrainingTests training_tests.cpp)
+ppokit_add_project_window_tests(PPOKitStudioProjectNetworkTests network_tests.cpp)
+ppokit_add_project_window_tests(PPOKitStudioProjectReplayTests replay_tests.cpp)
+# The settings of a simulation, with an environment that lets them be changed.
+ppokit_add_project_window_tests(PPOKitStudioProjectSettingsTests settings_tests.cpp)
+target_compile_definitions(PPOKitStudioProjectSettingsTests PRIVATE
+    PPOKIT_SCENARIO_ENVIRONMENT="$<TARGET_FILE:reach_scenario_environment>")
+add_dependencies(PPOKitStudioProjectSettingsTests reach_scenario_environment)
 
-# The start screen's "New project" form, headless: the template cards and what Create writes.
+# The start screen, headless: its tiles, the guide of a new project, the templates, and what Create writes for each.
 add_executable(PPOKitStudioStartTests start_view_tests.cpp)
 target_link_libraries(PPOKitStudioStartTests PRIVATE ppokit_studio_view)
 add_test(NAME PPOKitStudioStartTests COMMAND PPOKitStudioStartTests)
@@ -132,6 +146,20 @@ add_test(NAME PPOKitStudioFormTests COMMAND PPOKitStudioFormTests)
 add_executable(PPOKitStudioLayoutTests view_layout_tests.cpp)
 target_link_libraries(PPOKitStudioLayoutTests PRIVATE ppokit_studio_view)
 add_test(NAME PPOKitStudioLayoutTests COMMAND PPOKitStudioLayoutTests)
+# The Console page, headless, over lines written here.
+add_executable(PPOKitStudioConsoleTests console_view_tests.cpp)
+target_link_libraries(PPOKitStudioConsoleTests PRIVATE ppokit_studio_view)
+add_test(NAME PPOKitStudioConsoleTests COMMAND PPOKitStudioConsoleTests)
+
+# The curves of the pages: labels, reading under the pointer, levels, colours.
+add_executable(PPOKitStudioCurveTests plot_curve_tests.cpp)
+target_link_libraries(PPOKitStudioCurveTests PRIVATE ppokit_studio_view)
+add_test(NAME PPOKitStudioCurveTests COMMAND PPOKitStudioCurveTests)
+
+# The self-play section of the launch settings, headless.
+add_executable(PPOKitStudioSelfPlayTests competition_panel_tests.cpp)
+target_link_libraries(PPOKitStudioSelfPlayTests PRIVATE ppokit_studio_view)
+add_test(NAME PPOKitStudioSelfPlayTests COMMAND PPOKitStudioSelfPlayTests)
 
 # The command line check validates a graph without a window.
 add_test(NAME PPOKitStudioCheckBlueGraph

@@ -1,0 +1,24 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "ship",
+  "namespace": "ship_game",
+  "observation": {
+    "ship": { "fields": ["ship_x", "ship_y", "angle"] },
+    "target": { "fields": ["target_x", "target_y"] },
+    "class": { "fields": ["int"] }
+  },
+  "actions": {
+    "move": { "head": "gaussian", "names": ["thrust", "turn"], "bounds": [-1, 1], "map": "clip" },
+    "fire": { "head": "bernoulli", "names": ["fire", "return"] },
+    "switch": { "head": "categorical", "names": ["switch"], "categories": 3 },
+    "hold": { "head": "gaussian", "names": ["action"], "bounds": [0, 0.5], "map": "clip" }
+  },
+  "rewards": {
+    "goal": { "label": "Goal", "weight": 1.0 },
+    "fuel": { "label": "Fuel", "weight": -0.1 },
+    "new": { "label": "New", "weight": 0.5 }
+  },
+  "metrics": {
+    "success": { "kind": "flag" }
+  }
+}

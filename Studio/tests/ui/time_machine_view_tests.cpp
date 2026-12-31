@@ -8,6 +8,7 @@
  *        without replay), and what its controls ask for (Build timeline, Play on every
  *        snapshot, Flip A/B on two), and "Try another input" on a recording of Pong.
  */
+#include "page_text.hpp"
 #include "time_machine_view.hpp"
 #include "competition_panel.hpp"
 #include "studio_theme.hpp"
@@ -166,8 +167,7 @@ std::string Frame(Page& page)
     {
         page.asked = std::move(action);
     }
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;
@@ -197,17 +197,16 @@ std::string Joined(Arguments const& arguments)
     return text;
 }
 
-/** Render the actual panel without ImGui logging automatically opening its trees. */
+/** Render the actual panel, with the settings of the opponents folded or not. */
 std::string CompetitionFrame(schema::Project const& project, studio::CompetitionPanel& panel, bool advanced = false)
 {
     ImGui::NewFrame();
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin("launch", nullptr, ImGuiWindowFlags_NoDecoration);
-    if (advanced) ImGui::GetStateStorage()->SetInt(ImGui::GetID("Advanced"), 1);
+    panel.SetShown(advanced);
     ImGui::LogToBuffer(0);
     panel.Draw(project);
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;
@@ -239,9 +238,11 @@ void SelfPlayOptions(fs::path const& root)
     studio::CompetitionPanel newPlan;
     std::string const pending = CompetitionFrame(project, newPlan);
     Check(Has(pending, "Train against frozen opponents") && Has(pending, "Evaluation opponent")
-            && Has(pending, "Advanced") && Has(pending, "Unsaved") && !Has(pending, "Snapshot every")
+            && Has(pending, "Self-play settings") && Has(pending, "not saved") && !Has(pending, "Snapshot every")
             && !Has(pending, "Save self-play settings") && !Has(pending, "Duel"),
-        "a declared plan stays accessible without the library, with unsaved state outside Advanced: " + pending);
+        "a declared plan stays accessible without the library, its folded settings say that they are not saved: " + pending);
+    std::string const unsaved = CompetitionFrame(project, newPlan, true);
+    Check(Has(unsaved, "Save self-play settings") && Has(unsaved, "Reload settings"), "unfolded, they can be saved: " + unsaved);
     WriteText(project.root / "matches.json", runtime::CompetitionText({}));
     nlohmann::json const record{{"wins", 5}, {"draws", 2}, {"losses", 1}};
     nlohmann::json const state{{"schema", "ppokit.run-training-state/1"}, {"environment", ""},
@@ -249,49 +250,57 @@ void SelfPlayOptions(fs::path const& root)
     WriteText(project.Checkpoints() / "generation.json", nlohmann::json{{"state", state.dump()}}.dump());
     studio::CompetitionPanel existingPlan;
     std::string const saved = CompetitionFrame(project, existingPlan);
-    Check(Has(saved, "5 / 2 / 1") && !Has(saved, "Unsaved") && !Has(saved, "Script share"),
-        "the scores appear without opening Advanced or pressing Refresh: " + saved);
+    Check(Has(saved, "5 / 2 / 1") && !Has(saved, "not saved") && !Has(saved, "Script share"),
+        "the scores appear without unfolding the settings or pressing Refresh: " + saved);
     std::string const open = CompetitionFrame(project, existingPlan, true);
     Check(Has(open, "Snapshot every") && Has(open, "Policies kept") && Has(open, "Script share")
-            && Has(open, "Script name") && Has(open, "Save self-play settings") && !Has(open, "Duel"),
-        "Advanced holds the settings and save action for all games: " + open);
+            && Has(open, "Script name") && !Has(open, "Save self-play settings") && !Has(open, "Duel"),
+        "unfolded, the settings are there for all games, with nothing to save: " + open);
+    ImGuiID const window = ImHashStr("launch");
     // Numbers are typed here as on the pages.
-    ImGui::ActivateItemByID(ImHashStr("Policies kept", 0, ImHashStr("launch")));
-    CompetitionFrame(project, existingPlan, true);
-    ImGui::GetIO().AddInputCharactersUTF8("480");
-    CompetitionFrame(project, existingPlan, true);
-    for (bool const down : {true, false})
-    {
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+    auto const typePolicies = [&](char const* number) {
+        ImGuiID const table = ImHashStr("self-play-settings", 0, window);
+        ImGui::ActivateItemByID(ImHashStr("##number", 0, ImHashStr("Policies kept", 0, table)));
         CompetitionFrame(project, existingPlan, true);
-    }
-    std::string const typed = CompetitionFrame(project, existingPlan, true);
-    Check(Has(typed, "64") && Has(typed, "Unsaved self-play settings"), "the number of policies is typed, within its bounds: " + typed);
-    ImGui::ActivateItemByID(ImHashStr("Reload settings", 0, ImHashStr("launch")));
+        ImGui::GetIO().AddInputCharactersUTF8(number);
+        CompetitionFrame(project, existingPlan, true);
+        for (bool const down : {true, false})
+        {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+            CompetitionFrame(project, existingPlan, true);
+        }
+        return CompetitionFrame(project, existingPlan, true);
+    };
+    std::string const typed = typePolicies("480");
+    Check(Has(typed, "64") && Has(typed, "not saved") && Has(typed, "Save self-play settings"),
+        "the number of policies is typed, within its bounds, then it can be saved: " + typed);
+    ImGui::ActivateItemByID(ImHashStr("Reload settings", 0, window));
     CompetitionFrame(project, existingPlan, true);
-    Check(!Has(CompetitionFrame(project, existingPlan, true), "Unsaved self-play"), "Reload takes it back");
+    Check(!Has(CompetitionFrame(project, existingPlan, true), "not saved"), "Reload takes it back");
     Arguments removed{"train", "--resume"};
     existingPlan.Apply(schema::ProjectCommand::Train, removed);
     Check(removed == Arguments{"train", "--resume"},
         "opening the panel does not reinstate a plan removed externally from project.json");
 
-    auto const activate = [&](char const* label) {
-        ImGui::ActivateItemByID(ImHashStr(label, 0, ImHashStr("launch")));
+    ImGuiID const rows = ImHashStr("self-play", 0, window);
+    auto const activate = [&](char const* label, ImGuiID scope) {
+        ImGui::ActivateItemByID(ImHashStr(label, 0, scope));
         return CompetitionFrame(project, existingPlan, true);
     };
-    activate("Train against frozen opponents");
+    activate("Train against frozen opponents", rows);
     auto arguments = project.program.train->arguments;
     existingPlan.Apply(schema::ProjectCommand::Train, arguments);
     Check(arguments == Arguments{"train"}, "unchecking self-play explicitly removes the plan");
-    activate("Train against frozen opponents");
+    activate("Train against frozen opponents", rows);
     existingPlan.Apply(schema::ProjectCommand::Train, arguments);
     Check(arguments == project.program.train->arguments, "checking self-play explicitly adds the selected plan");
     WriteText(project.root / "matches.json", runtime::CompetitionText({}) + "\n");
-    Check(Has(activate("Save self-play settings"), "Settings changed on disk"),
+    typePolicies("12");
+    Check(Has(activate("Save self-play settings", window), "Settings changed on disk"),
         "a file edited externally cannot be overwritten without reloading");
     if (fs::path const home = editor::DefaultProjectsFolder().parent_path(); !home.empty())
     {
-        activate("##opponent");
+        activate("##opponent", rows);
         ImGui::GetIO().AddInputCharactersUTF8("~/rival.ppokit");
         CompetitionFrame(project, existingPlan, true);
         Arguments evaluate{"eval"};
@@ -491,7 +500,7 @@ void Requests(fs::path const& root)
         "--replay-label", "Episode 7", "--replay-start", "0", "--replay-episode", "6"}),
         "Watch passes the original episode index, independently of the selected file");
     Check(studio::DescribeSnapshot(timeline, 2)
-            == "Update 10: return per episode 1 on 'validation', passed. Episodes last 62 steps on average.",
+            == "Update 10: return per episode 1, passed. Episodes last 62 steps on average.",
         "a snapshot is told in one sentence: " + studio::DescribeSnapshot(timeline, 2));
     Check(Has(studio::DescribeSnapshot(timeline, 0), "Update 0 (before any learning): return per episode -0.5")
             && Has(studio::DescribeSnapshot(timeline, 0), "not passed"),
@@ -513,10 +522,9 @@ void Models(fs::path const& root)
     TimeMachineModel const kept =
         studio::BuildTimeMachineModel(history, {"validation", "confirmation"}, Recorded(), "confirmation");
     Check(kept.state == TimeMachineModel::State::NoTimeline
-            && kept.headline == "4 snapshots kept, from update 0 to update 15 (one every 5 updates). No timeline of "
-                                "'confirmation' yet."
+            && kept.headline == "No timeline of 'confirmation' yet."
             && Has(kept.detail, "Build timeline plays the suite with each snapshot"),
-        "with a history and no timeline the page says what was kept and offers to build: " + kept.headline);
+        "with a history and no timeline the page offers to build one: " + kept.headline);
     TimeMachineModel const noSuite = studio::BuildTimeMachineModel(history, {}, Recorded(), "");
     Check(noSuite.state == TimeMachineModel::State::NoTimeline && Has(noSuite.headline, "no evaluation suite")
             && Has(noSuite.detail, "Create a suite in Evaluation") && noSuite.SuiteName().empty(),
@@ -533,7 +541,7 @@ void Models(fs::path const& root)
     Check(ready.clickPoint == std::optional<std::size_t>(2) && Has(ready.click, "It clicked at update 10")
             && ready.headline == ready.click,
         "the headline is where it clicked: " + ready.headline);
-    Check(ready.detail == "4 snapshots played on 'validation', 1 episode recorded for each.",
+    Check(ready.detail == "4 snapshots, 1 episode recorded for each",
         "the detail says what was played: " + ready.detail);
     Check(!ready.Outdated() && ready.outdatedReason.empty() && ready.replayNote.empty() && ready.problems.empty(),
         "a timeline with the snapshots of the history, played from the suite and task of now, has nothing to remark");
@@ -598,7 +606,7 @@ void HistoryThenTimeline(fs::path const& root)
     KeepHistory(checkpoints, {0, 5, 10, 15});
     Page page(checkpoints);
     std::string text = Frame(page);
-    Check(Has(text, "4 snapshots kept, from update 0 to update 15") && Has(text, "No timeline of 'validation' yet."),
+    Check(Has(text, "4 snapshots kept, from update 0 to update 15 (one every 5 updates)") && Has(text, "No timeline of 'validation' yet."),
         "with a history the page says what was kept: " + text);
     page.context.canBuild = false;
     Frame(page);
@@ -633,7 +641,7 @@ void HistoryThenTimeline(fs::path const& root)
     Check(page.view.Model().state == TimeMachineModel::State::Ready && Has(text, "It clicked at update 10"),
         "with a timeline the page says where it clicked: " + text);
     Check(page.view.LastHotspots().points.size() == 4, "the strip has one point per snapshot");
-    Check(page.view.Selected() == 2 && Has(text, "Update 10: return per episode 1.06 on 'validation', passed."),
+    Check(page.view.Selected() == 2 && Has(text, "Timeline of 'validation'") && Has(text, "Update 10: return per episode 1.06, passed."),
         "the page starts on the snapshot where it clicked: " + text);
     Check(Has(text, "Play") && Has(text, "Compare with") && Has(text, "Flip A/B"), "Play, Compare with and Flip A/B are offered");
     Check(!Has(text, "this timeline does not show"), "an up-to-date timeline has no remark");
@@ -641,8 +649,12 @@ void HistoryThenTimeline(fs::path const& root)
     // The task changed since: the page says so, and why; back to the task it played, no remark.
     page.context.sources.taskContract = "another task";
     text = Frame(page);
-    Check(Has(text, "The task changed since this timeline was built") && Has(text, "Build timeline again"),
-        "a timeline of another task is outdated, and the page says why: " + text);
+    Check(Has(text, "It clicked at update 10") && Has(text, "The task changed since this timeline was built") && Has(text, "Build timeline again"),
+        "a timeline of another task is outdated, and the page says why beside what it shows: " + text);
+    page.context.building = true;
+    text = Frame(page);
+    Check(Has(text, "It clicked at update 10") && Has(text, "Building the timeline"), "built again, it still says where it clicked: " + text);
+    page.context.building = false;
     page.context.sources = Recorded();
     text = Frame(page);
     Check(!Has(text, "changed since"), "the task it played: no remark");

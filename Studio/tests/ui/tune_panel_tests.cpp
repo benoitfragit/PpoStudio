@@ -6,6 +6,7 @@
  *        before a search, while it runs and after it (a winner, the current settings best,
  *        a search stopped before its end), its two buttons, and the page without the section.
  */
+#include "page_text.hpp"
 #include "train_settings_view.hpp"
 
 #include <imgui.h>
@@ -126,11 +127,17 @@ std::string Frame(Page& page)
     {
         page.asked = action;
     }
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;
+}
+
+/** @brief A few frames: what just opened or changed its size is at its place. @return The text of the last one. */
+std::string Settle(Page& page)
+{
+    for (int frame = 0; frame < 4; ++frame) Frame(page);
+    return Frame(page);
 }
 
 /** @brief The text of the page with the pointer at rest at `point`: its tooltip included. */
@@ -227,7 +234,7 @@ void Models()
     Check(winner.changes.size() == 2 && Has(winner.changes[0], "0.0003 -> 0.0009") && Has(winner.changes[0], "3x larger")
             && !Has(winner.changes[0], "actor_learning_rate"),
         "its changes are in plain words, with the help text of each setting");
-    Check(winner.columns == std::vector<std::string>({"@2 upd", "@6 upd"}), "one score column per rung");
+    Check(winner.columns == std::vector<std::string>({"2 updates", "6 updates"}), "one score column per rung");
     Check(winner.rows.size() == 7 && winner.rows[0].name == "lr_high" && winner.rows[0].winner && winner.rows[0].rank == "1"
             && winner.rows[0].scores == std::vector<std::string>({"0.5", "0.75"}),
         "the leaderboard starts with the winner and its score at each rung");
@@ -320,8 +327,7 @@ void Section(fs::path const& folder)
         ImGui::Begin("plain", nullptr, ImGuiWindowFlags_NoDecoration);
         ImGui::LogToBuffer(2);
         plain.Draw();
-        std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
+        std::string const text = EndLog();
         ImGui::End();
         ImGui::Render();
         Check(!Has(text, "Find good settings") && plain.Tune() == nullptr, "without ShowTune the page is as it was");
@@ -370,12 +376,12 @@ void Section(fs::path const& folder)
     page.context = studio::TuneContext{};
     page.view.SetEditingAllowed(true);
     page.view.Tune()->Refresh();
-    text = Frame(page);
+    text = Settle(page);
     Check(page.view.Tune()->Model().state == TuneModel::State::WinnerReady && Has(text, "Winner: lr_high")
             && Has(text, "3x larger") && Has(text, "Apply these settings") && Has(text, "your current settings"),
         "the winner, its changes in plain words and the leaderboard are shown: " + text);
-    Check(Has(text, "Show all 7 candidates") && !Has(text, "lambda_low"), "the leaderboard shows the best first");
-    Check(Has(text, "Compare scores by seed") && !Has(text, "Seed 1   current:"), "comparison starts closed");
+    Check(Has(text, "Other candidates 2") && !Has(text, "lambda_low"), "the leaderboard shows the best first");
+    Check(Has(text, "Scores by seed") && !Has(text, "Seed 1   current:"), "comparison starts closed");
     Click(page, page.view.Tune()->LastHotspots().compare);
     page.view.Tune()->Refresh();
     Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.5   lr_high: 0.75"),
@@ -438,7 +444,7 @@ void Section(fs::path const& folder)
     WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(changed));
     page.view.Tune()->Refresh();
     text = Frame(page);
-    Check(Has(text, "Compare scores by seed") && !Has(text, "Seed 1   current:"), "a new challenger starts closed");
+    Check(Has(text, "Scores by seed") && !Has(text, "Seed 1   current:"), "a new challenger starts closed");
 
     auto legacy = changed;
     legacy.challenger.clear();
@@ -469,21 +475,21 @@ void LeaderboardWidths(fs::path const& folder)
     WriteText(editor::TuneSummaryPath(checkpoints), editor::TuneSummaryText(document));
     auto const wide = draw(1400.F);
     auto const narrow = draw(320.F);
-    Check(Has(narrow, "@2 upd: 0.5") && Has(narrow, "@6 upd: 0.75")
+    Check(Has(narrow, "2 updates: 0.5") && Has(narrow, "6 updates: 0.75")
             && Has(narrow, "critic_learning_rate 0.0003 -> 0.0009"),
         "each score keeps its own budget when the leaderboard stacks");
     for (float width : {320.F, 480.F, 1050.F})
     {
         auto const closed = draw(width);
-        Check(Has(closed, "Compare scores by seed") && !Has(closed, "Seed 1   current:"),
+        Check(Has(closed, "Scores by seed") && !Has(closed, "Seed 1   current:"),
             "resizing keeps the comparison closed");
         Click(page, page.view.Tune()->LastHotspots().compare);
         Check(!page.asked && Has(Frame(page), "Seed 1   current: 0.9   lr_high: 0.75"),
-            "the seed link opens the same comparison after resizing");
+            "its line opens the same comparison after resizing");
         Click(page, page.view.Tune()->LastHotspots().compare);
         auto const afterClose = Frame(page);
-        Check(!page.asked && Has(afterClose, "Compare scores by seed") && !Has(afterClose, "Seed 1   current:"),
-            "the seed link closes the comparison");
+        Check(!page.asked && Has(afterClose, "Scores by seed") && !Has(afterClose, "Seed 1   current:"),
+            "its line closes the comparison");
     }
 
     auto resizeOpenComparison = [&](float fromWidth, float toWidth) {
@@ -491,16 +497,16 @@ void LeaderboardWidths(fs::path const& folder)
             + std::to_string(static_cast<int>(toWidth));
         draw(fromWidth);
         Click(page, page.view.Tune()->LastHotspots().compare);
-        Check(Has(Frame(page), "Hide scores by seed"), "the comparison is open before resizing from " + resize);
+        Check(Has(Frame(page), "Seed 1   current:"), "the comparison is open before resizing from " + resize);
 
         auto const afterResize = draw(toWidth);
-        Check(!page.asked && Has(afterResize, "Hide scores by seed") && Has(afterResize, "both scored: 2 of 2")
+        Check(!page.asked && Has(afterResize, "both scored: 2 of 2")
                 && Has(afterResize, "Seed 1   current: 0.9   lr_high: 0.75")
                 && Has(afterResize, "Seed 2   current: 0.9   lr_high: 0.75"),
             "the comparison keeps both scores when resizing from " + resize);
         Click(page, page.view.Tune()->LastHotspots().compare);
         auto const afterClose = Frame(page);
-        Check(!page.asked && Has(afterClose, "Compare scores by seed") && !Has(afterClose, "both scored: 2 of 2")
+        Check(!page.asked && Has(afterClose, "Scores by seed") && !Has(afterClose, "both scored: 2 of 2")
                 && !Has(afterClose, "Seed 1   current:") && !Has(afterClose, "Seed 2   current:"),
             "the comparison closes on click after resizing from " + resize);
     };
@@ -517,30 +523,60 @@ void LeaderboardWidths(fs::path const& folder)
     Check(Has(wide, "Changes") && Has(draw(1400.F), "Changes"), "the column headers return after resizing");
 }
 
-/** @brief On a page with no room left the form of a trial opens in view, its button included; the page then scrolls as before. */
+/** @brief Whether the pointer finds the progress of a search or of a trial in the window: its tooltip says how to end it. */
+bool ProgressInView(Page& page)
+{
+    for (float y = 8.F; y < ImGui::GetIO().DisplaySize.y; y += 8.F)
+        if (Has(Hover(page, ImVec2(40.F, y)), "in the top bar, ends it.")) return true;
+    return false;
+}
+
+/** @brief On a page with no room left the form of a trial opens in view, its button included, and so is its progress; the page then scrolls as before. */
 void TrialOpensInView(fs::path const& folder)
 {
     fs::path const training = folder / "trial_in_view" / "training.json";
     WriteText(training, R"({ "schema": "ppokit.train/1" })");
     Page page(training, folder / "trial_in_view" / "checkpoints");
     page.context.suites = {"validation", "confirmation"};
+    page.view.SetAdvancedShown(true);
     ImGuiIO& io = ImGui::GetIO();
-    ImVec2 const previousSize = std::exchange(io.DisplaySize, ImVec2(1000.F, 720.F));
-    Frame(page);
-    Frame(page);
-    // The window ends just under the button that opens the form.
+    ImVec2 const previousSize = std::exchange(io.DisplaySize, ImVec2(1000.F, 400.F));
+    auto const scroll = [&](float lines) {
+        io.AddMousePosEvent(io.DisplaySize.x * 0.5F, 200.F);
+        Frame(page);
+        io.AddMouseWheelEvent(0.F, lines);
+        for (int frame = 0; frame < 5; ++frame) Frame(page);
+    };
+    Settle(page);
+    // The button that opens the form is at the end of the page.
+    scroll(-200.F);
     ImVec2 const open = page.view.Trial()->LastHotspots().open;
-    io.DisplaySize.y = open.y + ImGui::GetFrameHeightWithSpacing();
+    Check(open.y > 0.F && open.y < io.DisplaySize.y, "the button is in sight at the end of the page: " + std::to_string(open.y));
     Click(page, open);
     for (int frame = 0; frame < 3; ++frame) Frame(page);
     ImVec2 const start = page.view.Trial()->LastHotspots().start;
     Check(start.y > 0.F && start.y + ImGui::GetFrameHeight() < io.DisplaySize.y,
         "the button that starts the trial is at " + std::to_string(start.y) + " of " + std::to_string(io.DisplaySize.y));
-    io.AddMousePosEvent(io.DisplaySize.x * 0.5F, 20.F);
+    page.asked.reset();
+    Click(page, start);
+    Check(page.asked == std::optional<TuneAction>(TuneAction::TryChange), "it starts the trial");
+
+    // The page stays at its end while the trial runs: that is where its progress is.
+    std::vector<std::string> const console{"Sweep: 16 runs (2 settings", "  done  current__base__seed1"};
+    page.context.tryingChange = true;
+    page.context.idle = false;
+    page.context.console = &console;
+    page.view.SetEditingAllowed(false);
     Frame(page);
-    io.AddMouseWheelEvent(0.F, 50.F);
-    for (int frame = 0; frame < 5; ++frame) Frame(page);
-    Check(page.view.Trial()->LastHotspots().start.y > start.y, "the page scrolls back to its top");
+    Check(ProgressInView(page), "the progress is in sight where the trial was started");
+    scroll(200.F);
+    std::string const top = Frame(page);
+    Check(Has(top.substr(0, top.find("Main settings")), "1 of 16 trainings done"), "and the header says it at the top of the page: " + top);
+    page.context = studio::TuneContext{};
+    page.context.suites = {"validation"};
+    page.view.SetEditingAllowed(true);
+    Settle(page);
+    Check(page.view.Trial()->LastHotspots().open.y > open.y, "the page scrolls back to its top");
     io.AddMousePosEvent(-1.F, -1.F);
     io.DisplaySize = previousSize;
     Frame(page);
@@ -560,6 +596,8 @@ void OneChange(fs::path const& folder)
     Check(page.view.Trial()->Trial().parameter != PpoParameter::ActorLearningRate
             && page.view.Trial()->Trial().parameter != PpoParameter::RolloutSteps,
         "a setting that changes nothing in the project is not offered");
+    Settle(page);
+    Click(page, page.view.Trial()->LastHotspots().cancel);
     page.context.idleSettings.clear();
     page.view.ShowTune(checkpoints);
     Frame(page);
@@ -613,6 +651,7 @@ void OneChange(fs::path const& folder)
     text = Frame(page);
     Click(page, page.view.Trial()->LastHotspots().start);
     Check(!page.asked && Has(text, "cannot tell a difference from luck"), "too few seeds are refused with the reason: " + text);
+    Click(page, page.view.Trial()->LastHotspots().cancel);
 
     std::vector<std::string> const console{"Sweep: 16 runs (2 settings", "  done  current__base__seed1"};
     page.context.tryingChange = true;
@@ -638,12 +677,15 @@ void OneChange(fs::path const& folder)
     page.asked.reset();
     page.view.Trial()->SetTrial(few);
     Frame(page);
+    Click(page, page.view.Trial()->LastHotspots().cancel);
     Click(page, page.view.Trial()->LastHotspots().confirm);
     Check(Has(text, "Confirm on 8 new seeds") && page.asked == std::optional<TuneAction>(TuneAction::TryChange)
             && page.view.Trial()->Trial().firstSeed == 9 && page.view.Trial()->Trial().tried == 0.0009
             && page.view.Trial()->Trial().seeds == 8,
         "a gain is confirmed with the same comparison on new seeds, whatever the fields say: " + text);
     page.asked.reset();
+    Click(page, page.view.Trial()->LastHotspots().open);
+    Frame(page);
     Click(page, page.view.Trial()->LastHotspots().start);
     Check(page.asked == std::optional<TuneAction>(TuneAction::TryChange) && page.view.Trial()->Trial().firstSeed == 9,
         "a new trial takes new seeds too");

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief The section "Demonstrations" of the Training page: what the agent copies, and the button that records a teacher.
+ * @brief The card "Demonstrations" of the settings of a training: what the agent copies, and the button that records a teacher.
  * @details Shown while the learning algorithm is imitation. It starts nothing itself: its owner takes the request
  * (TakeRequest) and runs `ppokit-run demonstrate`.
  */
@@ -44,12 +44,16 @@ public:
     std::size_t Episodes() const noexcept { return static_cast<std::size_t>(episodes_); }
 
 private:
+    /** @brief What was recorded: how many episodes, in which files, and what they never show. */
+    void DrawRecorded(editor::DemonstrationSummary const& shown);
+    /** @brief The number of episodes and the button that records them. */
+    void DrawRecord(DemonstrationContext const& context);
+    /** @brief The card that says what comes after the copy. */
+    void DrawNext(DemonstrationContext const& context);
+
     int episodes_ = DefaultEpisodes;
     bool asked_ = false;
     bool improve_ = false;
 };
-
-/** @brief "100 episodes, 13200 decisions. 80 to learn from, 20 kept aside to check the copy." */
-std::string DescribeDemonstrations(editor::DemonstrationSummary const& shown);
 
 } // namespace ppokit::studio

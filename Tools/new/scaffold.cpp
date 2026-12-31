@@ -2,26 +2,25 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief The projects ppokit-new and the studio's "New project" write: small tasks that
- *        already train, with every file of a project.
+ * @brief The templates of ppokit-new, "From a template" in the studio: small tasks that already train,
+ *        with every file of a project. A project around a task of one's own is in task_project.cpp.
  * @details The default template "reach" (a point that moves to a target) is written from
  * the texts below; the others (pong, team, memory) from the files of
- * src/tools/templates/<template>/, embedded at build time. tests/scaffold/<template> is the
+ * Tools/new/templates/<template>/, embedded at build time. tests/fixtures/scaffold/<template> is the
  * output of each for the name of the template; the PPOKitScaffold tests regenerate them and
  * compare, so the two cannot drift apart.
  */
 #include "ppokit/tools/scaffold.hpp"
 
-#include "ppokit/tools/project_build.hpp"
+#include "project_files.hpp"
+#include "project_texts.hpp"
 
-// The files of the other templates (src/tools/templates/<template>/), embedded at build time.
+// The files of the other templates (Tools/new/templates/<template>/), embedded at build time.
 #include "scaffold_memory.hpp"
 #include "scaffold_pong.hpp"
 #include "scaffold_team.hpp"
 
-#include <algorithm>
 #include <cctype>
-#include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <system_error>
@@ -29,6 +28,8 @@
 
 namespace ppokit::tools {
 namespace {
+
+using detail::Replace;
 
 /** @brief One generated file: path in the project folder and template text. */
 struct TemplateFile final
@@ -83,25 +84,6 @@ constexpr char NetworkJson[] = R"({
       "value":    { "type": "value" }
     },
     "edges": [ ["target", "features.in1"], ["clock", "features.in2"], ["features", "trunk"], ["trunk", "value"] ]
-  }
-}
-)";
-
-// The profile recommended for a new project (guides/training-stability.md on the website).
-constexpr char TrainingJson[] = R"({
-  "schema": "ppokit.train/1",
-  "ppo": {
-    "rollout_steps": 512,
-    "minibatch": 64,
-    "epochs": 4,
-    "clip": 0.2,
-    "lambda": 0.95,
-    "actor_learning_rate": 0.0003,
-    "critic_learning_rate": 0.0003,
-    "target_kl": 0.01,
-    "max_gradient_norm": 0.5,
-    "entropy_coefficient": 0.01,
-    "seed": 1
   }
 }
 )";
@@ -407,46 +389,11 @@ private:
 PPOKIT_ENVIRONMENT(@TYPE@Environment, "@NAME@", ObservationSize, ActionSize, Layout::Reward::Count, 0)
 )";
 
-constexpr char CMakeListsTxt[] = R"(# SPDX-FileCopyrightText: 2026 benoitfragit
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# The @NAME@ project, built from this folder against an installed PPOStudio:
-#   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="@PREFIX@"
-#   cmake --build build --config Release
-cmake_minimum_required(VERSION 3.21)
-project(@TYPE@ LANGUAGES CXX)
-# Built alone, the project finds PPOStudio itself. A CMakeLists.txt of the folder above that
-# has add_subdirectory(@NAME@) provides PPOStudio and chooses the C++ standard instead.
-if (PROJECT_IS_TOP_LEVEL)
-    set(CMAKE_CXX_STANDARD 17)
-    find_package(PPOStudio CONFIG REQUIRED)
-endif()
-
-# The game: a library that ppokit-run loads. It contains the simulation only; ppokit-run owns PPO.
-add_library(@NAME@_environment SHARED environment.cpp)
-target_link_libraries(@NAME@_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
-set_target_properties(@NAME@_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
-# Sizes, channel and scenario names of task.json, regenerated whenever task.json changes.
-ppokit_bind_task_contract(TARGET @NAME@_environment TASK task.json HEADER @NAME@_layout.hpp)
-ppokit_register_program(@NAME@_environment)
-
-# The installed ppokit-run and ppokit-studio look for the two libraries of the project beside
-# project.json. Built against an installed PPOStudio (find_package(PPOStudio)), every build
-# copies them there: also one that has nothing to compile, when a copy is missing.
-get_target_property(_@NAME@_installed_sdk PPOKit::Core IMPORTED)
-if (_@NAME@_installed_sdk)
-    add_custom_target(@NAME@_libraries ALL
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:@NAME@_environment>" "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
-        DEPENDS @NAME@_environment
-        COMMENT "Copying the libraries of @NAME@ beside project.json"
-        VERBATIM)
-endif()
-)";
-
 constexpr char ReadmeMd[] = R"(# @NAME@
 
-A PPOStudio project created by `ppokit-new @NAME@` (or "New project" in the studio). It
-already trains: a point in a plane moves to a target. Change it into your own task.
+A PPOStudio project created by `ppokit-new @NAME@` (or the "Reach" card of "From a template"
+in the studio). It already trains: a point in a plane moves to a target. Change it into your
+own task.
 
 ## Build it once
 
@@ -502,7 +449,9 @@ from `task.json` at build time, so a field added there is a named offset in C++.
 
 ## Make it yours
 
-1. Describe your observation, actions and rewards in `task.json`.
+1. Describe your observation, actions and rewards in `task.json`. The agent sees a
+   new observation only once it has an input in `network.json` too, in the actor and in the
+   critic.
 2. Rewrite `Reset` and `Step` in `task.hpp`. Keep the episode ends honest: `Terminated`
    when the task is over (success or failure), `Truncated` when time runs out.
 3. Build, then Train, Evaluate and Play from the studio.
@@ -511,60 +460,27 @@ A passing unit test does not mean the policy learned: only an evaluation, on see
 training never sees, says that.
 )";
 
-constexpr char ProjectJson[] = R"({
-  "schema": "ppokit.project/1",
-  "name": "@NAME@",
-  "controlProtocol": "udp/1",
-  "program": {
-    "executable": "ppokit-run",
-    "train": ["train", "--project", "{project}", "--probe-every", "10"],
-    "evaluate": ["eval", "--project", "{project}"],
-    "inference": ["play", "--project", "{project}"]
-  },
-  "libraries": {
-    "environment": "@NAME@_environment",
-    "network": "ppokit_graph_network"
-  },
+/** @brief The lines of project.json that name the curriculum of the default template. */
+constexpr char CurriculumKeys[] = R"(,
   "externalCurriculum": "curriculum.json",
-  "externalCurriculumProgress": "checkpoints/curriculum-status.json"@CURRICULUM_SWITCH@
-}
-)";
+  "externalCurriculumProgress": "checkpoints/curriculum-status.json"@CURRICULUM_SWITCH@)";
 
 /** @brief Line of project.json that keeps the generated curriculum switched off. */
 constexpr char CurriculumSwitchedOff[] = ",\n  \"curriculumEnabled\": false";
 
-constexpr char ComponentsReadme[] = R"(# Components
-
-Put here the component DLLs the network uses (`.dll`, `.so`, `.dylib`): the studio lists
-their blocks in the palette, ready to wire. See include/ppokit/component/sdk.hpp to
-write one.
-)";
-
-constexpr char GitIgnore[] = R"(# SPDX-FileCopyrightText: 2026 benoitfragit
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Training output of this project.
-checkpoints/
-# Build folder of "cmake -S . -B build".
-build/
-# Libraries copied beside project.json by a build against an installed PPOStudio.
-*.so
-*.dll
-*.dylib
-)";
-
 constexpr TemplateFile ReachFiles[] = {
-    {"project.json", ProjectJson},
+    {"project.json", detail::ProjectJson},
     {"task.json", TaskJson},
     {"network.json", NetworkJson},
-    {"training.json", TrainingJson},
+    {"training.json", detail::TrainingJson},
     {"curriculum.json", CurriculumJson},
     {"eval/smoke.json", SmokeJson},
-    {"components/README.md", ComponentsReadme},
+    {"components/README.md", detail::ComponentsReadme},
     {"task.hpp", TaskHpp},
     {"environment.cpp", EnvironmentCpp},
-    {"CMakeLists.txt", CMakeListsTxt},
+    {"CMakeLists.txt", detail::CMakeListsTxt},
     {"README.md", ReadmeMd},
-    {".gitignore", GitIgnore},
+    {".gitignore", detail::GitIgnore},
 };
 
 /**
@@ -575,7 +491,7 @@ constexpr TemplateFile ReachFiles[] = {
     {"project.json", T::ProjectJson}, {"task.json", T::TaskJson}, {"network.json", T::NetworkJson},                   \
         {"network.layout.json", T::NetworkLayoutJson}, {"training.json", T::TrainingJson},                           \
         {"eval/validation.json", T::ValidationJson}, {"eval/confirmation.json", T::ConfirmationJson},                \
-        {"components/README.md", ComponentsReadme}, {"task.hpp", T::TaskHpp}, {"world.hpp", T::WorldHpp},            \
+        {"components/README.md", detail::ComponentsReadme}, {"task.hpp", T::TaskHpp}, {"world.hpp", T::WorldHpp},    \
         {"environment.cpp", T::EnvironmentCpp}, {"visualiser.cpp", T::VisualiserCpp},                                \
         {"CMakeLists.txt", T::CMakeListsTxt}, {"README.md", T::ReadmeMd}, {".gitignore", T::GitIgnore}
 
@@ -626,47 +542,12 @@ std::string TemplateNames()
     return names;
 }
 
-/** @brief Undoes a project that could not be written whole: its files, then the folders they leave empty. */
-void RemoveWritten(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& files, bool keepFolder)
-{
-    std::error_code ignored;
-    for (std::filesystem::path const& file : files)
-    {
-        std::filesystem::remove(file, ignored);
-    }
-    for (std::filesystem::path const& file : files)
-    {
-        // Only empty folders go: remove() refuses the others.
-        for (std::filesystem::path parent = file.parent_path(); parent != folder && parent.has_relative_path();
-             parent = parent.parent_path())
-        {
-            std::filesystem::remove(parent, ignored);
-        }
-    }
-    if (!keepFolder)
-    {
-        std::filesystem::remove(folder, ignored);
-    }
-}
-
-/** @brief `text` without carriage returns: a template checked out with CRLF writes the same bytes. */
-std::string WithoutCarriageReturns(std::string text)
-{
-    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-    return text;
-}
-
-/** @brief Replaces every `placeholder` in `text` by `value`. */
-std::string Replace(std::string text, std::string const& placeholder, std::string const& value)
-{
-    for (std::size_t at = text.find(placeholder); at != std::string::npos; at = text.find(placeholder, at + value.size()))
-    {
-        text.replace(at, placeholder.size(), value);
-    }
-    return text;
-}
-
 } // namespace
+
+bool ReservedProjectName(std::string const& name) noexcept
+{
+    return name == "ppokit";
+}
 
 bool ValidProjectName(std::string const& name) noexcept
 {
@@ -817,11 +698,7 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
 std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::path const& into,
     bool enableCurriculum, std::string const& projectTemplate)
 {
-    if (!ValidProjectName(name))
-    {
-        throw std::invalid_argument("'" + name + "' is not a valid project name: use lowercase letters, digits and "
-                                    "'_', starting with a letter (e.g. lander, patrol_2d)");
-    }
+    detail::RequireProjectName(name);
     ProjectTemplate const* const chosen = FindProjectTemplate(projectTemplate);
     if (chosen == nullptr)
     {
@@ -831,49 +708,18 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
     {
         throw std::invalid_argument("the template '" + chosen->name + "' has no curriculum to switch on");
     }
-    std::filesystem::path const folder = into / name;
-    std::error_code error;
-    if (ProjectFolderTaken(name, into))
-    {
-        throw std::runtime_error(folder.string() + " already exists and is not empty: nothing written");
-    }
-    std::string const type = ProjectTypeName(name);
-    // The README gives the lines ppokit-new prints: the installation this program runs from, and
-    // the training of this project (with its curriculum when it is switched on).
-    std::string const prefix = PrefixText(InstalledPrefix());
+    // The README gives the line ppokit-new prints: the training of this project, with its curriculum when it is on.
     std::string const train = chosen->TrainCommand(name, enableCurriculum);
     TemplateFiles const files = FilesOf(static_cast<std::size_t>(chosen - ProjectTemplates().data()));
-    bool const hadFolder = std::filesystem::exists(folder, error);
-    std::vector<std::filesystem::path> written;
-    try
+    std::vector<detail::ProjectFile> filled;
+    for (std::size_t index = 0; index < files.count; ++index)
     {
-        for (std::size_t index = 0; index < files.count; ++index)
-        {
-            TemplateFile const& file = files.first[index];
-            std::filesystem::path const path = folder / file.path;
-            std::filesystem::create_directories(path.parent_path(), error);
-            std::string text = Replace(Replace(WithoutCarriageReturns(file.text), "@NAME@", name), "@TYPE@", type);
-            text = Replace(text, "@CURRICULUM_SWITCH@", enableCurriculum ? "" : CurriculumSwitchedOff);
-            text = LinesForThisInstallation(Replace(Replace(text, "@PREFIX@", prefix), "@TRAIN@", train));
-            written.push_back(path);
-            // Binary mode: the same bytes on every platform (the committed example is compared to them).
-            std::ofstream stream(path, std::ios::binary);
-            stream << text;
-            // A full disk may only show when the last bytes leave the buffer.
-            stream.close();
-            if (!stream)
-            {
-                throw std::runtime_error("cannot write " + path.string()
-                    + ": no project was created; check the free space and the permissions of the folder");
-            }
-        }
+        TemplateFile const& file = files.first[index];
+        std::string text = Replace(Replace(file.text, "@SOURCES@", "environment.cpp"), "@CURRICULUM@", CurriculumKeys);
+        text = Replace(Replace(text, "@CURRICULUM_SWITCH@", enableCurriculum ? "" : CurriculumSwitchedOff), "@TRAIN@", train);
+        filled.push_back({file.path, detail::Filled(text, name)});
     }
-    catch (...)
-    {
-        RemoveWritten(folder, written, hadFolder);
-        throw;
-    }
-    return folder;
+    return detail::WriteProjectFiles(name, into, filled);
 }
 
 } // namespace ppokit::tools

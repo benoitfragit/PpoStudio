@@ -6,6 +6,7 @@
 #pragma once
 
 #include "competition_panel.hpp"
+#include "settings_rows.hpp"
 #include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/project.hpp"
 
@@ -18,8 +19,8 @@
 #include <vector>
 
 namespace ppokit::studio {
-/** @brief Column of the values of the panel, in font sizes. */
-inline constexpr float LaunchValueColumnInEms = 11.F;
+/** @brief The columns of every list of the panel, that of the computers included. */
+inline constexpr SettingsColumns LaunchColumns{11.F, 15.5F};
 
 struct LaunchSettings final
 {
@@ -68,22 +69,25 @@ struct LaunchSettings final
     /** @brief Apply only explicit choices, preserving manifest arguments unrelated to this launch. */
     std::vector<std::string> Arguments(schema::ProjectCommand command, std::vector<std::string> args) const;
     /**
-     * @brief Draw the launch-settings button and its scrollable panel.
+     * @brief Draw the launch-settings button and the panel that opens under it.
      * @param project Project supplying command defaults and checkpoint paths.
      * @param references Named policy references available to the project.
      * @param programs Where the runner looks for the native environment.
      * @param runnerOptions True when the project is run by ppokit-run: the panel then offers
      *        the training start, the update budget and the policy of each command. A project
      *        with its own program only has the stop timeout.
-     * @param computers Draws the line of the other computers, after the common choices; nothing without it.
+     * @param computers Draws the computers that share the work, after the common choices; nothing without it.
      */
     void Draw(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
         bool runnerOptions, std::vector<std::filesystem::path> const& programs = {}, std::function<void()> const& computers = {});
 
+    /** @brief Width of the button Draw starts with, in pixels. */
+    static float OpenerWidth();
+
     /** @brief The policy an evaluation plays against; empty without one. */
     std::string EvaluationOpponent() const { return competition_.Opponent(); }
 
-    /** @brief Shows or hides the choices rarely needed, as a click on their link does. */
+    /** @brief Shows or hides the choices rarely needed, as a click on their line does. */
     void SetAdvancedShown(bool shown) noexcept { advancedShown_ = shown; }
 
     /**
@@ -101,14 +105,22 @@ private:
     std::size_t teamSlots_ = 0;
     std::string teamLabelError_;
     void CheckTeamLabels() const;
+    /** @brief The choices of the panel in place of what the train command of the project says of them. */
+    void ReplaceTrainArguments(std::vector<std::string>& args) const;
+    void AddTeamDiagnostics(std::vector<std::string>& args) const;
     void DrawTeamDiagnostics();
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
     void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references,
         std::vector<std::filesystem::path> const& programs, std::function<void()> const& computers);
-    /** @brief Whether the choices rarely needed are shown. */
+    /** @brief Whether the last training is continued, as the next Train does it. */
+    void DrawStart(schema::Project const& project);
+    /** @brief The updates of the next training: those of the project until another number is typed. */
+    void DrawLength(schema::Project const& project);
+    /** @brief Whether the choices rarely needed are shown, and the frames left to bring them into view once opened. */
     bool advancedShown_ = false;
+    int reveal_ = 0;
+    void DrawAdvanced(schema::Project const& project, std::vector<schema::PolicyReference> const& references);
     void DrawStopTimeout();
-    void DrawProbes();
     /** @brief The threads of a training's collection: automatic, or a number. */
     void DrawCollectionThreads();
 };

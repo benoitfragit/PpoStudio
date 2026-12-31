@@ -1,7 +1,7 @@
 # @NAME@
 
 A PPOStudio project created by `ppokit-new @NAME@ --template team` (or the "Team" card of
-"New project" in the studio). It teaches **MAPPO, teamwork**: three agents in a square
+"From a template" in the studio). It teaches **MAPPO, teamwork**: three agents in a square
 arena must cover three targets, one agent on each. It already trains, and you can watch
 the team learn to share the targets.
 
@@ -98,7 +98,8 @@ Time machine ("Play").
 ## Make it yours
 
 1. Change the game in `task.hpp` (`Reset`, `Step`, `ObserveAgent`) and keep `task.json` in
-   step: the layout header `@NAME@_layout.hpp` is generated from it at build time.
+   step: the layout header `@NAME@_layout.hpp` is generated from it at build time. The agents
+   see a new observation only once it has an input in `network.json` too, in the actor.
 2. A shared reward is written to every agent's row; an agent's own reward only to its row.
    Keep at least one shared channel: it is what makes the agents a team.
 3. The width of the critic's groups `own`, `team_mean` and `team_max` in `task.json` is the

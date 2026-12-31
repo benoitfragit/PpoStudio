@@ -222,6 +222,8 @@ void RefusesNamesOutsideCpp()
     refused(with(R"("namespace": "game::int")"), "namespace: 'int' is a C++ keyword", "a namespace that is a keyword");
     Check(refusal(with(R"("scenario": {"count": {"type": "float", "range": [0, 1]}})")).empty(), "a parameter may be named count");
     Check(refusal(MinimalTask(R"({"features": {"size": 3}, "capacity": {"size": 2}})")).empty(), "a name no member takes is accepted");
+    // The headers of the layout do not define them, and a project may include nothing else: it still builds.
+    Check(refusal(MinimalTask(R"({"own": {"fields": ["EOF", "NAN"]}})")).empty(), "a macro of another header is accepted");
 
     std::string const label = R"({"Progress": {"label": "two\nlines \"q\" \u00018"}})";
     std::string const header = ppokit::schema::GenerateTaskLayoutHeader(

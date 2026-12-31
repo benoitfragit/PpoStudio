@@ -19,13 +19,17 @@
 
 #include "evaluation_view.hpp"
 #include "computers_panel.hpp"
+#include "console_view.hpp"
 #include "export_panel.hpp"
 #include "graph_editor_view.hpp"
 #include "overview_view.hpp"
+#include "reward_view.hpp"
 #include "scenario_view.hpp"
+#include "side_menu.hpp"
 #include "launch_settings.hpp"
 #include "studio_icons.hpp"
 #include "task_dialog.hpp"
+#include "task_view.hpp"
 #include "time_machine_view.hpp"
 #include "train_settings_view.hpp"
 #include "training_dashboard_view.hpp"
@@ -65,6 +69,7 @@ public:
         Network,
         Training,
         Evaluation,
+        /** @brief What the agent sees: the first page of the environment, which every project has. */
         Task,
         Environment,
         Curriculum,
@@ -72,9 +77,12 @@ public:
         Console,
         /** @brief The snapshots of the training replayed on the same episodes; in the menu after Run. */
         TimeMachine,
+        /** @brief The other parts of task.json, beside its observations (Task). */
+        Actions,
+        Rewards,
     };
     /** @brief Number of sections. */
-    static constexpr std::size_t SectionCount = 10;
+    static constexpr std::size_t SectionCount = 12;
 
     /** @brief A problem in the configuration of a section: what is wrong, and why or what to do. */
     struct SectionIssue final
@@ -120,8 +128,8 @@ public:
     schema::Project const& Project() const noexcept { return project_; }
     Section Shown() const noexcept { return section_; }
     void Show(Section section) noexcept { section_ = section; }
-    /** @brief Shows or hides the details of the Task page, as a click on "Show details" does. */
-    void ShowTaskDetails(bool shown) noexcept { taskDetailsShown_ = shown; }
+    /** @brief Shows or hides the details of the Observations page, as a click on "Details" does. */
+    void ShowTaskDetails(bool shown) noexcept { taskView_.detailsShown = shown; }
 
     /** @brief Unsaved network, training, scenario or evaluation settings. */
     bool Unsaved() const noexcept;
@@ -407,18 +415,27 @@ private:
     void DrawActionMapUndo();
     /** @brief Refuses Train for an algorithm the project is not ready for, on the Training page. */
     bool RefuseUnreadyAlgorithm();
-    /** @brief Back and the project on the left; what runs and the run actions on the right. */
+    /** @brief The project, the last message, what runs and the run actions (top_bar.hpp). */
     void DrawTopBar();
     /** @brief "Idle", "Training · 1 h 12 min", "Paused · 3 min"...: what runs, in two or three words. */
     std::string RunStateText() const;
-    /** @brief A dot and the text of RunStateText. */
-    void DrawRunState(std::string const& text) const;
-    /** @brief Width DrawRunState takes for `text`. */
-    float RunStateWidth(std::string const& text) const;
-    /** @brief Train (the only filled button), Evaluate, Play and the launch settings. */
     /** @brief What keeps the algorithm from training, one line per problem; empty when nothing does. */
     std::string UnreadyText() const;
-    void DrawLaunchActions();
+    /** @brief A button of the top bar, its tooltip and what it does. */
+    struct TopButton final
+    {
+        ViewAction action;
+        std::string help;
+        std::function<void()> press;
+    };
+    /** @brief Pause or Resume of a run the studio controls: only while Pausable(). */
+    TopButton PauseButton();
+    /** @brief Train, Evaluate or Play; dimmed, with the reason, when it cannot start. */
+    TopButton LaunchButton(schema::ProjectCommand command);
+    /** @brief What the top bar offers while nothing runs here: Train, Evaluate and Play. */
+    std::vector<TopButton> LaunchButtons();
+    /** @brief What it offers while a program runs: Pause or Resume, then Stop. */
+    std::vector<TopButton> RunningButtons();
     /** @brief The line "Computers" of the launch settings, and what it asks. */
     void DrawComputers();
     /** @brief Whether the algorithm of the project shares its trainings: PPO and MAPPO. */
@@ -428,18 +445,12 @@ private:
      * @return What to add to the status: a training that cannot be shared yet runs here. Empty otherwise.
      */
     std::string ShareWithComputers(std::vector<std::string>& arguments);
-    /** @brief Width of DrawLaunchActions. */
-    float LaunchActionsWidth() const;
-    /** @brief Pause or Resume, then Stop: the actions of a program that runs. */
-    void DrawRunningActions();
-    /** @brief Width of DrawRunningActions. */
-    float RunningActionsWidth() const;
-    /** @brief Pause or Resume of a run the studio controls; nothing without such a run. */
-    void DrawPauseButton();
-    /** @brief Whether DrawPauseButton has a run to pause now. */
+    /** @brief Whether there is a run to pause now. */
     bool Pausable() const noexcept;
-    /** @brief Under the top bar: the last message, a control error, the model the program loaded. */
-    void DrawMessages();
+    /** @brief Whether the program that runs is held by Pause. */
+    bool Paused() const noexcept;
+    /** @brief Under the top bar: what went wrong between the studio and the run. */
+    void DrawRunProblems();
     /** @brief "Stop" until a stop was asked, then "Kill". */
     char const* StopLabel() const noexcept;
     /**
@@ -463,8 +474,8 @@ private:
      * @param goalMissed ppokit-run said itself that the suite to pass did not (exit code 3).
      */
     std::string TrainingEndText(std::string const& what, bool goalMissed);
-    /** @brief The suite a train command stops at ("--until-passed SUITE"); empty without one. */
-    static std::string GoalOf(std::vector<std::string> const& arguments);
+    /** @brief What the training on the page is for: the goal of the last Train, before one that of the project. */
+    editor::RunGoal GoalOfRun() const;
     /** @brief The arguments the next launch of `command` gives, with the choices of the launch settings; empty without such a command. */
     std::vector<std::string> NextArguments(schema::ProjectCommand command) const;
     /** @brief "BEST (update 150)" when Play, as the launch settings are, shows a BEST agent; empty otherwise. */
@@ -485,10 +496,7 @@ private:
     bool PlayerFits() const;
     /** @brief Stop the viewer independently, with a short forced-termination deadline. */
     void RequestViewerStop();
-    /**
-     * @brief Under the header of Run, for a training that steps several environments: the
-     *        environment its observers (the viewer) watch.
-     */
+    /** @brief On Progress, for a training that steps several environments: the one its observers (the viewer) watch. */
     void DrawWatchedEnvironment();
     /**
      * @brief Where the curriculum the project runs stands, for the Progress page: its stage and the
@@ -501,7 +509,7 @@ private:
      *        stage call it: none of them waits for a visit to the Overview.
      */
     void RefreshCurriculum();
-    /** @brief Connecting, steering and disconnecting a training started from a terminal. */
+    /** @brief The card of a training started from a terminal: what gives it to the studio, then what steers it. */
     void DrawCommandLineRun();
     /** @brief Opens the session a ppokit-run of a terminal can join (`--control`). */
     void ConnectTerminalRun();
@@ -561,9 +569,10 @@ private:
     void RecordXray(std::string const& suite);
     /** @brief The update at which the training in the console passed the suite it was asked to pass; empty when it did not. */
     std::string GoalReached() const;
+    /** @brief The menu (side_menu.hpp): a line opens the page last shown among its own. */
     void DrawNavigation();
-    /** @brief One line of the menu, by its position: it opens the page last shown among its own. */
-    void DrawNavigationEntry(std::size_t entry);
+    /** @brief One line of the menu, by its position: its name, its icon and the most pressing dot of its pages. */
+    MenuEntry MenuEntryOf(std::size_t entry) const;
     /** @brief The page an entry opens: the last one shown, or the one that suits the project now. */
     Section PageOfEntry(std::size_t entry) const;
     /** @brief Whether the project has something for a page: Settings needs a settings file, Curriculum a curriculum. */
@@ -601,11 +610,6 @@ private:
     bool NetworkFileReads();
     /** @brief Opens the network file in place of the drawing; a file that does not read leaves the drawing. */
     void TakeNetworkFile();
-    /**
-     * @brief "Use a curriculum" of a project that declares one.
-     * @return True when the curriculum is used: its stages are then drawn under the switch.
-     */
-    bool DrawCurriculumSwitch();
     /** @brief Switches the curriculum of the project on or off, and says what the next Train does. */
     void SwitchCurriculum(bool enabled);
     void DrawEvaluation();
@@ -614,10 +618,16 @@ private:
     /** @brief Plays the evaluation shown again to record it; false when nothing started, with the reason. */
     bool RecordEvaluationReplay();
     void DrawTask();
-    /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
-    void DrawTaskObservation();
-    /** @brief "It is rewarded for": the reward channels, and where their weights are changed. */
-    void DrawTaskRewards();
+    /** @brief What the pages of the task show: their header alone while task.json does not read. */
+    TaskModel TaskShown() const;
+    RewardModel RewardsShown();
+    EnvironmentCheckModel CheckShown() const;
+    /** @brief Does what was asked in the header of these pages, in the dialog of the check and on the pages. */
+    void Answer(TaskAction action);
+    void Answer(TaskClick click);
+    void Answer(RewardClick click);
+    /** @brief Creates and enables a curriculum of one stage, and opens it. */
+    void AddCurriculum();
     /** @brief Starts playing the game at random, when it changed since the last time. */
     void ProbeRewards();
     /** @brief Takes what that measured once it is over; ends a game that does not answer, whatever the page shown. */
@@ -628,25 +638,30 @@ private:
     double TrainingGamma() const;
     /** @brief Reads the weights of task.json again when the file changed, here or in a text editor. */
     void ReadRewardWeights();
-    /** @brief "At the next Train: Ball missed 2 (now 1).", or what the training keeps; empty when nothing differs. */
-    std::string PendingWeightsText() const;
+    /** @brief The rewards whose weight is not the one the agent was trained with. */
+    struct WaitingWeights final
+    {
+        /** @brief "At the next Train: Ball missed 2 (now 1)."; empty when the next one takes none. */
+        std::string taken;
+        /** @brief "The training keeps Ball missed 1."; empty when none was changed out of the Studio. */
+        std::string kept;
+        /** @brief Both, one per line. */
+        std::string Text() const { return taken + (taken.empty() || kept.empty() ? "" : "\n") + kept; }
+    };
+    WaitingWeights ReadWaitingWeights() const;
     /** @brief Adds "--reward-weights FILE" to a Train that has weights to take (task_rewards.hpp). */
     void GiveRewardWeights(std::vector<std::string>& arguments);
     /** @brief One line of the program that runs, on its way to the console. */
     void ReadProgramLine(std::string line);
-    /** @brief The episode metrics the environment measures: what an evaluation judges. */
-    void DrawTaskMetrics();
-    /** @brief Behind "Show details": the file, the modules, the scenario parameters. */
-    void DrawTaskDetails();
-    /** @brief The actions of the task, each with the selector of its kind. */
-    void DrawActionKinds();
-    void DrawTaskAdd(editor::TaskSection section, char const* label);
-    void DrawTaskControls(editor::TaskSection section, std::string const& name, bool last);
     char const* TaskEditBlocked() const noexcept;
     void DrawTaskDialog();
     void InvalidateRewardProbe();
     void TaskKeyboard(bool enabled);
     void DrawRun();
+    /** @brief "Open viewer" or "Close viewer", hidden for a project without a game to show; the network is read once a second. */
+    ViewAction ViewerAction();
+    bool viewerOffered_ = false;
+    std::optional<std::chrono::steady_clock::time_point> viewerOfferedAt_;
     /** @brief The Time machine page, and what it asks to start (a timeline, the viewer on replays). */
     void DrawTimeMachine();
     /** @brief What the Time machine page cannot know by itself: the suites, what runs, the viewer. */
@@ -676,14 +691,6 @@ private:
      */
     std::filesystem::path VisualiseurLibrary(std::string& problem) const;
     void DrawConsole();
-    /** @brief The tabs All, Evaluations and Warnings with their counts, the search field and "Follow the end". */
-    void DrawConsoleFilters();
-    /**
-     * @brief The lines in a monospaced font: good news in green, warnings in amber.
-     * @param shown Positions of the lines to list.
-     * @param height Height of the list, in pixels.
-     */
-    void DrawConsoleLines(float height);
     /** @brief Opens Curriculum, on the curriculum as it is on disk. */
     void OpenCurriculum();
     /** @brief The parts of the project for the Overview, each named after its page. */
@@ -801,8 +808,8 @@ private:
     bool userStopped_ = false;
     /** @brief The suite the training was to pass, when it was left out of the last Train (DropGoalWithoutTest). */
     std::string droppedGoal_;
-    /** @brief The suite the last Train stops at when it passes (GoalOf); empty without one. */
-    std::string goalSuite_;
+    /** @brief The suite the last Train of this window stops at when it passes, empty without one; nothing before a Train. */
+    std::optional<std::string> goalSuite_;
     /** @brief The update the last Train was to reach (`--until-update`), if it had one, and whether the launch settings set it. */
     std::optional<std::uint64_t> trainLimit_;
     bool limitFromLaunchSettings_ = false;
@@ -810,6 +817,8 @@ private:
     std::optional<std::filesystem::file_time_type> checkpointBefore_;
     /** @brief The checkpoint the last Train continued; none when it started from scratch. */
     std::optional<editor::TrainCheckpoint> trainedFrom_;
+    /** @brief Whether the last Train left its start to the environment, which may have started over. */
+    bool startLeftToEnvironment_ = false;
     /** @brief What the project has to evaluate or play, read again with trainStart_. */
     editor::TrainedAgents agents_;
     /** @brief The Play in progress has shown its game window: once that window is gone, Play ends. */
@@ -821,11 +830,10 @@ private:
     bool weightsGiven_ = false;
     /** @brief When the task.json the weights come from was written. */
     std::filesystem::file_time_type taskWrittenAt_{};
-    /** @brief PendingWeightsText(), read again with trainStart_. */
-    std::string waitingWeights_;
-    /** @brief The reward whose weight is being typed (none: empty), and what is typed. */
-    std::string rewardBeingEdited_;
-    double rewardWeight_ = 0.0;
+    /** @brief ReadWaitingWeights(), again with trainStart_. */
+    WaitingWeights waitingWeights_;
+    /** @brief The weight being typed, and the longest episode of the estimates. */
+    RewardViewState rewardView_;
     /** @brief On demand only, independent of the program launched by Train. */
     editor::EnvironmentCheck environmentCheck_;
     /** @brief The random play that measures the points of each reward (`ppokit-run rewards --probe`), and when it started. */
@@ -838,8 +846,6 @@ private:
     /** @brief The game it measured: its task without the weights, its files and when each was written. */
     std::string rewardProbeOf_;
     std::optional<std::chrono::steady_clock::time_point> rewardProbeCheckedAt_;
-    /** @brief Steps of the longest episode, for the estimates: the longest one played until another is typed. */
-    double longestEpisode_ = 0.0;
     ImVec2 stopButtonCenter_{};
     editor::Process process_;
     /** @brief ppokit-viewer, opened from the View button; independent of the run. */
@@ -853,9 +859,8 @@ private:
     std::optional<schema::ProjectCommand> running_;
     std::chrono::steady_clock::time_point started_{};
     bool stopRequested_ = false;
-    bool followConsole_ = true;
-    ConsoleFilter consoleFilter_ = ConsoleFilter::All;
-    std::array<char, 96> consoleSearch_{};
+    /** @brief What the Console page lists, and how. */
+    ConsoleState consoleState_;
     /** @brief The last lines the program wrote (its full history is its journal). */
     editor::ConsoleLog console_{editor::Process::MaximumLines};
     /** @brief The line of console_ that started the last program; a long run pushes it out of the console. */
@@ -922,7 +927,7 @@ private:
     std::string continuedAlgorithm_;
     /** @brief The next Train follows the common curriculum. */
     bool curriculumRuns_ = false;
-    /** @brief "From scratch" was asked because of the algorithm: undone when the former one is chosen again. */
+    /** @brief "Start from scratch" was asked because of the algorithm: undone when the former one is chosen again. */
     bool freshForAlgorithm_ = false;
     /** @brief The algorithm of the training checkpoint, and the file it was read from. */
     std::string checkpointAlgorithm_;
@@ -931,6 +936,8 @@ private:
     std::optional<std::chrono::steady_clock::time_point> trainStartReadAt_;
     /** @brief task.json as it was when task_ was read. */
     editor::FileTexts taskOnDisk_;
+    /** @brief What it does with the outputs of each group of task_->actions that is continuous; empty for the others. */
+    std::vector<std::string> actionMaps_;
     /** @brief The suite the Evaluation page showed when it was last forgotten: shown again when it is back. */
     std::string suiteShown_;
     /** @brief Problems found while opening the project. */
@@ -951,12 +958,11 @@ private:
     bool statusOffersFresh_ = false;
     Section section_ = Section::Overview;
     bool closeRequested_ = false;
-    /** @brief Whether the Task view shows its details (file, modules, scenario parameters). */
-    bool taskDetailsShown_ = false;
+    TaskViewState taskView_;
+    /** @brief The check of the environment was just started: its dialog opens. */
+    bool checkAsked_ = false;
     std::optional<TaskDialog> taskDialog_;
     bool taskKeyboardEnabled_ = false;
-    std::string taskSavedRow_;
-    std::optional<float> taskScrollTo_;
     /** @brief Snapshots from activation, independent of automatic reads of the open project. */
     std::string weightBefore_;
     std::string actionMapSource_;

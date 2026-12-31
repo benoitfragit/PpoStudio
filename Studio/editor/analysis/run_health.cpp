@@ -1475,23 +1475,27 @@ RunSummary SummariseRun(std::vector<HealthCard> const& cards)
         summary.sentence = first.message;
         return summary;
     }
+    if (first.withinNoise)
+    {
+        // Nothing is wrong, and nothing says either that the agent gets better.
+        summary.headline = "No clear trend yet.";
+        summary.sentence = "The return varies from update to update; the learning is healthy.";
+        return summary;
+    }
     summary.health = Health::Good;
     summary.headline = "Going well.";
     if (first.metric == AgreementMetric)
     {
         summary.sentence = first.message;
-        return summary;
     }
-    if (first.trend == Trend::Up)
+    else if (first.trend == Trend::Up)
     {
         summary.sentence = "The return keeps rising and the learning is healthy. Nothing to change.";
     }
-    else if (first.withinNoise)
-    {
-        summary.sentence = "The return varies, with no clear trend, and the learning is healthy.";
-    }
     else
     {
+        // A plateau may be the best return there is, or far from it: the tests say which.
+        summary.headline = "Stable.";
         summary.sentence = first.stage.empty() ? "The return is stable and the learning is healthy: a plateau."
             : "The return is stable at stage '" + first.stage + "' of the curriculum and the learning is healthy.";
     }
@@ -1582,8 +1586,16 @@ std::string ShortValue(double value, double threshold, bool atLeast, int decimal
     return usual;
 }
 
-/** @brief "at 40 % of 95 %", "at 30 %, over the limit of 10 %": how far a condition that does not hold is. */
-std::string Distance(runtime::EvaluationGate const& condition)
+/** @brief The value and the threshold of a condition, as texts with their unit. */
+struct ConditionTexts final
+{
+    std::string value;
+    std::string limit;
+    /** @brief The threshold is a least value; else it is not to be exceeded. */
+    bool atLeast = true;
+};
+
+ConditionTexts TextsOf(runtime::EvaluationGate const& condition)
 {
     bool const share = IsShare(condition);
     double const scale = share ? Percent : 1.0;
@@ -1596,13 +1608,50 @@ std::string Distance(runtime::EvaluationGate const& condition)
                                                       : std::string("n/a");
     std::string const value = std::isfinite(measured)
         ? ShortValue(measured, threshold, atLeast, share ? 0 : DecimalsFor(measured, ConditionDigits)) + unit : std::string("n/a");
-    return atLeast ? "at " + value + " of " + limit : "at " + value + ", over the limit of " + limit;
+    return {value, limit, atLeast};
+}
+
+/** @brief "at 40 % of 95 %", "at 30 %, over the limit of 10 %": how far a condition that does not hold is. */
+std::string Distance(runtime::EvaluationGate const& condition)
+{
+    ConditionTexts const texts = TextsOf(condition);
+    return texts.atLeast ? "at " + texts.value + " of " + texts.limit : "at " + texts.value + ", over the limit of " + texts.limit;
+}
+
+/** @brief A metric in plain words: "crash.rate" reads "Crash", "mean_length" reads "Mean episode length". */
+std::string PlainMetric(std::string name)
+{
+    if (std::string_view const builtIn = BuiltInMetricTitle(name); !builtIn.empty()) return std::string(builtIn);
+    for (std::string_view const ending : {".rate", "_rate", ".mean", "_mean"})
+    {
+        if (name.size() > ending.size() && name.compare(name.size() - ending.size(), ending.size(), ending) == 0)
+        {
+            name.erase(name.size() - ending.size());
+            break;
+        }
+    }
+    for (char& letter : name)
+        if (letter == '_' || letter == '.') letter = ' ';
+    if (!name.empty() && name[0] >= 'a' && name[0] <= 'z') name[0] = static_cast<char>(name[0] - 'a' + 'A');
+    return name;
+}
+
+bool Reached(runtime::EvaluationRecord const& campaign)
+{
+    return campaign.passed && (campaign.goal.empty() || campaign.goalReached);
+}
+
+/** @brief Whether `suite` names a goal this journal holds no test of: it is the one of another run, and says nothing of this one. */
+bool NeverTested(runtime::RunLog const& log, std::string const& suite)
+{
+    return !suite.empty() && std::none_of(log.evaluations.begin(), log.evaluations.end(),
+        [&suite](runtime::EvaluationRecord const& campaign) { return campaign.suite == suite; });
 }
 
 /** @brief How far `campaign` is from passing with its goal; empty when it does. */
 std::string ShortfallOf(runtime::EvaluationRecord const& campaign)
 {
-    if (campaign.passed && (campaign.goal.empty() || campaign.goalReached))
+    if (Reached(campaign))
     {
         return {};
     }
@@ -1645,17 +1694,58 @@ std::string GoalShortfall(runtime::RunLog const& log, std::string const& suite)
     return {};
 }
 
-RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunLog const& log, bool assistantHasLeads,
-    bool curriculumCompleted)
+std::optional<GoalStanding> StandingOnGoal(runtime::RunLog const& log, std::string const& suite)
 {
+    if (NeverTested(log, suite)) return StandingOnGoal(log);
+    auto const asked = [&suite](runtime::EvaluationRecord const& campaign) { return suite.empty() || campaign.suite == suite; };
+    auto const latest = std::find_if(log.evaluations.rbegin(), log.evaluations.rend(), asked);
+    if (latest == log.evaluations.rend())
+    {
+        return std::nullopt;
+    }
+    // The tests of one update belong together: the one that is missed is the one to read.
+    std::uint64_t const last = latest->update;
+    runtime::EvaluationRecord const* read = nullptr;
+    for (runtime::EvaluationRecord const& campaign : log.evaluations)
+    {
+        if (campaign.update != last || !asked(campaign) || campaign.gates.size() + campaign.goal.size() == 0) continue;
+        if (read == nullptr || (Reached(*read) && !Reached(campaign))) read = &campaign;
+    }
+    if (read == nullptr)
+    {
+        return std::nullopt;
+    }
+    std::vector<runtime::EvaluationGate> conditions = read->gates;
+    conditions.insert(conditions.end(), read->goal.begin(), read->goal.end());
+    auto const missed = std::find_if(conditions.begin(), conditions.end(), [](runtime::EvaluationGate const& condition) { return !condition.passed; });
+    runtime::EvaluationGate const& condition = missed != conditions.end() ? *missed : conditions.front();
+    ConditionTexts const texts = TextsOf(condition);
+    return GoalStanding{PlainMetric(condition.metric), texts.value, (texts.atLeast ? "goal " : "goal at most ") + texts.limit,
+        Reached(*read), read->suite, last};
+}
+
+RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunLog const& log, bool assistantHasLeads,
+    RunGoal const& goal)
+{
+    if (NeverTested(log, goal.suite)) return SummariseEndedRun(cards, log, assistantHasLeads, {{}, goal.curriculumCompleted});
     RunSummary summary = SummariseRun(cards);
-    std::string const shortfall = GoalShortfall(log);
+    bool const curriculumCompleted = goal.curriculumCompleted;
+    std::string const shortfall = GoalShortfall(log, goal.suite);
     if (shortfall.empty())
     {
+        std::optional<GoalStanding> const test = StandingOnGoal(log, goal.suite);
+        if (!test || !test->reached || log.updates.empty() || test->update != log.updates.back().update) return summary;
+        // Passed in a stage of a curriculum that has others: the goal is at its end, unless this suite is the one that ends the run.
+        if (goal.suite.empty() && !log.updates.back().stage.empty() && !curriculumCompleted) return summary;
+        // The goal is what the run was for: reached, how the return moves no longer matters. What the checks found still does.
+        bool const diagnosed = OverallHealth(cards) != Health::Good;
+        summary.sentence = "'" + test->suite + "' passed at the last update." + (diagnosed ? " " + summary.headline : std::string());
+        summary.headline = "Goal reached.";
+        summary.health = Health::Good;
         return summary;
     }
     // The goal is what the run was for: missed, it is said first, and what the checks found follows.
-    bool const green = summary.health == Health::Good;
+    bool const green = OverallHealth(cards) == Health::Good && cards.front().health == Health::Good;
     if (!green)
     {
         // A card to look at is named, and keeps its detail; a run too short for a trend says what it needs.

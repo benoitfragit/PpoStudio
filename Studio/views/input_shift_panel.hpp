@@ -78,6 +78,9 @@ private:
     tools::ShiftInputs const* Read(schema::Project const& project, std::filesystem::path const& recording,
         std::filesystem::path const& policy);
 
+    /** @brief The sentence with the step and the input, and the button. @return The shift asked for, without its files. */
+    std::optional<InputShift> DrawChoice(std::vector<tools::ShiftInput> const& inputs);
+
     bool open_ = false;
     /** @brief By recording: going back to a snapshot does not read it again. */
     std::map<std::filesystem::path, Reading> readings_;

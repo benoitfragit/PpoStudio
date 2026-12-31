@@ -97,7 +97,7 @@ constexpr int LastDemoNumber = 99;
 constexpr char ProjectFile[] = "project.json";
 /** @brief Written first in a new folder: a demo left half written is completed by the next click. */
 constexpr char AboutFile[] = "about-this-demo.txt";
-constexpr char AboutText[] = "The Pong demo of PPOStudio. The button \"Watch an AI learn Pong\" trains this project.\n"
+constexpr char AboutText[] = "The Pong demo of PPOStudio. The button \"Watch an AI learn\" trains this project.\n"
                              "Delete this folder to get the original demo back.\n";
 constexpr char DemoEnvironment[] = "pong_environment";
 constexpr char DemoNetwork[] = "ppokit_graph_network";

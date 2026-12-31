@@ -36,13 +36,17 @@ std::string CheckpointSentence(TrainCheckpoint const& checkpoint)
 
 } // namespace
 
-TrainStart TrainStartOf(std::vector<std::string> const& arguments)
+TrainStart TrainStartOf(std::vector<std::string> const& arguments, bool environmentDecides)
 {
     if (Has(arguments, "--fresh"))
     {
         return TrainStart::Fresh;
     }
-    return Has(arguments, "--resume") ? TrainStart::Resume : TrainStart::Default;
+    if (Has(arguments, "--resume"))
+    {
+        return TrainStart::Resume;
+    }
+    return environmentDecides ? TrainStart::Environment : TrainStart::Default;
 }
 
 std::optional<TrainCheckpoint> ReadTrainCheckpoint(std::filesystem::path const& file)
@@ -103,6 +107,8 @@ std::string DescribeTrainStart(std::optional<TrainCheckpoint> const& checkpoint,
         return found + (improves ? " Train starts from the copy and archives that run." : " Train starts from scratch and archives that run.");
     case TrainStart::Resume:
         return found + " Train resumes from it.";
+    case TrainStart::Environment:
+        return found + " Train continues from it or starts from scratch, as the environment decides.";
     case TrainStart::Default:
         break;
     }
@@ -124,11 +130,22 @@ std::optional<std::uint64_t> TrainLimitOf(std::vector<std::string> const& argume
     return limit;
 }
 
+std::string TrainGoalOf(std::vector<std::string> const& arguments)
+{
+    // The last one counts, as in ppokit-run.
+    std::string suite;
+    for (std::size_t argument = 0; argument + 1 < arguments.size(); ++argument)
+    {
+        if (arguments[argument] == "--until-passed") suite = arguments[argument + 1];
+    }
+    return suite;
+}
+
 std::string TrainFurtherStep(TrainStart start, std::optional<std::uint64_t> limit, std::optional<std::uint64_t> reached)
 {
-    if (start == TrainStart::Fresh)
+    if (start == TrainStart::Fresh || start == TrainStart::Environment)
     {
-        // Train would start over: going on needs the other start, and room after the update reached.
+        // Train would start over, or could: going on needs the other start, and room after the update reached.
         return limit ? "Choose Continue and a longer length in Launch settings to train further"
                      : "Choose Continue in Launch settings to train further";
     }
@@ -163,8 +180,8 @@ std::string TrainAgainStep(TrainStart start, std::optional<TrainCheckpoint> cons
     {
         return "Press Train to start again.";
     }
-    return checkpoint->update ? "Press Train to continue from update " + std::to_string(*checkpoint->update) + "."
-                              : std::string("Press Train to continue.");
+    std::string const step = start == TrainStart::Environment ? "Choose Continue in Launch settings to continue" : "Press Train to continue";
+    return step + (checkpoint->update ? " from update " + std::to_string(*checkpoint->update) : std::string()) + ".";
 }
 
 } // namespace ppokit::editor

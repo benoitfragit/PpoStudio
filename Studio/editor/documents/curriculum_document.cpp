@@ -597,7 +597,7 @@ std::string CurriculumSavedText(CurriculumResume const& next, std::vector<std::s
         [&next](std::size_t stage) { return stage < next.index; });
     if (passed != changedStages.end())
     {
-        text += " To train stage " + std::to_string(*passed + 1) + " again: Launch settings > Start > From scratch.";
+        text += " To train stage " + std::to_string(*passed + 1) + " again: Launch settings > Start from scratch.";
     }
     return text;
 }

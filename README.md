@@ -19,7 +19,7 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix "$HOME/ppostudio"
 ```
 
-Then start `$HOME/ppostudio/bin/ppokit-studio` and click **Watch an AI learn Pong**.
+Then start `$HOME/ppostudio/bin/ppokit-studio` and click **Watch an AI learn**.
 
 ## Work on it
 

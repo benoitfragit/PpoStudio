@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# cmake -DPREFIX=<installed PPOStudio> -DTEMPLATE=<template> -DWORK=<dir> -DCONFIG=<configuration>
-#       -DSUFFIX=<.so or .dll> [-DCOMPILER=<C++ compiler>] [-DFLAGS=<its flags>] [-DBEST_WITHIN=<updates>]
+# cmake -DPREFIX=<installed PPOStudio> -DTEMPLATE=<template> "-DSTART=<arguments of ppokit-new>" -DWORK=<dir>
+#       -DCONFIG=<configuration> -DSUFFIX=<.so or .dll> [-DCOMPILER=<C++ compiler>] [-DFLAGS=<its flags>] [-DBEST_WITHIN=<updates>]
 #       -P BuildScaffoldAlone.cmake
 # What a newcomer does: the installed ppokit-new writes a project, and the commands it prints
 # are run as they are, in the folder it names. The project must build from its own folder
@@ -26,10 +26,10 @@ if (COMPILER)
     set(compiler "-DCMAKE_CXX_COMPILER=${COMPILER}")
 endif()
 
-execute_process(COMMAND "${PREFIX}/bin/ppokit-new" ${name} --template ${TEMPLATE} WORKING_DIRECTORY "${WORK}"
+execute_process(COMMAND "${PREFIX}/bin/ppokit-new" ${name} ${START} WORKING_DIRECTORY "${WORK}"
     RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
 if (NOT result EQUAL 0)
-    message(FATAL_ERROR "ppokit-new ${name} --template ${TEMPLATE} failed (${result}):\n${printed}")
+    message(FATAL_ERROR "ppokit-new ${name} ${START} failed (${result}):\n${printed}")
 endif()
 string(REPLACE "\r\n" "\n" printed "${printed}")
 string(REGEX MATCHALL "\n +(cd|cmake) [^\n]*" copied "${printed}")

@@ -11,22 +11,58 @@ endif()
 add_library(ppokit_studio_view STATIC
     app/studio_app.cpp
     app/start_view.cpp
+    app/template_form.cpp
+    app/project_place.cpp
+    app/project_guide.cpp
+    app/task_rows.cpp
     app/pong_demo.cpp
     app/project_window.cpp
+    app/side_menu.cpp
+    app/top_bar.cpp
     app/file_dialogs.cpp
+    views/learning_guide_view.cpp
     views/overview_view.cpp
     views/task_header.cpp
     views/task_dialog.cpp
+    views/task_view.cpp
+    views/reward_view.cpp
+    views/console_view.cpp
     views/graph_editor_view.cpp
+    views/graph_blocks.cpp
+    views/graph_canvas.cpp
+    views/graph_state_line.cpp
+    views/graph_tool_line.cpp
+    views/panel_rows.cpp
+    views/block_settings.cpp
+    views/blocks_panel.cpp
     views/select_panel.cpp
     views/team_critic_panel.cpp
     views/scenario_view.cpp
+    views/environment_settings_view.cpp
+    views/learner_settings_view.cpp
+    views/curriculum_view.cpp
+    views/curriculum_stage_view.cpp
     views/curriculum_builder_view.cpp
+    views/stage_check_view.cpp
+    views/stage_list.cpp
     views/evaluation_view.cpp
+    views/evaluation_results.cpp
+    views/evaluation_text.cpp
+    views/suite_settings.cpp
+    views/export_menu.cpp
     views/export_panel.cpp
     views/time_machine_view.cpp
     views/input_shift_panel.cpp
     training/training_dashboard_view.cpp
+    training/terminal_run_card.cpp
+    training/progress_parts.cpp
+    training/progress_verdict.cpp
+    training/progress_rewards.cpp
+    training/progress_learning.cpp
+    training/progress_probes.cpp
+    training/progress_speed.cpp
+    training/progress_compare.cpp
+    training/progress_settings.cpp
     training/team_diagnostics_view.cpp
     training/train_settings_view.cpp
     training/launch_settings.cpp
@@ -35,6 +71,16 @@ add_library(ppokit_studio_view STATIC
     training/tune_panel.cpp
     training/demonstration_panel.cpp
     training/seed_trial_panel.cpp
+    ui/card.cpp
+    ui/form_panel.cpp
+    ui/icon_paint.cpp
+    ui/page_header.cpp
+    ui/search_field.cpp
+    ui/segments.cpp
+    ui/sentence.cpp
+    ui/settings_rows.cpp
+    ui/step_field.cpp
+    ui/stepper.cpp
     ui/studio_icons.cpp
     ui/studio_theme.cpp
     ui/view_layout.cpp

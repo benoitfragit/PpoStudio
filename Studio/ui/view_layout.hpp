@@ -2,46 +2,39 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief The parts every view of the studio is made of: one reading column, a header that
- *        says what the view is for, flat sections, settings with their explanation and their
- *        state, a status line in plain words, and sentences with blanks to fill in.
- * @details A view reads from top to bottom in one column: no panel inside a panel. The parts
- * only draw; the view that calls them owns the values. Needs a current ImGui context.
+ * @brief How a page is laid out: one reading column, its header, its cards, and sentences that say a state in plain words.
+ * @details A page reads from top to bottom in one column. Its header says what it is and holds its actions
+ * (page_header.hpp); each subject has its card (card.hpp); a choice among a few is drawn by segments.hpp, a list of
+ * settings by settings_rows.hpp. The parts only draw: the page that calls them owns the values. Needs a current ImGui context.
  *
  * @code
  * BeginViewColumn("training");
- * if (auto const action = ViewHeader("Training", "How PPO learns.", {{"Save", "Writes training.json."}}))
- * {
- *     Save();
- * }
+ * if (auto const action = ViewHeader("Training", "How PPO learns.", {{"Save", "Writes training.json."}})) Save();
  * StatusLine(editor::Health::Good, "These values work together.", "32 learning steps per update.");
- * SectionHeader("Main settings");
- * if (BeginSettings("main"))
- * {
- *     SettingLabel("Learning rate", "Size of each learning step.");
- *     ImGui::InputDouble("##learning-rate", &learningRate);
- *     if (SettingState(SettingMark::Changed, "default 3e-4")) { learningRate = 3e-4; }
- *     EndSettings();
- * }
+ * BeginCard("main", "Main settings");
+ * ...
+ * EndCard();
  * EndViewColumn();
  * @endcode
  */
 #pragma once
 
+#include "card.hpp"
+#include "page_header.hpp"
+#include "segments.hpp"
+#include "sentence.hpp"
+#include "settings_rows.hpp"
+
 #include "ppokit/editor/run_health.hpp"
 
 #include <imgui.h>
 
-#include <cstddef>
-#include <initializer_list>
-#include <optional>
 #include <string>
-#include <vector>
 
 namespace ppokit::studio {
 
 /** @brief Widest reading column of a view, in pixels at the studio font size. */
-inline constexpr float ViewColumnWidth = 920.F;
+inline constexpr float ViewColumnWidth = 1100.F;
 /** @brief What a page says while a program that runs forbids its edits. */
 inline constexpr char ReadOnlyWhileRunning[] = "Read only while a program runs.";
 
@@ -55,74 +48,13 @@ bool BeginViewColumn(char const* id);
 /** @brief Closes the column opened by BeginViewColumn. */
 void EndViewColumn();
 
-/** @brief One action of a view header (Save, Revert, Evaluate now...). */
-struct ViewAction final
-{
-    /** @brief Visible text, also the ImGui identifier. */
-    char const* label = "";
-    /** @brief Explanation on hover, or nullptr. */
-    char const* tooltip = nullptr;
-    /** @brief False draws the action dimmed and ignores clicks. */
-    bool enabled = true;
-    /** @brief True outlines the action in the accent while it is enabled: the one that keeps the work (Save). */
-    bool emphasized = false;
-};
-
-/** @brief The dot beside the name of a page, in the menu and in a tab. */
-enum class PageMark
-{
-    None,
-    /** @brief Amber: something is to look at. */
-    Problem,
-    /** @brief Green: a training runs. */
-    Live,
-    /** @brief A grey ring: the page has unsaved changes. */
-    Unsaved,
-};
-
-/** @brief Draws the dot of `mark`; nothing for None. */
-void DrawPageMark(PageMark mark, ImVec2 center);
-
-/** @brief One page of a menu entry that has several: ViewHeader draws them as tabs. */
-struct PageTab final
-{
-    std::string label;
-    /** @brief Tooltip; the problem itself when `mark` is Problem. */
-    std::string help;
-    PageMark mark = PageMark::None;
-};
-
 /**
- * @brief Gives the next ViewHeader the tabs it draws in place of its title.
- * @param tabs Pages of the menu entry, in reading order.
- * @param shown Position of the page shown.
+ * @brief Opens the area of a page, which scrolls. Its scroll bar keeps its place when there is nothing to scroll: what is
+ *        on the right does not move from page to page, nor when something is unfolded. Closed by ImGui::EndChild.
+ * @param id ImGui identifier of the area.
+ * @param size Its size, as ImGui::BeginChild takes it.
  */
-void SetPageTabs(std::vector<PageTab> tabs, std::size_t shown);
-
-/** @brief Position of the tab clicked since SetPageTabs, if any. Forgets the tabs: a page drawn alone has its title. */
-std::optional<std::size_t> TakePageTab();
-
-/** @brief Middle of a tab drawn last, in screen coordinates; (0, 0) for a tab that was not drawn. */
-ImVec2 PageTabCenter(std::size_t index);
-
-/**
- * @brief Header of a view: its title (or the tabs of SetPageTabs) and its actions on the right
- *        of the title (under it when the window is narrow).
- * @param title Name of the view.
- * @param purpose What the view is for: the tooltip of the "?" beside the title, or nullptr.
- * @param actions At most three actions, in reading order.
- * @param note Short muted text before the actions ("3 unsaved changes"), or nullptr.
- * @return Position in `actions` of the action clicked in this frame, if any.
- */
-std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
-    std::initializer_list<ViewAction> actions = {}, char const* note = nullptr);
-
-/**
- * @brief Where the header drawn last put one of its actions: the tests click there.
- * @param index Position of the action in the list given to ViewHeader.
- * @return The middle of its button, in screen coordinates; (0, 0) for an action it did not have.
- */
-ImVec2 ViewActionCenter(std::size_t index);
+void BeginPageArea(char const* id, ImVec2 const& size);
 
 /** @brief Draws the title and separator. An optional muted subtitle shares the title
  *         line when it fits and wraps below it otherwise. */
@@ -152,75 +84,35 @@ struct ViewProblem final
 void StatusLine(editor::Health health, char const* sentence, char const* detail = nullptr);
 
 /**
+ * @brief The same on one line of `width` pixels, however long the words are: what is under it stays where it is when the
+ *        state changes. What does not fit ends with "..." and is whole in its tooltip.
+ */
+void StatusInLine(editor::Health health, std::string const& sentence, std::string const& detail, float width);
+
+/**
  * @brief Puts the next item on the line of the last one when it fits there; else it starts the next line.
  * @param width Width of the next item, in pixels.
  * @param gap Space before it, in pixels; negative for the usual one.
  */
 void ContinueLine(float width, float gap = -1.F);
 
+/**
+ * @brief One line of text cut with "..." when it is wider than `width` pixels: it is then whole in its tooltip.
+ * @param help What the tooltip says of it, cut or not, or nullptr.
+ */
+void TrimmedText(char const* text, float width, ImVec4 color, char const* help = nullptr);
+
+/** @brief Width a button takes for `label`, in pixels. */
+float ButtonWidth(char const* label);
+
+/** @brief Height of the line of a page header, in pixels. */
+float HeaderHeight();
+
 /** @brief End of the visible part of an ImGui label: its "##identifier" suffix is not shown. */
 char const* VisibleEnd(char const* label) noexcept;
 
 /** @brief Middle of the item drawn last, in screen coordinates. */
 ImVec2 ItemCenter();
-
-/**
- * @brief Opens a list of settings: one row each, with the explanation on the left, the value
- *        in the middle and the state on the right. Narrow rows stack these in one cell.
- * @param id ImGui identifier of the list.
- * @return False when the list is clipped: draw nothing and do not call EndSettings.
- */
-bool BeginSettings(char const* id);
-
-/** @brief Closes the list opened by BeginSettings. */
-void EndSettings();
-
-/**
- * @brief Starts the row of a setting and leaves the cursor where its value is drawn: the next
- *        widget takes the width of the value column.
- * @param label Name of the setting, in plain words.
- * @param explanation What the setting does: the tooltip of the "?" beside the name, or nullptr.
- */
-void SettingLabel(char const* label, char const* explanation);
-
-/**
- * @brief First half of SettingLabel: starts the row and draws the name of the setting. The
- *        name is then the last item: the caller may give it a tooltip before SettingExplanation.
- * @param label Name of the setting, in plain words.
- * @param flagged True draws the name in amber: a remark of the view is about this setting.
- */
-void BeginSettingRow(char const* label, bool flagged = false);
-
-/**
- * @brief Second half of SettingLabel: the "?" that explains the setting, then the cursor where the
- *        value is drawn (the next widget takes the width of the value column).
- * @param explanation One sentence: what the setting does, or nullptr.
- */
-void SettingExplanation(char const* explanation);
-
-/** @brief Unit of the value just drawn ("steps", "s"), on the same line. */
-void SettingUnit(char const* unit);
-
-/** @brief Whether a setting holds its default value. */
-enum class SettingMark
-{
-    /** @brief No default to compare with: only the note is shown. */
-    None,
-    /** @brief The value is the default one. */
-    Default,
-    /** @brief The value was changed: the row offers to reset it. */
-    Changed,
-};
-
-/**
- * @brief Ends the row of a setting with its state: "default", or "changed" followed by a
- *        Reset link, or a useful comparison.
- * @param mark Whether the value is the default one.
- * @param note Text shown in place of "default" or "changed" ("default 0.99", "this PC has
- *        16 threads"), or nullptr.
- * @return True when Reset was clicked: the caller puts the default value back.
- */
-bool SettingState(SettingMark mark, char const* note = nullptr);
 
 /**
  * @brief A link that copies `text` to the clipboard and reads "Copied" for a moment, so the click shows.
@@ -230,100 +122,10 @@ bool SettingState(SettingMark mark, char const* note = nullptr);
 bool CopyLink(char const* label, std::string const& text);
 
 /**
- * @brief The link that shows or hides the settings rarely needed.
- * @param count Number of settings behind the link.
- * @param shown Whether they are shown; toggled by a click.
- * @return `shown` after the click, if any.
- */
-bool AdvancedSettingsLink(std::size_t count, bool& shown);
-
-/**
  * @brief A thin horizontal bar filled from the left: a share or a progress.
  * @param fraction Filled share, from 0 to 1 (clamped).
  * @param width Width of the bar, in pixels.
  */
 void ThinBar(float fraction, float width);
-
-/**
- * @brief A field where a number is typed. A text that is not one number when the field is left
- *        ("0.0.001") puts back the number it held, instead of the part that could be read.
- * @param id ImGui identifier ("##value"); the field is the last ImGui item afterwards.
- * @param value Number edited in place.
- * @param format printf format of the number ("%.6g").
- * @return True when the number changed in this frame.
- */
-bool NumberField(char const* id, double& value, char const* format);
-
-/**
- * @brief A sentence with blanks to fill in: words and small fields on one line, wrapped at
- *        the width of the column. Reads better than a form for a rule.
- * @details
- * @code
- * FillInSentence rule;
- * rule.Text("Move to the next stage when success reaches");
- * rule.Number("##threshold", threshold, "%.0f %%", 5.F);
- * rule.Text("over the last");
- * rule.Whole("##window", window, 4.F);
- * rule.Text("episodes.");
- * @endcode
- */
-class FillInSentence final
-{
-public:
-    /** @brief Words of the sentence; they wrap one by one. */
-    void Text(char const* text);
-    /**
-     * @brief A blank holding a number.
-     * @param id ImGui identifier ("##threshold").
-     * @param value Number edited in place.
-     * @param format printf format of the number ("%.2f").
-     * @param widthInEms Width of the field, in font sizes.
-     * @return True when the number changed in this frame.
-     */
-    bool Number(char const* id, double& value, char const* format, float widthInEms);
-    /**
-     * @brief A blank holding a whole number.
-     * @param id ImGui identifier.
-     * @param value Number edited in place.
-     * @param widthInEms Width of the field, in font sizes.
-     * @return True when the number changed in this frame.
-     */
-    bool Whole(char const* id, int& value, float widthInEms);
-    /**
-     * @brief A blank holding one of several choices.
-     * @param id ImGui identifier.
-     * @param index Position of the current choice in `labels`, edited in place.
-     * @param labels The choices.
-     * @param count Number of choices.
-     * @param widthInEms Width of the selector, in font sizes.
-     * @return True when the choice changed in this frame.
-     */
-    bool Choice(char const* id, int& index, char const* const* labels, int count, float widthInEms);
-    /**
-     * @brief A box to check, with its label, in the flow of the sentence.
-     * @param label Words after the box (also the ImGui identifier).
-     * @param value State edited in place.
-     * @return True when the state changed in this frame.
-     */
-    bool Checkbox(char const* label, bool& value);
-    /**
-     * @brief A small button in the flow of the sentence ("x" to remove a condition).
-     * @param label Visible text and "##identifier".
-     * @return True when clicked.
-     */
-    bool Button(char const* label);
-    /**
-     * @brief A link in the flow of the sentence ("+ condition").
-     * @param label Visible text and "##identifier".
-     * @return True when clicked.
-     */
-    bool Link(char const* label);
-
-private:
-    /** @brief Puts the next piece after the previous one, or on a new line when it does not fit. */
-    void Place(float width);
-
-    bool started_ = false;
-};
 
 } // namespace ppokit::studio

@@ -1,11 +1,16 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+/**
+ * @file
+ * @brief Drawing of the export and import dialog: the same fields from the check to the save, one main button at a time.
+ */
 #include "export_panel.hpp"
 
+#include "card.hpp"
 #include "file_dialogs.hpp"
+#include "form_panel.hpp"
 #include "launch_settings.hpp"
 #include "open_file.hpp"
-#include "page_keys.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
@@ -23,17 +28,69 @@ namespace {
 namespace fs = std::filesystem;
 using Action = editor::ExportAction;
 
-void Field(char const* id, std::string& value, bool browse = false)
+/** @brief Width of the dialog, of the column of the names and of the fields that hold a name, in font sizes. */
+constexpr float DialogWidthInEms = 36.F;
+constexpr float NamesInEms = 7.F;
+constexpr float ShortFieldInEms = 14.F;
+/** @brief Lines kept under the fields for the answer of the check, the last one for its details: the dialog keeps its height. */
+constexpr float AnswerLines = 2.F;
+
+char const* TitleOf(Action action) noexcept
 {
-    ImGui::SetNextItemWidth(browse ? -ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x * 2.F : -1.F);
+    if (action == Action::ExportC99) return "Export C99";
+    return action == Action::ImportOnnx ? "Import ONNX" : "Export ONNX";
+}
+
+/** @brief Where the fields start: the names are in the column before. */
+void AtFields()
+{
+    ImGui::SetCursorPosX(ImGui::GetFontSize() * NamesInEms);
+}
+
+/** @brief The name of the field drawn next. */
+void Name(char const* name, char const* help = nullptr)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(name);
+    if (help) ItemTooltip(help);
+    ImGui::SameLine();
+    AtFields();
+}
+
+/** @brief One faint line under a field, as high as a field: what takes its place moves nothing. */
+void Note(char const* text)
+{
+    AtFields();
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
+}
+
+void Field(char const* id, std::string& value, float width)
+{
+    ImGui::SetNextItemWidth(width);
     value.resize(std::max<std::size_t>(value.size() + 1, 4096));
     ImGui::InputText(id, value.data(), value.size());
     value.resize(std::char_traits<char>::length(value.c_str()));
 }
 
-void NextButton(char const* label)
+/** @brief A path, typed or chosen with the button after it. @return True when the button is clicked. */
+bool PathField(char const* id, std::string& value, char const* button, char const* help)
 {
-    ContinueLine(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.F);
+    bool const browse = NativeDialogsAvailable();
+    Field(id, value, browse ? -ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x * 2.F : -1.F);
+    ItemTooltip("Whole path, or a path relative to the project.");
+    if (!browse) return false;
+    ImGui::SameLine();
+    return IconButton(button, StudioIcon::Open, help);
+}
+
+/** @brief The end of a name, given by the kind of the file. */
+void Unit(char const* text)
+{
+    ImGui::SameLine();
+    ImGui::TextColored(FaintText, "%s", text);
 }
 
 // A suggestion only. The session still checks the chosen path at Check and at Save.
@@ -47,6 +104,20 @@ std::string FreeOnnxName(fs::path const& folder, Action action)
         auto const status = fs::symlink_status(folder / (name + extension), error);
         if (error || status.type() == fs::file_type::not_found) return name;
     }
+}
+
+/** @brief What went wrong: the last line of the log that does not repeat the command. */
+std::string ReasonOf(std::string const& log)
+{
+    std::string reason;
+    for (std::size_t start = 0; start < log.size();)
+    {
+        std::size_t const end = std::min(log.find('\n', start), log.size());
+        std::string const line = log.substr(start, end - start);
+        if (line.find_first_not_of(" \r") != std::string::npos && line.rfind("Failed (exit", 0) != 0) reason = line;
+        start = end + 1;
+    }
+    return reason;
 }
 
 } // namespace
@@ -81,79 +152,70 @@ std::string ExportPanel::Missing() const
     return agents_->best.empty() ? "No BEST agent yet." : "";
 }
 
-void ExportPanel::Source(fs::path const& lastOnnxExport)
+void ExportPanel::DrawAgent()
 {
-    bool const importing = request_.action == Action::ImportOnnx;
-    bool useLast = false;
-    if (importing)
+    constexpr char const* Choices[] = {"LATEST", "BEST", "Policy file"};
+    Name("Agent", "Only what is saved in the project is exported.");
+    ImGui::SetNextItemWidth(-1.F);
+    ImGui::Combo("##source", &source_, Choices, 3);
+    if (source_ == 2)
     {
-        ImGui::TextUnformatted("ONNX model (.onnx)");
-        if (!lastOnnxExport.empty())
-        {
-            NextButton("Use last export");
-            useLast = ImGui::Button("Use last export");
-            ItemTooltip(lastOnnxExport.u8string().c_str());
-        }
+        AtFields();
+        if (PathField("##policy", input_, "choose-policy", "Choose a policy file"))
+            if (auto const file = PickPolicy(root_)) input_ = file->u8string();
     }
-    else
+    else if (auto const missing = Missing(); !missing.empty())
     {
-        constexpr char const* Choices[] = {"LATEST", "BEST", "Policy file"};
-        ImGui::TextUnformatted("Trained actor (saved project files only)");
-        ImGui::SetNextItemWidth(-1.F);
-        ImGui::Combo("##source", &source_, Choices, 3);
+        AtFields();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", missing.c_str());
     }
-    if (importing || source_ == 2)
-    {
-        bool const browse = NativeDialogsAvailable();
-        Field(importing ? "##onnx" : "##policy", input_, browse);
-        // Override any final edit committed when the field lost focus.
-        if (useLast) input_ = lastOnnxExport.u8string();
-        if (browse)
-        {
-            ImGui::SameLine();
-            if (IconButton("choose-policy", StudioIcon::Open, importing ? "Choose an ONNX file" : "Choose a policy file"))
-                if (auto file = importing ? PickOnnx(root_) : PickPolicy(root_)) input_ = file->u8string();
-        }
-        MutedWrapped("Use an absolute path or a path relative to the project.");
-    }
-    else if (auto const missing = Missing(); !missing.empty()) StatusLine(editor::Health::Watch, missing.c_str());
-    else if (source_ == 1) MutedWrapped("BEST uses the first saved suite with a best agent, in file name order.");
-    else MutedWrapped("LATEST uses the last training save.");
+    else Note(source_ == 1 ? "BEST of the first suite that has one, by file name." : "LATEST uses the last training save.");
 }
 
-void ExportPanel::Form(fs::path const& lastOnnxExport)
+void ExportPanel::DrawModel(fs::path const& lastOnnxExport)
 {
-    Source(lastOnnxExport);
-    bool const browse = NativeDialogsAvailable();
+    Name("ONNX model");
+    if (PathField("##onnx", input_, "choose-policy", "Choose an ONNX file"))
+        if (auto const file = PickOnnx(root_)) input_ = file->u8string();
+    // One frame after the click: the field then gives back what was typed in it, for the last time.
+    if (std::exchange(useLastExport_, false)) input_ = lastOnnxExport.u8string();
+    if (lastOnnxExport.empty()) return;
+    AtFields();
+    useLastExport_ = ImGui::TextLink("Use last export");
+    ItemTooltip(lastOnnxExport.u8string().c_str());
+}
+
+void ExportPanel::DrawFields(fs::path const& lastOnnxExport)
+{
     bool const importing = request_.action == Action::ImportOnnx;
-    ImGui::TextUnformatted("Destination folder");
-    Field("##destination", destination_, browse);
-    if (browse)
+    if (importing) DrawModel(lastOnnxExport);
+    else DrawAgent();
+    Name("Folder");
+    if (PathField("##destination", destination_, "choose-folder", "Choose a destination"))
+        if (auto const folder = PickFolder(root_, importing ? L"Where to save the policy" : L"Where to save the exported actor"))
+            destination_ = folder->u8string();
+    float const width = std::min(ImGui::GetFontSize() * ShortFieldInEms, ImGui::GetContentRegionAvail().x * 0.5F);
+    Name("File name");
+    Field("##name", request_.name, width);
+    Unit(request_.action == Action::ExportC99 ? ".h" : (importing ? ".ppokit" : ".onnx"));
+    if (importing)
     {
-        ImGui::SameLine();
-        if (IconButton("choose-folder", StudioIcon::Open, "Choose a destination"))
-            if (auto folder = PickFolder(root_, importing ? L"Where to save the policy" : L"Where to save the exported actor"))
-                destination_ = folder->u8string();
+        ImGui::Spacing();
+        MutedWrapped("For Play and Evaluate: it cannot resume training. Without a checkpoint, Train starts from scratch.");
     }
-    if (request_.action != Action::ExportC99)
+    if (request_.action != Action::ExportC99) return;
+    Name("C prefix", "In lowercase: it starts the name of each function.");
+    Field("##prefix", request_.prefix, width);
+    Unit("_act");
+    Name("Test");
+    if (job_.Compiler().empty())
     {
-        ImGui::TextUnformatted(importing ? "Policy file name (.ppokit)" : "Model file name (.onnx)");
-        Field("##name", request_.name);
-        MutedWrapped(importing ? "Use this policy for Play and Evaluate. It cannot resume training. "
-                                 "Without a checkpoint, Train starts from scratch. LATEST and BEST stay unchanged."
-                               : "Export the actor for inference. Training state stays in the project.");
+        ImGui::TextColored(FaintText, "No C compiler found on PATH: run it later.");
         return;
     }
-    ImGui::TextUnformatted("File name without .h");
-    Field("##name", request_.name);
-    ImGui::TextWrapped("C prefix in lowercase (policy gives policy_act)");
-    Field("##prefix", request_.prefix);
-    if (job_.Compiler().empty()) MutedWrapped("No C compiler found on PATH. You can run the test later.");
-    else
-    {
-        ImGui::Checkbox("Compile and run the generated test locally", &request_.verify);
-        if (request_.verify) MutedWrapped(job_.Compiler().u8string().c_str());
-    }
+    ImGui::Checkbox("Compile and run it here", &request_.verify);
+    ItemTooltip(job_.Compiler().u8string().c_str());
 }
 
 void ExportPanel::Check()
@@ -170,112 +232,121 @@ void ExportPanel::Check()
     catch (std::exception const& error) { problem_ = error.what(); }
 }
 
-void ExportPanel::Result(LaunchSettings* settings)
+void ExportPanel::Save(fs::path& lastOnnxExport)
 {
-    if (request_.action == Action::ExportC99)
+    job_.Save();
+    if (job_.Saved() && request_.action == Action::ExportOnnx) lastOnnxExport = job_.OutputFile();
+    problem_ = job_.Ready() ? ReasonOf(job_.Log()) : "";
+}
+
+ExportPanel::PlayChoice ExportPanel::ForPlay(LaunchSettings const* settings) const
+{
+    if (request_.action != Action::ImportOnnx || !job_.Saved() || !settings) return PlayChoice::None;
+    auto const& play = settings->inference;
+    std::string const output = job_.OutputFile().u8string();
+    if (output.size() >= play.customFile.size()) return PlayChoice::PathTooLong;
+    return play.role == "CUSTOM" && output == play.customFile.data() ? PlayChoice::Chosen : PlayChoice::Offered;
+}
+
+void ExportPanel::DrawAnswer(PlayChoice play)
+{
+    bool const c99 = request_.action == Action::ExportC99;
+    std::string const& log = job_.Log();
+    float const top = ImGui::GetCursorPosY();
+    if (job_.Busy()) ImGui::TextColored(MutedText, "%s", c99 ? "Making the C files from the saved project." : "Comparing the model with the saved project.");
+    else if (!problem_.empty()) StatusLine(editor::Health::Problem, job_.Ready() || job_.Saved() ? "Not done." : "Check failed.", problem_.c_str());
+    else if (job_.Saved())
     {
-        if (problem_.empty())
-            StatusLine(editor::Health::Good, job_.Saved() ? "Saved all three files." : "Compatible. Ready to save.");
-        if (job_.Log().find("Warning: this test replays no decision") != std::string::npos)
-            StatusLine(editor::Health::Watch, "The test checks invalid inputs only. No decisions were compared.");
-        else if (request_.verify) MutedWrapped("Local test passed. See the decision count below.");
-        ImGui::TextWrapped("%s", job_.Destination().u8string().c_str());
-        CopyLink("Copy folder path", job_.Destination().u8string());
-        auto const& name = request_.name;
-        ImGui::TextWrapped("%s.h, %s_test.c, %s_report.md", name.c_str(), name.c_str(), name.c_str());
-        return;
+        if (play == PlayChoice::Chosen) StatusLine(editor::Health::Good, "Selected for Play in this window.", "Change it in Launch settings.");
+        else if (play == PlayChoice::PathTooLong)
+            StatusLine(editor::Health::Watch, "Saved. The path is too long for Play.", "Move the policy to a shorter path.");
+        else StatusLine(editor::Health::Good, c99 ? "Saved all three files." : (request_.action == Action::ImportOnnx ? "Saved the PPOKit policy." : "Saved the ONNX model."));
     }
-    bool const importing = request_.action == Action::ImportOnnx;
-    auto const output = job_.OutputFile().u8string();
-    if (problem_.empty())
+    else if (job_.Ready())
     {
-        auto const saved = importing ? "Saved the PPOKit policy." : "Saved the ONNX model.";
-        StatusLine(editor::Health::Good, job_.Saved() ? saved : "Compatible. Ready to save.");
+        bool const compared = log.find("Warning: this test replays no decision") == std::string::npos;
+        StatusLine(compared ? editor::Health::Good : editor::Health::Watch, "Compatible. Ready to save.",
+            !c99 ? "" : (!compared ? "Its test compares no decision." : (request_.verify ? "Its test passed." : "")));
     }
-    ImGui::TextWrapped("%s", output.c_str());
-    CopyLink("Copy file path", output);
-    if (!importing || !job_.Saved() || !settings) return;
-    auto& play = settings->inference;
-    if (output.size() >= play.customFile.size())
+    else if (!log.empty()) StatusLine(editor::Health::Problem, "Check failed.", ReasonOf(log).c_str());
+    if (job_.Ready() || job_.Saved())
     {
-        MutedWrapped("The path is too long for Play. Move the policy to a shorter path.");
-        return;
+        std::string const& name = request_.name;
+        ImGui::TextColored(MutedText, "%s", c99 ? (name + ".h, " + name + "_test.c, " + name + "_report.md").c_str()
+                                                : job_.OutputFile().filename().u8string().c_str());
+        ImGui::SameLine();
+        if (c99) CopyLink("Copy folder path", job_.Destination().u8string());
+        else CopyLink("Copy file path", job_.OutputFile().u8string());
     }
-    if (play.role != "CUSTOM" || output != play.customFile.data())
+    // The reason alone is said above: only what is more is worth a fold.
+    if (!job_.Busy() && log.find('\n') < log.find_last_not_of("\r\n ") && Fold("Details")) MutedWrapped(log.c_str());
+    float const missing = top + ImGui::GetTextLineHeightWithSpacing() * (c99 ? AnswerLines + 1.F : AnswerLines) - ImGui::GetCursorPosY();
+    if (missing > 0.F) ImGui::Dummy(ImVec2(0.F, std::max(0.F, missing - ImGui::GetStyle().ItemSpacing.y)));
+}
+
+void ExportPanel::DrawButtons(LaunchSettings* settings, PlayChoice play, fs::path& lastOnnxExport)
+{
+    FormAccept accept;
+    FormOther other;
+    bool const saved = job_.Saved();
+    bool const ready = job_.Ready();
+    std::string const missing = Missing();
+    std::string const folder = job_.Destination().u8string();
+    if (job_.Busy()) accept = {"Checking...", StudioIcon::Verdict, nullptr, false};
+    else if (ready)
     {
-        if (ImGui::Button("Use for Play"))
-        {
-            play.role = "CUSTOM";
-            std::copy_n(output.c_str(), output.size() + 1, play.customFile.begin());
-        }
-        ItemTooltip("Select this policy for Play in this window. Change it in Launch settings.");
+        accept = {request_.action == Action::ExportC99 ? "Save files" : "Save file", StudioIcon::Save, "A file that exists is never replaced."};
+        other = {"Edit", "Change the fields, then check again."};
     }
-    else StatusLine(editor::Health::Good, "Selected for Play in this window. Change it in Launch settings.");
+    else if (saved && play == PlayChoice::Offered)
+    {
+        accept = {"Use for Play", StudioIcon::Watch, "Play this policy from this window. Launch settings choose another."};
+        other = {"Open folder", folder.c_str()};
+    }
+    else if (saved) accept = {"Open folder", StudioIcon::Open, folder.c_str()};
+    else accept = {"Check compatibility", StudioIcon::Verdict, missing.empty() ? "Nothing is written in the folder yet." : missing.c_str(), missing.empty()};
+
+    FormAnswer const answer = FormButtons(accept, other, saved ? "Close" : "Cancel");
+    if (answer == FormAnswer::Cancel)
+    {
+        open_ = false;
+        CloseDialog();
+    }
+    else if (answer == FormAnswer::None) return;
+    else if (saved && (play != PlayChoice::Offered || answer == FormAnswer::Other))
+    {
+        problem_ = OpenWithDefaultProgram(job_.Destination()) ? "" : "Could not open this folder. Copy the path.";
+    }
+    else if (saved)
+    {
+        std::string const output = job_.OutputFile().u8string();
+        settings->inference.role = "CUSTOM";
+        std::copy_n(output.c_str(), output.size() + 1, settings->inference.customFile.begin());
+    }
+    else if (answer == FormAnswer::Other)
+    {
+        job_.Cancel();
+        problem_.clear();
+    }
+    else if (ready) Save(lastOnnxExport);
+    else Check();
 }
 
 bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
 {
-    bool const c99 = request_.action == Action::ExportC99;
-    auto const title = c99 ? "Export C99" : (request_.action == Action::ImportOnnx ? "Import ONNX" : "Export ONNX");
-    if (opening_)
-    {
-        ImGui::OpenPopup(title);
-        opening_ = false;
-    }
-    auto const size = ImGui::GetIO().DisplaySize;
-    float const em = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize({std::min(size.x * .92F, 36.F * em), std::min(size.y * .90F, 33.F * em)});
-    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
-        return false;
-
-    // Escape in a field gives its text back, and does not leave the panel with what was typed in the others.
-    bool const typing = ImGui::GetIO().WantTextInput;
+    char const* const title = TitleOf(request_.action);
+    if (std::exchange(opening_, false)) OpenDialog(title);
+    if (!BeginDialog(title, DialogWidthInEms)) return false;
     job_.Poll();
-    bool const editing = !job_.Ready() && !job_.Saved() && !job_.Busy();
-    if (editing) Form(lastOnnxExport);
-    else if (job_.Busy())
-        MutedWrapped(c99 ? "Checking the saved project and generating the C files..."
-                         : "Checking the ONNX model against the saved project...");
-    else Result(settings);
-    ImGui::Separator();
-    if (editing)
-    {
-        ImGui::BeginDisabled(!Missing().empty());
-        if (AccentButton("Check compatibility")) Check();
-        ImGui::EndDisabled();
-    }
-    else if (job_.Ready())
-    {
-        if (AccentButton(c99 ? "Save files" : "Save file"))
-        {
-            job_.Save();
-            if (job_.Saved() && request_.action == Action::ExportOnnx) lastOnnxExport = job_.OutputFile();
-            problem_.clear();
-            if (job_.Ready()) problem_ = "Save failed. Resolve the issue below and retry, or choose Edit.";
-        }
-        NextButton("Edit");
-        if (ImGui::Button("Edit"))
-        {
-            job_.Cancel();
-            problem_.clear();
-        }
-    }
-    else if (job_.Saved())
-    {
-        if (ImGui::Button("Open folder") && !OpenWithDefaultProgram(job_.Destination()))
-            problem_ = "Could not open this folder. Copy the path above.";
-    }
-    if (editing || !job_.Busy()) NextButton("Cancel");
-    bool const close = ImGui::Button(job_.Saved() ? "Close" : "Cancel") || (!typing && CancelPressed());
-    if (close) ImGui::CloseCurrentPopup();
-    if (!problem_.empty()) StatusLine(editor::Health::Problem, problem_.c_str());
-    if (!job_.Log().empty())
-    {
-        if (editing && !job_.Busy() && problem_.empty()) StatusLine(editor::Health::Problem, "Check failed. Adjust the settings and retry.");
-        ImGui::TextWrapped("%s", job_.Log().c_str());
-    }
-    ImGui::EndPopup();
-    return !close;
+    ImGui::BeginDisabled(job_.Busy() || job_.Ready() || job_.Saved());
+    DrawFields(lastOnnxExport);
+    ImGui::EndDisabled();
+    ImGui::Spacing();
+    PlayChoice const play = ForPlay(settings);
+    DrawAnswer(play);
+    DrawButtons(settings, play, lastOnnxExport);
+    EndDialog();
+    return open_;
 }
 
 } // namespace ppokit::studio

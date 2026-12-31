@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief Writes a new project that already trains: what ppokit-new and the studio's
- *        "New project" create (project.json, task.json, network.json, training.json,
- *        eval/, components/, task.hpp, main.cpp, CMakeLists.txt, README.md).
+ * @brief Writes a new project, for ppokit-new and the start page of the studio: one from a
+ *        template, which already trains ("From a template"), or one around a task of one's
+ *        own, whose game is still to write ("New project"). Both have every file of a project:
+ *        project.json, task.json, network.json, training.json, eval/, components/, task.hpp,
+ *        environment.cpp, CMakeLists.txt, README.md.
  */
 #pragma once
 
@@ -17,7 +19,7 @@ namespace ppokit::tools {
 /** @brief Name of the template `ppokit-new <name>` writes without --template. */
 inline constexpr char DefaultProjectTemplate[] = "reach";
 
-/** @brief One starting project of ppokit-new and of the studio's "New project". */
+/** @brief One starting project of ppokit-new and of the studio's "From a template". */
 struct ProjectTemplate final
 {
     /** @brief Name given to --template, e.g. "team". */
@@ -61,6 +63,9 @@ ProjectTemplate const* FindProjectTemplate(std::string const& name) noexcept;
 /** @brief Lowercase letters, digits and '_', starting with a letter. */
 bool ValidProjectName(std::string const& name) noexcept;
 
+/** @brief True for "ppokit": the C++ of that project would have a class of the library, PpokitEnvironment. */
+bool ReservedProjectName(std::string const& name) noexcept;
+
 /**
  * @brief The valid project name closest to what someone typed: "My Game" -> "my_game".
  * @details Letters become lowercase; spaces, '-' and '.' become '_'; any other character is
@@ -103,5 +108,20 @@ std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::
  */
 std::filesystem::path WriteNewProject(std::string const& name, std::filesystem::path const& into,
     bool enableCurriculum, std::string const& projectTemplate);
+
+/**
+ * @brief Writes `into`/`name`/ around a task of one's own, and returns that folder: a project that builds and
+ *        trains, whose game is still to write.
+ * @details task.json is `task`, byte for byte. The rest follows from it: a network with one input per observation
+ * group and one head per kind of action, a training.json, an evaluation suite, and three C++ files where only the
+ * game is missing: environment.cpp (the adapter ppokit-run loads), task.hpp and task.cpp, with one line to fill in
+ * per value the agent sees, per action and per reward.
+ * @param task Text of the task.json (schema "ppokit.task/1"): one agent, observations whose values have names, and
+ *        the metric "success" alone.
+ * @throws std::invalid_argument for an invalid name or a task with more than that; schema::SchemaError
+ *         when `task` is not a task; std::runtime_error when the folder exists and is not empty (nothing is written
+ *         then) or a file cannot be written whole (what was written is removed).
+ */
+std::filesystem::path WriteTaskProject(std::string const& name, std::filesystem::path const& into, std::string const& task);
 
 } // namespace ppokit::tools

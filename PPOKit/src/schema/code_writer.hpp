@@ -6,12 +6,11 @@
  */
 #pragma once
 
-#include "ppokit/schema/task_schema.hpp"
+#include "ppokit/schema/task_codegen.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <locale>
-#include <set>
 #include <sstream>
 #include <string>
 
@@ -87,21 +86,6 @@ inline std::string Quoted(std::string const& text)
         quoted += character;
     }
     return quoted + "\"";
-}
-
-/** @brief True for a word C++17 keeps for itself, alternative operators included. */
-inline bool IsCppKeyword(std::string const& word)
-{
-    static std::set<std::string> const keywords{"alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor",
-        "bool", "break", "case", "catch", "char", "char16_t", "char32_t", "class", "compl", "const", "const_cast",
-        "constexpr", "continue", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
-        "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long",
-        "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private",
-        "protected", "public", "register", "reinterpret_cast", "return", "short", "signed", "sizeof", "static",
-        "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try",
-        "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while",
-        "xor", "xor_eq"};
-    return keywords.count(word) != 0;
 }
 
 /** @brief Fails when a part of the namespace "a::b" of a generated header is a C++ keyword. */

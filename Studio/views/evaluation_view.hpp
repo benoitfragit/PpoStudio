@@ -2,31 +2,25 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief ImGui editor of the evaluation suites of a project (eval/<suite>.json), and their results.
- * @details One column, from top to bottom:
- * - the header: "Evaluate now", Revert and Save;
- * - one tab per suite, and "+ Add suite";
- * - Results: on-demand evaluation, training history with recorded conditions and BEST.
- *   ImPlot adds a curve when present. The table works with ImGui alone.
- * - Suite settings: the scenarios played (seeds, episodes per seed),
- *   the conditions for a campaign to pass (a metric among the built-in ones and the episode
- *   metrics of task.json, "is at least" or "is at most", a threshold), whether a campaign
- *   runs every N updates during training and the further conditions for the training to be
- *   finished, then the ordered criteria that decide whether a passing campaign replaces the
- *   BEST. A status line says whether ppokit-run would accept the suite (its parser's own
- *   message).
- * Save writes the suites; a suite training would refuse is never saved.
+ * @brief The Evaluation page: the suites of a project (eval/<suite>.json), what they gave and their settings.
+ * @details From top to bottom:
+ * - the header: the tabs "Results" and "Suite settings", then "Evaluate now" and "Export"; Revert and Save while there is
+ *   something to save, the rare actions behind "...";
+ * - the suites side by side, and "+" to add one;
+ * - the results of the suite chosen (evaluation_results.hpp) or its settings (suite_settings.hpp).
+ * Save writes the suites; a suite training would refuse is never saved: its settings say why.
  *
  * Needs a current ImGui context, nothing else (the tests run it headless).
  */
 #pragma once
 
+#include "evaluation_results.hpp"
+#include "export_menu.hpp"
+#include "suite_settings.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/editor/evaluation_document.hpp"
-#include "ppokit/editor/evaluation_episodes.hpp"
 #include "ppokit/editor/export_session.hpp"
-#include "ppokit/eval/best_store.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/schema/policy_reference.hpp"
 
@@ -36,9 +30,21 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ppokit::studio {
+
+/** @brief What the Evaluation page is for: the "?" of its header. */
+inline constexpr char EvaluationPurpose[] = "Plays the trained agent on episodes it never trained on, and checks what it reaches.";
+
+/**
+ * @brief The names of the suites as the page shows them: without the name of the project when they all begin with it.
+ * @param names The suites ("pong_validation", "pong_confirmation").
+ * @param project Name of the project ("Pong").
+ * @return "validation", "confirmation"; the names as they are when one of them has another beginning.
+ */
+std::vector<std::string> ShortSuiteNames(std::vector<std::string> names, std::string const& project);
 
 class EvaluationView final
 {
@@ -52,6 +58,9 @@ public:
      */
     EvaluationView(std::filesystem::path folder, std::filesystem::path checkpoints,
         std::vector<schema::EpisodeMetric> metrics, std::vector<schema::PolicyReference> const& references = {});
+    // Its parts edit and read the document it holds: it stays where it was made.
+    EvaluationView(EvaluationView const&) = delete;
+    EvaluationView& operator=(EvaluationView const&) = delete;
 
     /**
      * @brief Draws the page.
@@ -65,16 +74,18 @@ public:
     /** @brief True once after "Metrics" was clicked: the caller shows the metrics of the task. */
     bool TakeMetricsRequest() noexcept;
     /** @brief Ask to watch the original zero-based episode, also when the rows are sorted. */
-    void SetWatchAvailable(bool available) noexcept { watchAvailable_ = available; }
-    std::optional<std::size_t> TakeWatchRequest() noexcept;
-    eval::SavedEvaluation const* SavedResult() const noexcept { return savedEvaluation_ ? &savedEvaluation_->saved : nullptr; }
-    std::string const& SavedDigest() const noexcept;
+    void SetWatchAvailable(bool available) noexcept { results_.SetWatchAvailable(available); }
+    std::optional<std::size_t> TakeWatchRequest() noexcept { return results_.TakeWatchRequest(); }
+    eval::SavedEvaluation const* SavedResult() const noexcept { return results_.SavedResult(); }
+    std::string const& SavedDigest() const noexcept { return results_.SavedDigest(); }
     /** @brief The project owns the export dialog independently of suite changes. */
     std::optional<editor::ExportAction> TakeExportRequest() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
     std::string SelectedSuite() const;
     /** @brief Shows the suite of this name, if there is one. */
     void SelectSuite(std::string const& name) noexcept;
+    /** @brief Shows the settings of the suites, or their results, as the tabs do. */
+    void ShowSettings(bool shown) noexcept { settingsShown_ = shown; }
 
     editor::EvaluationDocument& Document() noexcept { return document_; }
     editor::EvaluationDocument const& Document() const noexcept { return document_; }
@@ -82,158 +93,79 @@ public:
     /** @brief Whether another program changed the suite files since this page read or wrote them. */
     bool ChangedOnDisk() const { return document_.ChangedOnDisk(); }
     /**
-     * @brief What an evaluation on demand is compared with.
-     * @param latest The files of the LATEST agent: its policy, and the checkpoint that holds it too.
+     * @brief What the page knows of its project.
+     * @param latest What an evaluation on demand is compared with: the files of the LATEST agent, its policy and the
+     *        checkpoint that holds it too.
+     * @param name Name of the project: the suites that all begin with it are shown without it.
      */
-    void SetProject(std::vector<std::filesystem::path> latest);
+    void SetProject(std::vector<std::filesystem::path> latest, std::string name = {});
     /** @brief The policy the launch settings make "Evaluate now" play against; empty without one. */
     void SetOpponent(std::string opponent) { opponent_ = std::move(opponent); }
     /** @brief Temporarily blocks suite mutations and persistence while a run is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
-    /** @brief Writes the suites; on failure the message is shown and false returned. */
+    /** @brief Writes the suites. On failure it returns false: the message is shown, or the settings of the suite refused. */
     bool Save();
     void Revert();
-    /** @brief Reread the last completed evaluation and the verified BEST on the next frame. */
+    /** @brief Shows the results, reread on the next frame: an evaluation just ended. */
     void RefreshResults() noexcept;
     std::string const& Status() const noexcept { return status_; }
-    /** @brief Shows every campaign of the journal, or the latest ones only. */
-    void SetAllCampaignsShown(bool shown) noexcept { allCampaignsShown_ = shown; }
-    /** @brief Shows or hides the editor of the BEST criteria, as the link "Change" does. */
-    void SetRankingShown(bool shown) noexcept { rankingShown_ = shown; }
+    /** @brief The results of the suite shown: what is folded there. */
+    EvaluationResults& Results() noexcept { return results_; }
 
     /** @brief Where the last frame drew its controls, in screen coordinates: the tests click there. */
     struct Hotspots final
     {
-        /** @brief The button "+ Add suite". */
+        /** @brief The "+" beside the suites, or the button of a page without one. */
         ImVec2 addSuite;
         ImVec2 results;
         ImVec2 settings;
+        ImVec2 evaluate;
+        /** @brief Revert and Save; (0, 0) without a change. */
+        ImVec2 revert;
+        ImVec2 save;
         ImVec2 metricSelector;
         ImVec2 firstMeasurement;
         ImVec2 firstWatch;
         ImVec2 exportMenu;
         ImVec2 exportC99;
         ImVec2 exportOnnx;
-        ImVec2 importOnnx;
+        /** @brief The "..." with the rare actions. */
+        ImVec2 more;
+        SuiteSettings::Hotspots suite;
     };
-    /** @brief Also available when the project's evaluation suites cannot be read. */
-    static std::optional<editor::ExportAction> DrawExportButtons(Hotspots* hotspots = nullptr);
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
 private:
-    /** @brief Title, purpose, Evaluate now, Revert and Save; true when "Evaluate now" was clicked. */
+    /** @brief Tabs and actions; true when "Evaluate now" was clicked. */
     bool DrawHeader(bool canEvaluate, std::string const& whyNot);
-    /** @brief One tab per suite, then "+ Add suite". */
-    void DrawSuiteTabs();
-    /** @brief The BEST, the last evaluation on demand and the campaigns of the journal, latest first. */
-    void DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal, std::string const& whyNot);
-    /** @brief Reads the last match of the suite again when its file changed. */
-    void RefreshMatch(std::string const& suite);
-    /** @brief Match scores are independent of ordinary evaluation and BEST selection. */
-    void DrawFixedOpponent();
-    /** @brief Latest recorded value and optional curve, independently of edits to the suite. */
-    void DrawTrainingSummary(std::vector<runtime::EvaluationRecord const*> const& campaigns);
-    /** @brief The table of campaigns, the latest ones or all of them. */
-    void DrawCampaigns(std::vector<runtime::EvaluationRecord const*> const& campaigns);
-    /** @brief One campaign: its update, the value of each condition, its goal, its result. */
-    void DrawCampaignRow(runtime::EvaluationRecord const& campaign, bool withGoal);
-    /** @brief The rules of a suite, a row each, then its name with Duplicate and Remove. */
-    void DrawRules(editor::EditableSuite& suite);
-    /** @brief Duplicates or removes the suite shown, as asked while it was drawn. */
-    void ApplySuiteChange();
-    void DrawCampaign(editor::EditableSuite& suite);
-    /**
-     * @brief Conditions in the flow of a sentence: metric, comparison, threshold, "x", then "+ condition".
-     * @param afterOthers True when the sentence already states a condition: the first one here follows an "and".
-     */
-    void DrawConditions(FillInSentence& sentence, char const* id, std::vector<editor::EditableGate>& conditions,
-        bool afterOthers);
-    void DrawGates(editor::EditableSuite& suite);
-    void DrawTraining(editor::EditableSuite& suite);
-    void DrawRanking(editor::EditableSuite& suite);
-    void DrawVerdict();
-    /** @brief Whether the agent of the evaluation on demand is still the one of the project. */
-    enum class EvaluatedAgent
-    {
-        Current,
-        /** @brief Another training, or more training, took its place. */
-        Former,
-        /** @brief A report without the digest of its policy. */
-        NotRecorded,
-        /** @brief An archived or hand-picked policy: nothing to compare it with. */
-        Unknown,
-    };
-    /** @brief Compares the evaluated policy with the ones of the project, only after a file changed. */
-    void RefreshOrigin();
-    /** @brief Hashes the policies of the project that `result` may have played: LATEST, or every BEST. */
-    EvaluatedAgent OriginOf(eval::SavedEvaluation const& result) const;
-    /** @brief Display the last on-demand report, reading its file only after a change. */
-    void DrawSavedEvaluation(std::filesystem::path const& file, std::string const& suite, std::uint64_t newest);
-    void DrawEpisodes(bool canWatch);
-    /** @brief The BEST of a suite, with the metrics the suite judges on. */
-    void DrawBest(editor::EditableSuite const& rules);
-    /** @brief Rereads the BEST manifest of `suite` when it is another suite or the file changed. */
-    void RefreshBest(std::string const& suite);
-    /** @brief A combo of the metric names; true when changed. */
-    bool MetricCombo(char const* id, std::string& metric) const;
-
-    /** @brief What a button of the suite shown asked for in this frame. */
-    enum class SuiteChange
-    {
-        None,
-        Duplicate,
-        Remove,
-    };
+    /** @brief The suites, "+", and why the last Save or Revert was refused at the end of the same line. */
+    void DrawSuites();
+    void DrawNoSuite();
+    /** @brief What the page shows of the suite chosen. @return True when "Evaluate now" was clicked there. */
+    bool DrawSuite(runtime::RunLog const* journal, bool canEvaluate, std::string const& whyNot);
+    /** @brief Shows a suite; what was chosen for the results of the one shown before is forgotten. */
+    void Choose(std::size_t suite) noexcept;
+    void AddSuite();
+    void RemoveSuite();
+    /** @brief The first suite that cannot be saved, if any. */
+    std::optional<std::size_t> Refused() const;
 
     editor::EvaluationDocument document_;
-    SuiteChange suiteChange_ = SuiteChange::None;
+    EvaluationResults results_;
+    SuiteSettings settings_;
     bool metricsAsked_ = false;
     std::optional<editor::ExportAction> exportAsked_;
-    std::filesystem::path checkpoints_;
     std::size_t selected_ = 0;
+    std::string projectName_;
+    std::string opponent_;
     std::string status_;
-    bool statusIsError_ = false;
+    /** @brief What the page says of the last Save or Revert when it was refused; empty when it was done. */
+    std::string refusal_;
+    /** @brief That refusal is one of Save: it is said as long as there is something to save. */
+    bool saveRefused_ = false;
     bool editingAllowed_ = true;
     bool settingsShown_ = false;
-    std::string historyMetric_;
-    bool allCampaignsShown_ = false;
-    bool rankingShown_ = false;
     Hotspots hotspots_;
-    /** @brief The BEST manifest last read, its suite and its date: not reread every frame. */
-    std::string bestSuite_;
-    std::filesystem::file_time_type bestTime_{};
-    std::optional<eval::BestRecord> best_;
-    std::string bestError_;
-    std::optional<schema::PolicyReference> historicalBest_;
-    std::filesystem::path bestFile_;
-    std::filesystem::file_time_type bestFileTime_{};
-    std::filesystem::path evaluationFile_;
-    std::filesystem::file_time_type evaluationTime_{};
-    std::optional<editor::EvaluationEpisodes> savedEvaluation_;
-    bool watchAvailable_ = false;
-    std::optional<std::size_t> watchRequest_;
-    bool episodeDetails_ = false;
-    std::string evaluationError_;
-    std::filesystem::path matchFile_;
-    std::filesystem::file_time_type matchTime_{};
-    /** @brief The last match of a suite against a fixed opponent. */
-    struct Match final
-    {
-        /** @brief The scores and the two policies; empty without a match. */
-        std::string summary;
-        /** @brief Whether every condition was met; nothing when the suite has none. */
-        std::optional<bool> passed;
-        /** @brief Update of the agent that played; 0 when it is not recorded. */
-        std::uint64_t update = 0;
-    };
-    Match match_;
-    std::string matchError_;
-    std::string opponent_;
-    std::vector<std::filesystem::path> latestFiles_;
-    /** @brief What the origin was read from, so that a policy is hashed again only once it changed. */
-    std::vector<std::filesystem::file_time_type> originTimes_;
-    EvaluatedAgent origin_ = EvaluatedAgent::Unknown;
-    double originRetryAt_ = 0.;
 };
 
 } // namespace ppokit::studio

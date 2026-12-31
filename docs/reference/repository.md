@@ -32,6 +32,8 @@ something, read [AGENTS.md](../../AGENTS.md), the rules of the contributors.
 
 The [project templates](../../Tools/new/templates) belong to `ppokit-new`. Each separates
 `src/` from `project/`. Reach is embedded in [scaffold.cpp](../../Tools/new/scaffold.cpp).
+A project written around your own `task.json` (`ppokit-new --task`, "New project" in Studio) comes from
+[task_project.cpp](../../Tools/new/task_project.cpp).
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->

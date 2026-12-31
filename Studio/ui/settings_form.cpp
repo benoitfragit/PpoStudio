@@ -24,8 +24,8 @@ using editor::SettingsJson;
 using editor::SettingsKind;
 using Pointer = SettingsJson::json_pointer;
 
-/** @brief Width of a number widget in a row of fields, in font sizes. */
-constexpr float ValueWidthInEms = 11.F;
+/** @brief Width of a number widget in a row of fields, in font sizes: the one of a value of a list of settings. */
+constexpr float ValueWidthInEms = 8.F;
 /** @brief Width of one number of a short list edited in place, in font sizes. */
 constexpr float ListValueWidthInEms = 5.F;
 /** @brief Width of a number widget in a table cell, in font sizes. */
@@ -39,10 +39,13 @@ constexpr std::size_t SummaryTextLimit = 400;
 constexpr std::size_t TooltipTextLimit = 1500;
 /** @brief Horizontal padding of the cells of a table of records, in font sizes. */
 constexpr float RecordCellPaddingInEms = 0.5F;
-/** @brief Room between a label and its value, in font sizes. */
-constexpr float LabelGapInEms = 2.F;
-/** @brief Widest label column, in font sizes; longer labels wrap. */
-constexpr float MaximumLabelWidthInEms = 22.F;
+/**
+ * @brief Width of the names of a form, in font sizes: the one of a list of settings, whatever the names, so that the values
+ *        of all the groups stand in one column. Longer names wrap.
+ */
+constexpr float LabelWidthInEms = 18.F;
+/** @brief Largest share of a narrow form its names take. */
+constexpr float LargestLabelShare = 0.5F;
 /** @brief Background of the row of the current record: the primary accent, mostly transparent. */
 constexpr ImVec4 CurrentRowTint{PrimaryAccent.x, PrimaryAccent.y, PrimaryAccent.z, 0.22F};
 
@@ -109,12 +112,6 @@ private:
     std::string const& currentRecord_;
     bool placeTooltips_ = true;
 };
-
-/** @brief "Stages (7)": the caption of a table or a group, with its number of entries. */
-std::string SectionTitle(std::string const& label, SettingsJson const& value)
-{
-    return label + " (" + std::to_string(value.size()) + ")";
-}
 
 /** @brief Label of an element of an array: its position, and its name when it has one. */
 std::string ElementLabel(std::size_t index, SettingsJson const& element)
@@ -197,6 +194,7 @@ bool FormDrawer::DrawWidget(SettingsJson const& value, Pointer const& pointer, f
     std::string const path = pointer.to_string();
     bool const decimals = value.is_number_float() || access_->TakesDecimals(path);
     ImGui::PushID(path.c_str());
+    ImGui::BeginDisabled(access_->Locked());
     ImGui::SetNextItemWidth(width);
     if (value.is_boolean())
     {
@@ -230,6 +228,7 @@ bool FormDrawer::DrawWidget(SettingsJson const& value, Pointer const& pointer, f
             access_->Set(path, edited);
         }
     }
+    ImGui::EndDisabled();
     ImGui::PopID();
     return true;
 }
@@ -289,14 +288,8 @@ void FormDrawer::DrawValue(SettingsJson const& value, Pointer const& pointer, bo
 
 void FormDrawer::DrawFields(std::vector<Member> const& members)
 {
-    float labelWidth = 0.F;
-    for (Member const& member : members)
-    {
-        labelWidth = std::max(labelWidth, ImGui::CalcTextSize(member.label.c_str()).x);
-    }
-    float const em = ImGui::GetFontSize();
-    labelWidth = std::min(labelWidth + em * LabelGapInEms, em * MaximumLabelWidthInEms);
-    if (!ImGui::BeginTable("##fields", 2, ImGuiTableFlags_RowBg))
+    float const labelWidth = std::min(ImGui::GetFontSize() * LabelWidthInEms, ImGui::GetContentRegionAvail().x * LargestLabelShare);
+    if (!ImGui::BeginTable("##fields", 2, ImGuiTableFlags_BordersInnerH))
     {
         return;
     }
@@ -432,27 +425,26 @@ void FormDrawer::DrawDetails(SettingsJson const& collection, editor::RecordTable
             continue;
         }
         std::string const title = rowLabel + ": other settings###" + recordPointer.to_string() + "/others";
-        if (ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth))
-        {
-            DrawMembers(others, depth + 1);
-            ImGui::TreePop();
-        }
+        if (!Fold(title.c_str(), std::to_string(others.size()).c_str())) continue;
+        ImGui::Indent();
+        DrawMembers(others, depth + 1);
+        ImGui::Unindent();
     }
 }
 
 void FormDrawer::DrawSection(Member const& member, int depth)
 {
     std::string const path = member.pointer.to_string();
-    std::string const title = SectionTitle(member.label, *member.value) + "###" + path;
-    // Top-level sections look like the groups of the Training page; nested ones are indented.
-    bool const open = depth == 0 ? ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen)
-                                 : ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
+    std::string const title = member.label + "###" + path;
+    // The groups of the file are open; what they hold opens on demand, set back from the title above it.
+    bool const open = Fold(title.c_str(), std::to_string(member.value->size()).c_str(), depth == 0);
     if (placeTooltips_) ItemTooltip(path.c_str());
     if (!open)
     {
         return;
     }
     ImGui::PushID(path.c_str());
+    ImGui::Indent();
     if (editor::KindOf(*member.value) == SettingsKind::Records)
     {
         DrawRecords(*member.value, member.pointer, depth);
@@ -461,11 +453,8 @@ void FormDrawer::DrawSection(Member const& member, int depth)
     {
         DrawContainer(*member.value, member.pointer, depth + 1);
     }
+    ImGui::Unindent();
     ImGui::PopID();
-    if (depth != 0)
-    {
-        ImGui::TreePop();
-    }
 }
 
 void FormDrawer::Draw(SettingsJson const& value, Pointer const& pointer)
@@ -609,6 +598,13 @@ EditableLayout LayOutEditable(SettingsJson const& document, SettingsFormAccess c
         CollectEditable(document, Pointer{}, "General", {}, access, layout);
     }
     return layout;
+}
+
+float EditableSettingWidthInEms(SettingsJson const& value)
+{
+    if (!value.is_array()) return ValueWidthInEms;
+    float const gap = ImGui::GetStyle().ItemSpacing.x / ImGui::GetFontSize();
+    return static_cast<float>(value.size()) * (ListValueWidthInEms + gap);
 }
 
 void DrawEditableSetting(SettingsJson const& document, std::string const& pointer, SettingsFormAccess& access, bool narrow)

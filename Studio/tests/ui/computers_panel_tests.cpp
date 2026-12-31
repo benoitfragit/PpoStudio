@@ -6,7 +6,9 @@
  *        (tests/support/computers_program.cpp): alone, a computer added by its code, its switch, its details, its removal,
  *        and what is asked of a project that cannot be shared yet.
  */
+#include "page_text.hpp"
 #include "computers_panel.hpp"
+#include "form_panel.hpp"
 #include "launch_settings.hpp"
 
 #include "ppokit/schema/project.hpp"
@@ -60,8 +62,7 @@ struct Host final
         ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
         ImGui::LogToBuffer(4);
         settings.Draw(project, {}, true, {}, [this] { agreed += panel.Draw(context) ? 1 : 0; });
-        std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
+        std::string const text = EndLog();
         ImGui::End();
         ImGui::Render();
         return text;
@@ -159,7 +160,7 @@ void AddedAndRemoved(std::filesystem::path const& folder)
     host.panel.Session().SetRunner(PPOKIT_COMPUTERS_PROGRAM);
     OpenPanel(host);
     std::string text = host.UntilSays("Computers");
-    Check(Has(text, "This computer") && Has(text, "Add computer...") && !Has(text, "threads") && !Has(text, "Show###fold") && !Has(text, "Use"),
+    Check(Has(text, "This computer") && Has(text, "Add a computer") && !Has(text, "threads"),
         "alone there is one line and the way to add another: " + text);
     Check(Calls(folder, "computers watch") == 0 && !host.panel.Session().Watching(), "and nothing listens on the network");
 
@@ -188,7 +189,7 @@ void AddedAndRemoved(std::filesystem::path const& folder)
     host.Type(" k7qm-4txb 9rwd-2hpc ");
     host.Click(host.panel.Spots().confirmAdd);
     text = host.UntilSays("With PC-Salon: about 1.6x faster.");
-    Check(!Has(text, "ppokit-worker") && Has(text, "This computer and PC-Salon") && Has(text, "16 threads") && Has(text, "38 %") && Has(text, "62 %"),
+    Check(!Has(text, "ppokit-worker") && Has(text, "This computer") && Has(text, "PC-Salon") && Has(text, "16 threads") && Has(text, "38 %") && Has(text, "62 %"),
         "added, it has its row, its part, and the sentence of the estimate: " + text);
     for (int frame = 0; frame < 30; ++frame) host.Frame();
     Check(Calls(folder, "computers estimate") == 1, "the estimate is asked once");
@@ -203,7 +204,10 @@ void AddedAndRemoved(std::filesystem::path const& folder)
     host.Frame();
     host.Click(host.panel.Spots().details);
     text = host.Frame();
-    Check(Has(text, "Rename") && Has(text, "192.168.1.21") && Has(text, "PPOStudio 2.9.0 (linux-x64)") && Has(text, "Test"), "its details open on a click: " + text);
+    Check(Has(text, "Name") && Has(text, "192.168.1.21") && Has(text, "PPOStudio 2.9.0 (linux-x64)") && Has(text, "Test"), "its details open on a click: " + text);
+    // A new name is asked for by Save, as in every form.
+    host.Click(studio::FormButtonCenter(studio::FormAnswer::Accept));
+    Check(Calls(folder, "computers rename") == 0 && !Has(host.Frame(), "192.168.1.21"), "saved as it was, nothing is asked for and the details close");
     host.Click(host.panel.Spots().use);
     host.Until([&](std::string const&) { return Calls(folder, "computers disable 21fc") == 1 && host.panel.Session().Requested() == nullptr; });
     text = host.Frame();
@@ -214,7 +218,7 @@ void AddedAndRemoved(std::filesystem::path const& folder)
     host.Click(host.panel.Spots().confirmRemove);
     host.Until([&](std::string const& now) { return !Has(now, "PC-Salon"); });
     text = host.Frame();
-    Check(Has(text, "Add computer...") && !Has(text, "PC-Salon"), "removed, this computer is alone again: " + text);
+    Check(Has(text, "Add a computer") && !Has(text, "PC-Salon"), "removed, this computer is alone again: " + text);
 }
 
 /** @brief A computer that went away while it was measured, then came back: the answer without it does not stay. */
@@ -238,6 +242,27 @@ void MeasuredAgainWhenItReturns(std::filesystem::path const& folder)
     WriteFile(folder / "estimate.json", estimate);
     WriteFile(folder / "network.json", network);
     host.UntilSays("With PC-Salon: about 1.6x faster.");
+}
+
+/** @brief A computer that does not answer keeps its one line: what to do is in the tooltip of its state. */
+void SaysWhyOnOneLine(std::filesystem::path const& folder)
+{
+    std::ifstream stream(folder / "network.json");
+    std::string const network{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    stream.close();
+    Host host;
+    host.context.project = folder;
+    host.panel.Session().SetRunner(PPOKIT_COMPUTERS_PROGRAM);
+    OpenPanel(host);
+    host.UntilSays("PC-Salon");
+    float const add = host.panel.Spots().add.y;
+    float const line = host.panel.Spots().remove.y;
+    WriteFile(folder / "network.json", R"({"computers":[{"id":"21fc","name":"PC-Salon","state":"offline","advice":"Start ppokit-worker there."}]})");
+    std::string const text = host.UntilSays("Not there");
+    Check(!Has(text, "it is off") && !Has(text, "Start ppokit-worker there."), "only the first words are on the line: " + text);
+    Check(host.panel.Spots().remove.y == line && host.panel.Spots().add.y <= add, "the lines keep their place: " + std::to_string(add) + " then "
+            + std::to_string(host.panel.Spots().add.y));
+    WriteFile(folder / "network.json", network);
 }
 
 void FitsASmallWindow(std::filesystem::path const& folder)
@@ -283,6 +308,7 @@ int Run()
     WithoutTheCommand(folder);
     AddedAndRemoved(folder);
     MeasuredAgainWhenItReturns(folder);
+    SaysWhyOnOneLine(folder);
     FitsASmallWindow(folder);
     std::filesystem::remove_all(folder);
     ImGui::DestroyContext();

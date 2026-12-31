@@ -9,12 +9,12 @@
 2. Select **Check compatibility**. Studio runs the same command as the terminal on the saved files.
    **Cancel** or Escape discards the temporary result. **Save file** publishes the checked model.
    **Copy file path** and **Open folder** help you find it. The default is `export/agent.onnx`.
-3. To bring it back, choose **Evaluation → Import ONNX** and **Use last export** in the same window.
+3. To bring it back, choose **Import ONNX** behind **...** in **Evaluation**, then **Use last export** in the same window.
    For another file, enter the path relative to the project or paste an
    absolute path. Windows also has a file picker. Choose **Check compatibility**, review the message, then
    **Save file**. The default is `import/agent.ppokit`.
 4. **Use for Play** selects the new file in this window for a standard `ppokit-run play` project.
-   Press **Play** when ready. To switch back, choose **Launch settings → Show advanced settings → Play with → Project default**.
+   Press **Play** when ready. To switch back, choose the first line of **Launch settings → Advanced settings → Play with**: the policy of the project.
    Choose **Evaluate with → Custom file** to test a policy against a suite.
 
 Imported policies are for **Play** and **Evaluate**. They cannot resume training. By default, **Train** uses

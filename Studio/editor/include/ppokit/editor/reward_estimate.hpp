@@ -109,11 +109,11 @@ RewardProbe ParseRewardProbe(std::string const& text);
  */
 std::optional<RewardProbe> FindRewardProbe(std::vector<std::string> const& lines);
 
-/** @brief The longest episode typed on the Task page (checkpoints/reward_estimate.json); nothing when none was. */
+/** @brief The longest episode typed on the Rewards page (checkpoints/reward_estimate.json); nothing when none was. */
 std::optional<std::size_t> SavedLongestEpisode(schema::Project const& project);
 
 /**
- * @brief Keeps the longest episode typed on the Task page; nothing forgets it.
+ * @brief Keeps the longest episode typed on the Rewards page; nothing forgets it.
  * @throws std::runtime_error when the file cannot be written.
  */
 void SaveLongestEpisode(schema::Project const& project, std::optional<std::size_t> steps);

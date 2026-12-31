@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief Implementation of the section "Demonstrations" (demonstration_panel.hpp).
+ * @brief Implementation of the card "Demonstrations" (demonstration_panel.hpp).
  */
 #include "demonstration_panel.hpp"
 
-#include "help_tooltip.hpp"
+#include "step_field.hpp"
+#include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -20,8 +21,8 @@
 namespace ppokit::studio {
 namespace {
 
-constexpr int MostEpisodes = 100000;
-constexpr float EpisodesWidthInEms = 6.F;
+constexpr double MostEpisodes = 100000.;
+constexpr float EpisodesWidthInEms = 11.F;
 /** @brief Choices nobody shows that are named; the others are counted. */
 constexpr std::size_t NamedChoices = 3;
 
@@ -39,66 +40,56 @@ constexpr char const* FilesHelp =
 
 } // namespace
 
-std::string DescribeDemonstrations(editor::DemonstrationSummary const& shown)
-{
-    std::string text = editor::CountText(shown.episodes, "episode") + ", " + editor::CountText(shown.decisions, "decision") + ". ";
-    return text + (shown.kept == 0 ? "All are learned from: none is kept aside to check the copy."
-        : std::to_string(shown.episodes - shown.kept) + " to learn from, " + std::to_string(shown.kept)
-            + " kept aside to check the copy.");
-}
-
 void DemonstrationPanel::Draw(DemonstrationContext const& context)
 {
-    ImGui::Spacing();
-    SectionHeader("Demonstrations", "what the agent copies");
-    if (context.shown != nullptr && context.shown->Ready())
-    {
-        editor::DemonstrationSummary const& shown = *context.shown;
-        StatusLine(editor::Health::Good, DescribeDemonstrations(shown).c_str());
-        HelpMark(FilesHelp);
-        for (demonstrations::File const& file : shown.files)
-        {
-            MutedWrapped((file.path.filename().u8string() + ": " + editor::CountText(file.episodes, "episode") + ", " + editor::CountText(file.lines, "decision")).c_str());
-        }
-        if (!shown.neverShown.empty())
-        {
-            std::string text = "Never shown, so the agent cannot learn it: ";
-            for (std::size_t index = 0; index < std::min(NamedChoices, shown.neverShown.size()); ++index)
-                text += (index == 0 ? "" : "; ") + shown.neverShown[index];
-            if (shown.neverShown.size() > NamedChoices)
-                text += "; and " + std::to_string(shown.neverShown.size() - NamedChoices) + " more";
-            StatusLine(editor::Health::Watch, (text + ".").c_str());
-        }
-    }
-    else if (context.shown == nullptr || context.shown->problem.empty())
-    {
-        // Why nothing can start, and the same button, are on the first line of the page.
-        MutedWrapped("None yet.");
-        HelpMark(FilesHelp);
-    }
-    if (context.recording)
-    {
-        MutedWrapped("The teacher plays and is recorded...");
-        return;
-    }
+    BeginCard("demonstrations", "Demonstrations", "what the agent copies", FilesHelp);
+    if (context.shown != nullptr && context.shown->Ready()) DrawRecorded(*context.shown);
+    // Why nothing can start, and the same button, are on the first line of the page.
+    else if (context.shown == nullptr || context.shown->problem.empty()) MutedWrapped("None yet.");
+    if (context.recording) MutedWrapped("The teacher plays and is recorded...");
+    else DrawRecord(context);
+    EndCard();
+    if (context.copied && !context.recording) DrawNext(context);
+}
+
+void DemonstrationPanel::DrawRecorded(editor::DemonstrationSummary const& shown)
+{
+    BeginFigures("demonstrations", 3);
+    DrawFigure({"Episodes", std::to_string(shown.episodes), editor::CountText(shown.decisions, "decision")});
+    DrawFigure({"To learn from", std::to_string(shown.episodes - shown.kept), {}});
+    DrawFigure({"Kept aside", std::to_string(shown.kept), shown.kept == 0 ? "nothing checks the copy" : "to check the copy"});
+    EndFigures();
+    for (demonstrations::File const& file : shown.files)
+        MutedWrapped((file.path.filename().u8string() + ": " + editor::CountText(file.episodes, "episode") + ", " + editor::CountText(file.lines, "decision")).c_str());
+    if (shown.neverShown.empty()) return;
+    std::string text = "Never shown, so the agent cannot learn it: ";
+    for (std::size_t index = 0; index < std::min(NamedChoices, shown.neverShown.size()); ++index)
+        text += (index == 0 ? "" : "; ") + shown.neverShown[index];
+    if (shown.neverShown.size() > NamedChoices)
+        text += "; and " + std::to_string(shown.neverShown.size() - NamedChoices) + " more";
+    StatusLine(editor::Health::Watch, (text + ".").c_str());
+}
+
+void DemonstrationPanel::DrawRecord(DemonstrationContext const& context)
+{
+    double episodes = episodes_;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * EpisodesWidthInEms);
-    if (ImGui::InputInt("##demonstration_episodes", &episodes_, 0)) episodes_ = std::clamp(episodes_, 1, MostEpisodes);
+    if (StepField("##demonstration_episodes", episodes, {1., MostEpisodes, NumberStep::Factor, true})) episodes_ = static_cast<int>(episodes);
     ItemTooltip("Number of episodes to record.");
+    SettingUnit("episodes");
     ImGui::SameLine();
-    ImGui::TextUnformatted("episodes");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!context.blocked.empty());
-    if (ImGui::Button("Record the teacher")) asked_ = true;
-    ImGui::EndDisabled();
-    ItemTooltip(context.blocked.empty() ? RecordHelp : context.blocked.c_str());
-    if (!context.copied) return;
-    ImGui::Spacing();
-    SectionHeader("Go further", "do better than the teacher");
-    MutedWrapped("A copy does at best about as well as its teacher. From there the agent can learn by itself, with the rewards, and pass it.");
-    ImGui::BeginDisabled(!context.blocked.empty());
-    if (ImGui::Button("Improve the copy")) improve_ = true;
-    ImGui::EndDisabled();
-    ItemTooltip(context.blocked.empty() ? ImproveHelp : context.blocked.c_str());
+    bool const ready = context.blocked.empty();
+    if (IconLabelButton("Record the teacher", StudioIcon::Watch, ready ? RecordHelp : context.blocked.c_str(), ready)) asked_ = true;
+}
+
+void DemonstrationPanel::DrawNext(DemonstrationContext const& context)
+{
+    constexpr char Improve[] = "Improve the copy";
+    BeginCard("further", "Go further", "do better than the teacher",
+        "A copy does at best about as well as its teacher. From there the agent can learn by itself, with the rewards, and pass it.");
+    bool const ready = context.blocked.empty();
+    if (IconLabelButton(Improve, StudioIcon::Curve, ready ? ImproveHelp : context.blocked.c_str(), ready)) improve_ = true;
+    EndCard();
 }
 
 std::optional<std::size_t> DemonstrationPanel::TakeRequest()

@@ -25,6 +25,12 @@ namespace ppokit::schema {
  */
 std::string ToPascalCase(std::string_view identifier);
 
+/** @brief Converts it to camelCase, as the fields of the generated code are named ("wind_kt" -> "windKt"). */
+std::string ToCamelCase(std::string_view identifier);
+
+/** @brief True for a word C++17 keeps for itself, alternative operators included ("class", "int", "and"). */
+bool IsCppKeyword(std::string const& word);
+
 /**
  * @brief Generates the layout header of `schema`.
  * @param schema The validated task.
@@ -32,5 +38,13 @@ std::string ToPascalCase(std::string_view identifier);
  * @throws SchemaError when two names map to the same C++ identifier.
  */
 std::string GenerateTaskLayoutHeader(TaskSchema const& schema, std::string_view sourceName);
+
+/**
+ * @brief Refuses the names that the C++ of a new project (tools::WriteTaskProject) cannot take: those the layout header
+ *        refuses, and the macros of the standard headers that project includes, such as EOF or NAN.
+ * @details GenerateTaskLayoutHeader accepts these macros: a project that includes none of their headers compiles.
+ * @throws SchemaError, with the key and the word.
+ */
+void RequireNewProjectNames(TaskSchema const& schema);
 
 } // namespace ppokit::schema

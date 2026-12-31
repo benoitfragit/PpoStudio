@@ -13,13 +13,15 @@ target_compile_features(ppokit_policy_export PUBLIC cxx_std_17)
 target_link_libraries(ppokit_policy_export PUBLIC ppokit_engine PPOKit::Schema PPOKit::Core PPOKit::Training PPOKit::Artifacts)
 target_link_libraries(ppokit_policy_export PRIVATE nlohmann_json::nlohmann_json)
 
-# ppokit-new <name> [--into DIR] [--template NAME] [--curriculum] and the studio's "New project": a project
-# that already trains, and the lines that build it (new/project_build.cpp).
-add_library(ppokit_scaffold STATIC new/scaffold.cpp new/project_build.cpp)
+# ppokit-new <name> [--into DIR] and the start page of the studio: a project from a template, which already trains
+# (new/scaffold.cpp), or one around a task of one's own, whose game is still to write (new/task_project.cpp); and the
+# lines that build it (new/project_build.cpp).
+add_library(ppokit_scaffold STATIC new/scaffold.cpp new/task_project.cpp new/project_files.cpp new/project_build.cpp)
 add_library(PPOKit::Scaffold ALIAS ppokit_scaffold)
 target_include_directories(ppokit_scaffold PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/new/include")
 target_compile_features(ppokit_scaffold PUBLIC cxx_std_17)
 target_compile_definitions(ppokit_scaffold PRIVATE ${PPOSTUDIO_PROJECT_DEFINITIONS})
+target_link_libraries(ppokit_scaffold PRIVATE ppokit_engine PPOKit::Schema nlohmann_json::nlohmann_json)
 
 include(new/Templates.cmake)
 
@@ -31,7 +33,7 @@ add_executable(ppokit-codegen codegen/main.cpp)
 target_link_libraries(ppokit-codegen PRIVATE ppokit_engine PPOKit::Schema PPOKit::Artifacts)
 
 add_executable(ppokit-new new/main.cpp)
-target_link_libraries(ppokit-new PRIVATE PPOKit::Scaffold)
+target_link_libraries(ppokit-new PRIVATE PPOKit::Scaffold PPOKit::Schema)
 target_compile_definitions(ppokit-new PRIVATE PPOSTUDIO_VERSION="${PROJECT_VERSION}")
 
 # Decision X-ray: ppokit.xray/1 files (PPOKit/engine/ppokit/view/xray.hpp, header-only + nlohmann_json), the host-side

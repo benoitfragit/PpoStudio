@@ -81,8 +81,6 @@ struct ComputersSeen final
 
     /** @brief Those added here, in their order. */
     std::vector<Computer> Added() const;
-    /** @brief "This computer", "This computer and PC-Salon", "This computer and 2 others": those a training uses. */
-    std::string Summary() const;
 };
 
 /** @brief Reads a line of `computers watch --json`; nothing for another line or another event. */

@@ -26,6 +26,43 @@ enum class StudioIcon
     Redo,
     Remove,
     Library,
+    /** @brief Cards to choose from. */
+    Template,
+    /** @brief A screen that plays. */
+    Watch,
+    Edit,
+    /** @brief The three dots of a menu of rare actions. */
+    More,
+    Settings,
+    Check,
+    Close,
+    Home,
+    /** @brief A globe: the environment. */
+    World,
+    Network,
+    /** @brief A rising curve: the training. */
+    Curve,
+    /** @brief A tick in a circle: the evaluation. */
+    Verdict,
+    Console,
+    /** @brief The chevron of what can be opened, and of what is open. */
+    Folded,
+    Unfolded,
+    /** @brief A chevron that points up: one place earlier in a list; Unfolded is one place later. */
+    Up,
+    Stop,
+    Pause,
+    Save,
+    Copy,
+    /** @brief An arrow that leaves its tray, and one that enters it. */
+    Export,
+    Import,
+    Search,
+    /** @brief The games of the templates: a point and its target, a paddle and its ball, a team, a lamp to remember. */
+    Target,
+    Paddle,
+    Team,
+    Memory,
 };
 
 /**
@@ -64,14 +101,15 @@ bool IconLabelButton(char const* label, StudioIcon icon, char const* tooltip, bo
 float IconLabelButtonWidth(char const* label);
 
 /**
- * @brief Large square tile with a big icon and a caption, as on MFDStudio's start page.
+ * @brief Large tile with a big icon and a caption under it: the choices of the start page.
  * @param label Caption (also the ImGui identifier).
  * @param icon Icon drawn in the tile.
  * @param tooltip Shown when hovered.
- * @param side Side of the tile in pixels.
+ * @param size Size of the tile in pixels.
+ * @param selected True outlines it in the accent: the one chosen among several.
  * @return True when clicked.
  */
-bool IconTile(char const* label, StudioIcon icon, char const* tooltip, float side);
+bool IconTile(char const* label, StudioIcon icon, char const* tooltip, ImVec2 size, bool selected = false);
 
 /** @brief Icon at the cursor, as a line item of the text height, in `color`. */
 void IconText(StudioIcon icon, ImVec4 color);

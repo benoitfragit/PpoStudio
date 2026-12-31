@@ -1,7 +1,7 @@
 # @NAME@
 
 A PPOStudio project created by `ppokit-new @NAME@ --template pong` (or the "Pong" card of
-"New project" in the studio). It teaches **PPO with a discrete action**: a paddle slides
+"From a template" in the studio). It teaches **PPO with a discrete action**: a paddle slides
 along the bottom of a court and returns a ball that bounces on the walls. It already
 trains, and you can watch it play.
 
@@ -79,7 +79,8 @@ Time machine ("Play").
 ## Make it yours
 
 1. Change the game in `task.hpp` (`Reset`, `Step`) and keep `task.json` in step: the layout
-   header `@NAME@_layout.hpp` is generated from it at build time.
+   header `@NAME@_layout.hpp` is generated from it at build time. The agent sees a new
+   observation only once it has an input in `network.json` too, in the actor and in the critic.
 2. A discrete action is a `categorical` group of `task.json` (`"categories": K`) and a
    `categorical_head` in `network.json`; the task receives the number of the choice.
 3. If you add something to see, add it to `world.hpp`, `task.json` "world" and
