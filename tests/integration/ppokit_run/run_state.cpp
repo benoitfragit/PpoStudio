@@ -149,7 +149,10 @@ void RefusedFreshRunKeepsTheFormerRun(fs::path const& root)
     fs::remove(project / "refuse-creation.fixture");
     // An option that the configuration cannot honour.
     SwitchCurriculum(project, false);
-    refused("--until-curriculum", "--until-curriculum requires", "--until-curriculum without a running curriculum");
+    for (std::string const option : {"--until-curriculum", "--curriculum-stage only", "--one-curriculum-stage", "--curriculum-last-stage only",
+             "--curriculum-threshold 0.5", "--curriculum-hostile-zones", "--curriculum-no-hostile-zones", "--curriculum-objective-layout l"})
+        refused(option, option.substr(0, option.find(' ')) + " requires a curriculum that is declared and switched on, or --curriculum FILE",
+            option + " without a running curriculum");
     SwitchCurriculum(project, true);
     // An observer block that cannot be built.
     Json const network = ReadJson(project / "network.json");

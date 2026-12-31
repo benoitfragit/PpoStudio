@@ -485,6 +485,19 @@ void RequireOptionApplies(std::string_view option, unsigned command)
     throw UsageError(std::string(option) + " applies only to " + CommandNames(scope->commands));
 }
 
+/** @brief The first option given that chooses a stage, or changes or ends a curriculum: it needs one that runs. Empty without. */
+std::string CurriculumOption(Options const& options)
+{
+    if (options.untilCurriculum) return "--until-curriculum";
+    if (!options.curriculumStage.empty()) return "--curriculum-stage";
+    if (options.oneCurriculumStage) return "--one-curriculum-stage";
+    if (!options.curriculumLastStage.empty()) return "--curriculum-last-stage";
+    if (options.curriculumThreshold) return "--curriculum-threshold";
+    if (options.curriculumHostileZones) return *options.curriculumHostileZones ? "--curriculum-hostile-zones" : "--curriculum-no-hostile-zones";
+    if (!options.curriculumObjectiveLayout.empty()) return "--curriculum-objective-layout";
+    return {};
+}
+
 Options ParseOptions(int argc, char** argv)
 {
     Options options;
@@ -755,8 +768,7 @@ Options ParseOptions(int argc, char** argv)
             + ": the first and the newest snapshots are always kept");
     if (!std::isfinite(options.stepSeconds) || options.stepSeconds <= 0.0 || options.stepSeconds > 86400.0)
         throw UsageError("--step-seconds must be finite and in (0, 86400]");
-    if (options.noCurriculum && (!options.curriculum.empty() || options.untilCurriculum || options.restartCurriculum
-        || !options.curriculumStage.empty() || options.oneCurriculumStage || !options.curriculumLastStage.empty()))
+    if (options.noCurriculum && (!options.curriculum.empty() || options.restartCurriculum || !CurriculumOption(options).empty()))
         throw UsageError("--no-curriculum cannot be combined with curriculum selection");
     if (options.curriculumThreshold
         && (*options.curriculumThreshold < 0.0 || *options.curriculumThreshold > 1.0))
@@ -2285,8 +2297,9 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         }
         RequireStageEvaluations(plan, *curriculum, setup, options);
     }
-    if (options.untilCurriculum && !curriculum)
-        throw UsageError("--until-curriculum requires a curriculum that is declared and switched on, or --curriculum FILE");
+    // --restart-curriculum is no such choice: it only says what a curriculum that runs does, and the Studio adds it by itself.
+    if (std::string const option = CurriculumOption(options); !curriculum && !option.empty())
+        throw UsageError(option + " requires a curriculum that is declared and switched on, or --curriculum FILE");
     auto absoluteLimit = options.untilUpdate;
     if (!options.untilCurriculum && !absoluteLimit && !options.updates && setup.profile)
         absoluteLimit = setup.profile->maxUpdates;

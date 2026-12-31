@@ -85,6 +85,10 @@ void CurriculumIsOptional(fs::path const& root)
     Check(resumed.code == 0 && Contains(resumed.output, "Resuming from")
             && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 6,
         "a standard run resumes from its checkpoint: " + resumed.output);
+    // The Studio adds this option by itself: it says what to do with a curriculum, not that one has to run.
+    Outcome const restart = Run("train --updates 1 --restart-curriculum --project \"" + project.string() + "\"");
+    Check(restart.code == 0 && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 7,
+        "--restart-curriculum changes nothing without a curriculum: " + restart.output);
     Outcome const untilCurriculum =
         Run("train --until-curriculum --fresh --project \"" + project.string() + "\"");
     Check(untilCurriculum.code != 0 && Contains(untilCurriculum.output, "switched on"),

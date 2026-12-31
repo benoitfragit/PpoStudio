@@ -76,7 +76,11 @@ void OptionsBelongToTheirCommands()
         {"bench --curriculum-stage s", "--curriculum-stage applies only to train, eval and play"},
         {"transfer --from f --updates 5", "--updates applies only to train and bench"},
         {"transfer --from f --suite s", "--suite applies only to eval, play and timeline"},
-        {"train --from f", "--from applies only to transfer"}, {"transfer", "transfer takes --from FILE"}};
+        {"train --from f", "--from applies only to transfer"}, {"transfer", "transfer takes --from FILE"},
+        {"train --no-curriculum --curriculum-stage s", "--no-curriculum cannot be combined with curriculum selection"},
+        {"train --no-curriculum --curriculum-threshold 0.5", "--no-curriculum cannot be combined with curriculum selection"},
+        {"train --no-curriculum --curriculum-no-hostile-zones", "--no-curriculum cannot be combined with curriculum selection"},
+        {"train --no-curriculum --curriculum-objective-layout l", "--no-curriculum cannot be combined with curriculum selection"}};
     for (auto const& [line, reason] : refused)
     {
         Outcome const outcome = Run(line + " --project missing");
