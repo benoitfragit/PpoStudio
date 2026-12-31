@@ -1762,6 +1762,32 @@ void TakesTheTextOfAFieldLeft(HeadlessImGui& imgui, schema::TaskSchema const& ta
         "a list typed then a click elsewhere: the block has it: " + select.parameters.dump());
 }
 
+/** @brief Without a middle button (a laptop), Shift and a drag of the background move the canvas; the blocks stay where they are saved. */
+void MovesTheCanvasWithShift(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    ImVec2 const before = view.NodeCenter("dense_1");
+    std::string const layout = view.Document().LayoutJson();
+    ImVec2 const empty(view.CanvasOrigin().x + 60.F, view.CanvasOrigin().y + 500.F);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+    imgui.Frame(view);
+    Drag(imgui, view, empty, ImVec2(80.F, 40.F));
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+    imgui.Frame(view);
+    ImVec2 const after = view.NodeCenter("dense_1");
+    Check(std::abs(after.x - before.x - 80.F) < 1.5F && std::abs(after.y - before.y - 40.F) < 1.5F,
+        "Shift and a drag of the background move the canvas by " + std::to_string(after.x - before.x) + ", "
+            + std::to_string(after.y - before.y));
+    Check(!view.Dirty() && view.Document().LayoutJson() == layout, "and change nothing of the network");
+
+    // A plain drag on the background still draws the box that selects blocks.
+    ImVec2 const corner(view.CanvasOrigin().x + 2.F, view.CanvasOrigin().y + 2.F);
+    Drag(imgui, view, corner, ImVec2(1200.F, 400.F));
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 0, "a drag without Shift still selects the blocks it covers");
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1826,6 +1852,7 @@ int main()
         KeepsTheSelection(imgui, blue);
         DeletesABlockJustDropped(imgui, blue);
         TakesTheTextOfAFieldLeft(imgui, blue);
+        MovesTheCanvasWithShift(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

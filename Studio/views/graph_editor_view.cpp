@@ -563,6 +563,8 @@ GraphEditorView::GraphEditorView(schema::TaskSchema task, editor::GraphDocument 
     }
     // Ctrl+click on a wire detaches it (then it is removed, see HandleWiring).
     ImNodes::GetIO().LinkDetachWithModifierClick.Modifier = &ImGui::GetIO().KeyCtrl;
+    // Shift and a drag move the canvas as the middle button does: a touchpad has none.
+    ImNodes::GetIO().EmulateThreeButtonMouse.Modifier = &ImGui::GetIO().KeyShift;
     validation_ = document_.Validate(task_);
     // The document as opened is the saved one: nothing is to save until it changes.
     savedGraph_ = document_.GraphJson();
@@ -746,7 +748,7 @@ void GraphEditorView::DrawZoomControls()
     ItemTooltip("Back to 100 %.");
     ImGui::SameLine();
     if (IconButton("zoom-in", StudioIcon::ZoomIn,
-            "Zoom in (mouse wheel up over the canvas). Drag the background with the middle button to move."))
+            "Zoom in (mouse wheel up over the canvas). Shift and a drag, or the middle button, move the canvas."))
     {
         ZoomCanvas(ZoomStep, ImVec2(0.F, 0.F));
     }
