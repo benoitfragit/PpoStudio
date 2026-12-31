@@ -901,6 +901,8 @@ bool AskedTheSame(Json const& result, SweepSpec const& spec, SweepRun const& run
     nlohmann::json asked = result.at("request");
     // A run that also evaluated during training trained the same way: it has its final score too.
     if (!evaluates && asked.is_object()) asked.erase(EvaluatesKey);
+    // Older versions recorded a "seed" among the settings, and trained with the one of "seeds" all the same.
+    if (asked.is_object() && asked.contains(spec.section) && asked[spec.section].is_object()) asked[spec.section].erase("seed");
     return asked == nlohmann::json(RunRequest(spec, run, evaluates));
 }
 

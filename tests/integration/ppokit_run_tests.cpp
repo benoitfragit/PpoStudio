@@ -180,6 +180,7 @@ int main()
         CompletedCurriculaAreScored(root);
         SearchesPlayTheEvaluationsACurriculumWaitsFor(root);
         SearchesTrainTheLastStageToTheirBudget(root);
+        SweepsRecordedWithASeedAreCompleted(root);
         CompletionDuringARehearsal(root);
         ShortRunsCountAsFailed(root);
         SweepsReadTheReachedUpdateOfAnyNetwork(root);

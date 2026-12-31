@@ -1500,6 +1500,34 @@ void SearchesTrainTheLastStageToTheirBudget(fs::path const& root)
         "tune: and so does a candidate: " + searched.output);
 }
 
+/**
+ * @brief A "seed" among the settings of a sweep never changed a run, but older versions recorded it: their finished runs answer
+ *        the spec that no longer has it.
+ */
+void SweepsRecordedWithASeedAreCompleted(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "recorded-seed-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    fs::path const spec = root / "recorded-seed.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1, 2}}, {"suite", "smoke"}, {"rank_by", "mean_return"},
+        {"settings", Json::array({{{"name", "wide"}, {"ppo", {{"clip", 0.3}}}}})}});
+    std::string const sweep = "sweep --spec \"" + spec.string() + "\" --project \"" + project.string() + "\"";
+    Outcome const swept = Run(sweep);
+    fs::path const first = root / "recorded-seed.sweep" / "wide__base__seed1" / "result.json";
+    fs::path const second = root / "recorded-seed.sweep" / "wide__base__seed2" / "result.json";
+    Json recorded = ReadJson(first);
+    recorded["request"]["ppo"]["seed"] = 7;
+    WriteJson(first, recorded);
+    fs::remove(second);
+    Outcome const resumed = Run(sweep + " --resume");
+    Check(swept.code == 0 && resumed.code == 0 && fs::exists(second) && ReadJson(first) == recorded,
+        "sweep: a run recorded with a seed in its settings is kept, and the others are played: " + resumed.output);
+    recorded["request"]["ppo"]["clip"] = 0.1;
+    WriteJson(first, recorded);
+    Outcome const other = Run(sweep + " --resume");
+    Check(other.code == 1 && Contains(other.output, "was run with other"), "sweep: any other value still counts: " + other.output);
+}
+
 namespace {
 
 /** @brief A curriculum whose only stage never promotes, and whose time limit ends the training after one update. */
