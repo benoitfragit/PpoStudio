@@ -348,6 +348,9 @@ private:
             targets_[first + row] = replay_.Reward(batch_[first + row]);
             float const* const next = replay_.Following(batch_[first + row]);
             if (next == nullptr) continue;
+            // A game cut in a state that allows no action: nothing can follow, the step is worth its reward.
+            BindActions(noPreference_.data(), next);
+            if (!distribution_.HasChoice()) continue;
             nextRows_[following] = next;
             nextOf_[following++] = first + row;
         }
