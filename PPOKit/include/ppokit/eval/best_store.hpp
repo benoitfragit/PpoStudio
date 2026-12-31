@@ -154,6 +154,14 @@ std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& che
 std::optional<BestRecord> ReadBest(std::filesystem::path const& checkpoints, std::string const& suite);
 
 /**
+ * @brief Refuses to rank the BEST with `suite` while its files belong to another suite, one that was renamed or ranks no more.
+ * @details OfferBest refuses it too, but only at the first campaign that passes: a training that goes on asks before it starts.
+ * @param candidate The files its campaigns will offer; the BEST files take their extensions.
+ * @throws std::runtime_error naming the suite that keeps the files, and what to do.
+ */
+void RequireFreeBest(std::filesystem::path const& checkpoints, std::string const& suite, BestCandidate const& candidate);
+
+/**
  * @brief Makes the candidate of `update` the BEST of `suite` when `report` passed every gate
  *        and ranks above the current BEST (always when there is none).
  * @param checkpoints The project's checkpoints folder.

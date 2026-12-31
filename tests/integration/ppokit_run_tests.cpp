@@ -199,6 +199,7 @@ int main()
         UpdateLimitWithUntilCurriculum(root);
         OneStageRunSavesTheStagePassed(root);
         BestOfTheProjectForASuiteWithoutOne(root);
+        BestOfAFormerSuiteIsSaidAtTheStart(root);
         RefusedFreshRunKeepsTheFormerRun(root);
         CampaignEndsTraining(root);
         RunState(root);

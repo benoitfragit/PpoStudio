@@ -309,8 +309,8 @@ void RequireFilesFree(std::filesystem::path const& directory, std::string const&
         if (!files || files->suite == suite) continue;
         if (files->policy == policyName || files->training == trainingName)
         {
-            throw std::runtime_error("the BEST files of " + directory.string() + " belong to suite '" + files->suite
-                + "': a project keeps one BEST, so only one suite may declare \"best\"");
+            throw std::runtime_error("the BEST files of " + directory.string() + " belong to suite '" + files->suite + "', and '" + suite
+                + "' ranks the BEST now. A project keeps one BEST: give the suite its former name, or move that folder away");
         }
     }
 }
@@ -552,6 +552,13 @@ std::optional<BestRecord> ReadBest(std::filesystem::path const& checkpoints, std
     }
     artifacts::detail::ScopedPathLock const lock(checkpoints, "BEST publication");
     return ReadSettledBest(checkpoints, suite);
+}
+
+void RequireFreeBest(std::filesystem::path const& checkpoints, std::string const& suite, BestCandidate const& candidate)
+{
+    std::filesystem::path const directory = BestDirectory(checkpoints);
+    if (std::filesystem::is_directory(directory))
+        RequireFilesFree(directory, suite, FixedName(PolicyStem, candidate.policy), FixedName(TrainingStem, candidate.training));
 }
 
 bool OfferBest(std::filesystem::path const& checkpoints, EvaluationSuite const& suite, std::uint64_t update,

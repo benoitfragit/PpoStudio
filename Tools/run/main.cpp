@@ -2195,6 +2195,10 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // turn a requested/default continuation into an implicit fresh run.
     if (!haveCheckpoint && !options.fresh && fs::exists(checkpoints / "generation.json"))
         throw std::runtime_error("published training checkpoint is missing: " + project.LatestCheckpoint().string() + ". Put it back, or start a new training with --fresh");
+    // A run that goes on keeps the BEST it finds; one that starts again archives it.
+    for (eval::EvaluationSuite const& suite : setup.suites)
+        if (resume && suite.everyUpdates != 0 && !suite.best.empty())
+            eval::RequireFreeBest(checkpoints, suite.name, {project.TrainingPolicy(), project.LatestCheckpoint(), {}});
     // From here to the journal nothing of a former run is moved or written: a run that is
     // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
     if (setup.plan.Imitates()) AnnounceImitation(setup, options);

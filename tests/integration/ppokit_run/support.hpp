@@ -191,6 +191,7 @@ void CompletionDuringARehearsal(fs::path const& root);
 
 // run_state.cpp
 void BestOfTheProjectForASuiteWithoutOne(fs::path const& root);
+void BestOfAFormerSuiteIsSaidAtTheStart(fs::path const& root);
 void RefusedFreshRunKeepsTheFormerRun(fs::path const& root);
 void CampaignEndsTraining(fs::path const& root);
 void Evaluations(fs::path const& root);

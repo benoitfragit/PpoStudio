@@ -91,6 +91,52 @@ void BestOfTheProjectForASuiteWithoutOne(fs::path const& root)
 }
 
 /**
+ * @brief A training that goes on with a BEST kept for another suite than the one that ranks it now is refused at
+ *        its start, with the ways out: its first campaign that passes would end it.
+ */
+void BestOfAFormerSuiteIsSaidAtTheStart(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "renamed-suite", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const checkpoints = project / "checkpoints";
+    auto const rename = [&project](std::string const& former, std::string const& next) {
+        fs::remove(project / "eval" / (former + ".json"));
+        WriteSuite(project, next, ">= 0", 1000);
+    };
+    auto const updates = [&checkpoints] { return ppokit::artifacts::ReadArtifactHeader(checkpoints / "latest.ppokit").updates; };
+    WriteSuite(project, "validation", ">= 0", 1000);
+    Outcome const former = Run("train --updates 1 --fresh" + at);
+    Check(former.code == 0 && fs::exists(checkpoints / "best" / "validation.json"), "the former suite has a BEST: " + former.output);
+    std::map<std::string, std::string> const before = Fingerprint(checkpoints);
+
+    rename("validation", "final");
+    Outcome const refused = Run("train --updates 2" + at);
+    Check(refused.code == 1 && Contains(refused.output, "belong to suite 'validation', and 'final' ranks the BEST now")
+            && Contains(refused.output, "give the suite its former name, or move that folder away")
+            && Fingerprint(checkpoints) == before,
+        "the suite that keeps the BEST is said before anything is trained: " + refused.output);
+    // The ways out the message gives.
+    rename("final", "validation");
+    Outcome const renamed = Run("train --updates 1" + at);
+    Check(renamed.code == 0 && updates() == 2, "the suite with its former name goes on: " + renamed.output);
+    rename("validation", "final");
+    fs::rename(checkpoints / "best", project / "former-best");
+    Outcome const moved = Run("train --updates 1" + at);
+    Check(moved.code == 0 && updates() == 3 && fs::exists(checkpoints / "best" / "final.json"),
+        "once the former BEST is moved away the new suite keeps its own: " + moved.output);
+    // A suite that ranks nothing leaves the BEST as it is; a run that starts again archives it.
+    fs::remove(project / "eval" / "final.json");
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    Outcome const unranked = Run("train --updates 1" + at);
+    Check(unranked.code == 0 && updates() == 4 && fs::exists(checkpoints / "best" / "final.json"),
+        "without a suite that ranks the BEST the training goes on: " + unranked.output);
+    rename("smoke", "third");
+    Outcome const fresh = Run("train --updates 1 --fresh" + at);
+    Check(fresh.code == 0 && updates() == 1 && fs::exists(checkpoints / "best" / "third.json"),
+        "a run that starts again archives the former BEST: " + fresh.output);
+}
+
+/**
  * @brief A fresh run that is refused leaves the former run where it was: checkpoint, policy,
  *        BEST, journal and manifest, byte for byte, and no archive. Only a fresh run that
  *        starts archives the former one.
