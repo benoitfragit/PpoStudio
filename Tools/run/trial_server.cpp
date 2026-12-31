@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -24,6 +26,49 @@ namespace {
 namespace fs = std::filesystem;
 using distributed::Bytes;
 
+/** @brief What this program says, from any thread; and, every second, that it runs. */
+class Voice final
+{
+public:
+    explicit Voice(distributed::ProgramMessages& messages) : messages_(messages), living_([this] { SayWorking(); }) {}
+    ~Voice()
+    {
+        {
+            std::lock_guard<std::mutex> const lock(mutex_);
+            over_ = true;
+        }
+        changed_.notify_all();
+        living_.join();
+    }
+    Voice(Voice const&) = delete;
+    Voice& operator=(Voice const&) = delete;
+
+    void Send(TrialMessage const& message)
+    {
+        std::lock_guard<std::mutex> const lock(sending_);
+        messages_.Send(Encode(message));
+    }
+
+private:
+    void SayWorking() noexcept
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!changed_.wait_for(lock, std::chrono::seconds(1), [this] { return over_; }))
+        {
+            try { Send({TrialMessageKind::Working, 0, {}}); }
+            catch (std::exception const&) {} // The main program may be gone: the loop that reads its messages sees it too.
+        }
+    }
+
+    distributed::ProgramMessages& messages_;
+    std::mutex sending_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool over_ = false;
+    /** @brief Last: it uses what is above. */
+    std::thread living_;
+};
+
 class TrialServer final
 {
 public:
@@ -31,8 +76,8 @@ public:
      * @param offered The folder that the main program offered.
      * @param project The project in it, which may be that folder itself.
      */
-    TrialServer(fs::path const& offered, fs::path project, TrialProgram program, distributed::ProgramMessages& messages)
-        : project_(std::move(project)), program_(std::move(program)), folder_(fs::current_path() / "trials"), known_(offered), messages_(messages)
+    TrialServer(fs::path const& offered, fs::path project, TrialProgram program, Voice& voice)
+        : project_(std::move(project)), program_(std::move(program)), folder_(fs::current_path() / "trials"), known_(offered), voice_(voice)
     {
         program_.stopping = &stopping_;
         // What a program that was killed left.
@@ -96,14 +141,14 @@ private:
             {
                 editor::TuneSeedScore const score = ExecuteTrial(program_, project_, trial.order, trial.folder);
                 distributed::FolderSender sender(trial.folder, known_);
-                Send({TrialMessageKind::Done, number, ScoreContents(score)});
-                while (std::optional<Bytes> part = sender.Next()) Send({TrialMessageKind::Folder, number, std::move(*part)});
+                voice_.Send({TrialMessageKind::Done, number, ScoreContents(score)});
+                while (std::optional<Bytes> part = sender.Next()) voice_.Send({TrialMessageKind::Folder, number, std::move(*part)});
             }
             catch (std::exception const& error)
             {
                 std::string const reason = error.what();
                 // The main program may be gone: the loop that reads its messages sees it too.
-                try { Send({TrialMessageKind::Failed, number, Bytes(reason.begin(), reason.end())}); }
+                try { voice_.Send({TrialMessageKind::Failed, number, Bytes(reason.begin(), reason.end())}); }
                 catch (std::exception const&) {}
             }
             std::error_code ignored;
@@ -112,18 +157,11 @@ private:
         });
     }
 
-    void Send(TrialMessage const& message)
-    {
-        std::lock_guard<std::mutex> const lock(sending_);
-        messages_.Send(Encode(message));
-    }
-
     fs::path project_;
     TrialProgram program_;
     fs::path folder_;
     distributed::KnownFiles known_;
-    distributed::ProgramMessages& messages_;
-    std::mutex sending_;
+    Voice& voice_;
     std::atomic<bool> stopping_{false};
     std::map<std::uint64_t, Trial> trials_;
 };
@@ -134,6 +172,8 @@ int ServeTrials(int argc, char** argv)
 {
     // First of all: what is printed from here on is no message.
     distributed::ProgramMessages messages;
+    // Before the files of the project are read, which may take long.
+    Voice voice(messages);
     fs::path project;
     std::size_t threads = 1;
     for (int index = 2; index + 1 < argc; index += 2)
@@ -146,7 +186,7 @@ int ServeTrials(int argc, char** argv)
     if (project.empty()) throw ToolUsageError("serve-trial requires --project DIR");
     // "<offered>/Game" beside its companions, "<offered>/" alone.
     fs::path const offered = project.parent_path();
-    TrialServer server(offered, project.filename().empty() ? offered : project, {SelfPath(argv[0]), threads, nullptr}, messages);
+    TrialServer server(offered, project.filename().empty() ? offered : project, {SelfPath(argv[0]), threads, nullptr}, voice);
     while (std::optional<Bytes> const message = messages.Receive()) server.Take(ReadTrialMessage(*message));
     return 0;
 }

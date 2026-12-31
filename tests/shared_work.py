@@ -161,6 +161,47 @@ def copy_example(folder, name):
     return project
 
 
+def programs(home):
+    """The processes of serve-trial whose files are in `home`."""
+    found = []
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            command = (process / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"serve-trial" in command and any(str(home).encode() in word for word in command):
+            found.append(int(process.name))
+    return found
+
+
+def a_program_that_hangs(shared, folder, project):
+    """Its computer answers and it says nothing: its trials start again elsewhere. One that only takes long is left alone."""
+    for name in ("alone", "hangs"):
+        (folder / (name + ".json")).write_text(json.dumps({"schema": "ppokit.sweep/1", "updates": 1500, "seeds": [1, 2, 3, 4, 5], "suite": "many",
+                                                           "rank_by": "win.rate", "settings": [{"name": "current"}]}))
+    shared.run("sweep", "--project", project, "--spec", folder / "alone.json", "--parallel", "4")
+    log = folder / "hangs.log"
+    with open(log, "w", encoding="utf-8") as output:
+        sweep = subprocess.Popen([runner, "sweep", "--project", project, "--spec", folder / "hangs.json", "--computers"],
+                                 env=dict(shared.environment, PPOKIT_COMPUTERS_SILENCE="2"), stdout=output, stderr=subprocess.STDOUT)
+    try:
+        await_that(lambda: "on PC-Salon" in log.read_text(encoding="utf-8"), "PC-Salon has a trial")
+        for program in programs(folder / "PC-Salon"):
+            os.kill(program, signal.SIGSTOP)
+        code = sweep.wait(timeout=90)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("the sweep waits for a program that hangs:\n" + log.read_text(encoding="utf-8")) from None
+    finally:
+        sweep.kill()
+        sweep.wait()
+    text = log.read_text(encoding="utf-8")
+    check(code == 0 and "PC-Salon carries out no other trial" in text and "it has said nothing for 2 s" in text, text)
+    check("PC-Bureau carries out no other trial" not in text and "on PC-Bureau" in text, "a trial longer than that is no silence:\n" + text)
+    expected, given = results(folder / "alone.sweep"), results(folder / "hangs.sweep")
+    check(expected == given and len(given) == 5, "the trials given back give the same results")
+    await_that(lambda: not programs(folder / "PC-Salon"), "a program that hangs is ended")
+
+
 def trials(shared, folder):
     here, elsewhere = copy_example(folder, "here"), copy_example(folder, "elsewhere")
     spec = {"schema": "ppokit.sweep/1", "updates": 6, "seeds": [1, 2, 3], "suite": "many", "rank_by": "win.rate",
@@ -196,6 +237,7 @@ def trials(shared, folder):
         stopped.send_signal(signal.SIGINT)
         check(stopped.wait(timeout=30) == -signal.SIGINT, "Ctrl+C ends a sweep")
         check(not list((folder / "temporary").iterdir()), "a sweep that was stopped leaves its copy of the project")
+        a_program_that_hangs(shared, folder, here)
 
     search = ("--budget-updates", "9", "--seeds", "2", "--suite", "many", "--rank-by", "win.rate")
     tune = subprocess.Popen([runner, "tune", "--project", here, *search, "--parallel", "2"], env=shared.environment,

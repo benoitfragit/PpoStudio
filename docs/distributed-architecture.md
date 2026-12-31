@@ -90,7 +90,8 @@ at once, when every SHA-256 is right. The files are those of a local trial, but 
 computer carries out as many trials at once as the threads it lends hold; the ranking is made here and does not know who did what.
 
 **When something fails.** The work of a computer that goes away is given to the others. So are the seeds of one that says it cannot play them, and it
-gets no more of this evaluation. A trial that a computer could not carry out is done by this one, and the other gets no more trials after two such
+gets no more of this evaluation. `serve-trial` says every second that it runs: after 60 seconds without a word, though its computer answers, its trials
+are given to the others too. A trial that a computer could not carry out is done by this one, and the other gets no more trials after two such
 failures in a row. If the game or the settings are to blame, this computer thus ends up with the work and gives its usual message.
 
 ## Training one model

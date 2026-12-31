@@ -164,6 +164,7 @@ void MessagesTravelExactly()
     distributed::Bytes const message = tools::Encode({tools::TrialMessageKind::Folder, 0x0102030405060708ULL, {1, 2, 3}});
     tools::TrialMessage const opened = tools::ReadTrialMessage(message);
     Check(opened.kind == tools::TrialMessageKind::Folder && opened.trial == 0x0102030405060708ULL && opened.contents == distributed::Bytes{1, 2, 3}, "a message names its trial");
+    Check(tools::ReadTrialMessage(tools::Encode({tools::TrialMessageKind::Working, 0, {}})).kind == tools::TrialMessageKind::Working, "a program says that it runs");
     for (std::size_t size = 0; size < message.size() - 3; ++size)
         Check(Refused([&] { tools::ReadTrialMessage(distributed::Bytes(message.begin(), message.begin() + static_cast<std::ptrdiff_t>(size))); }), "a header cut short is refused");
     for (std::size_t const field : {std::size_t{0}, std::size_t{4}, std::size_t{5}})

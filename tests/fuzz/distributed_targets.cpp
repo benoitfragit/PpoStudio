@@ -371,7 +371,8 @@ std::vector<std::string> Trials()
     score.score = 0.5;
     score.stoppedAt = 3;
     return {TextOf(tools::Encode({tools::TrialMessageKind::Order, 1, tools::OrderContents(order)})),
-        TextOf(tools::Encode({tools::TrialMessageKind::Done, 1, tools::ScoreContents(score)}))};
+        TextOf(tools::Encode({tools::TrialMessageKind::Done, 1, tools::ScoreContents(score)})),
+        TextOf(tools::Encode({tools::TrialMessageKind::Working, 0, {}}))};
 }
 
 /** @brief Nothing but the two folders is in `root`: no file that arrives leaves its own, and none is left half written. */
