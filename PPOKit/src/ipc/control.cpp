@@ -219,8 +219,10 @@ struct Supervisor::Impl
 {
     Socket socket;
     Session session{};
-    std::uint16_t peer = 0;
-    std::uint64_t sequence = 0, lastStatus = 0;
+    /** @brief Shared with the thread of KeepAlive(); the rest belongs to the thread that calls Tick(). */
+    std::atomic<std::uint16_t> peer{0};
+    std::atomic<std::uint64_t> sequence{0};
+    std::uint64_t lastStatus = 0;
     State state = State::Starting;
     std::string error;
     bool stop = false, accepted = false, deadlineReported = false;
@@ -230,6 +232,10 @@ struct Supervisor::Impl
     std::optional<CommandResult> result;
     std::uint64_t resultCorrelation = 0;
     Clock::time_point seen{}, sent{}, issued{};
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool done = false;
+    std::thread life;
 
     Impl()
     {
@@ -237,6 +243,24 @@ struct Supervisor::Impl
         std::uniform_int_distribution<unsigned> byte(0, 255);
         for (auto &value : session)
             value = static_cast<std::uint8_t>(byte(random));
+    }
+    ~Impl()
+    {
+        if (!life.joinable())
+            return;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            done = true;
+        }
+        wake.notify_all();
+        life.join();
+    }
+    /** @brief The thread of KeepAlive(). */
+    void Live()
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        while (!wake.wait_for(lock, Heartbeat, [this] { return done; }))
+            socket.Send(peer, session, {Type::Heartbeat, ++sequence, 0, {}});
     }
     bool Queue(Type type, Command command, std::string payload)
     {
@@ -364,6 +388,11 @@ void Supervisor::Tick()
             s.socket.Send(s.peer, s.session, {Type::Heartbeat, ++s.sequence, 0, {}});
         s.sent = now;
     }
+}
+void Supervisor::KeepAlive()
+{
+    if (!impl_->life.joinable())
+        impl_->life = std::thread(&Impl::Live, impl_.get());
 }
 bool Supervisor::Request(Command command)
 {

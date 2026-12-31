@@ -10,6 +10,7 @@
 #include <chrono>
 #include <future>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 
@@ -201,6 +202,32 @@ void CheckReconnectDuringStates()
     Await(host, [&] { return host.Connected() && host.LastState() == ipc::State::Saving; });
     worker.Finish();
 }
+
+/** @brief A supervisor that nobody ticks (its window is blocked) keeps a run paused; once it is gone, the run goes on. */
+void CheckPauseWithoutTicks()
+{
+    auto host = std::make_unique<ipc::Supervisor>();
+    host->KeepAlive();
+    ipc::Worker worker(host->Endpoint(), false);
+    std::future<bool> continuation;
+    // Destroyed before the future, which waits for the run: a check that fails must not wait for ever.
+    struct Release
+    {
+        std::unique_ptr<ipc::Supervisor> &host;
+        ~Release() { host.reset(); }
+    } const release{host};
+    Await(*host, [&] { return host->Connected(); });
+    Check(host->Request(ipc::Command::Pause), "pause request was refused");
+    Await(*host, [&] { return CommandIs(*host, ipc::Command::Pause, ipc::CommandState::Received); });
+    continuation = std::async(std::launch::async, [&] { return worker.Continue(); });
+    Await(*host, [&] { return CommandIs(*host, ipc::Command::Pause, ipc::CommandState::Applied); });
+    Check(continuation.wait_for(5s) == std::future_status::timeout, "a paused run went on while its supervisor lived");
+    Await(*host, [&] { return host->Connected() && host->LastState() == ipc::State::Paused; });
+    host.reset();
+    Check(continuation.wait_for(5s) == std::future_status::ready && continuation.get(),
+        "a destroyed supervisor left the run paused");
+    worker.Finish();
+}
 void CheckTerminalError()
 {
     ipc::Supervisor supervisor;
@@ -222,6 +249,7 @@ int main()
         CheckIndeterminateAndLateAnswer();
         CheckWatchedEnvironment();
         CheckReconnectDuringStates();
+        CheckPauseWithoutTicks();
         CheckTerminalError();
     }
     catch (std::exception const &error)

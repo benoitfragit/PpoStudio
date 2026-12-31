@@ -92,6 +92,17 @@ std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
     return components;
 }
 
+/**
+ * @brief The session of a program the studio starts or joins. Its signs of life do not wait for a frame: a window minimised,
+ *        held by its title bar or behind a file dialog draws none, and a paused training must stay paused.
+ */
+std::unique_ptr<ipc::Supervisor> NewSession()
+{
+    auto session = std::make_unique<ipc::Supervisor>();
+    session->KeepAlive();
+    return session;
+}
+
 /** @brief The text of a task.json as JSON, without the weights of its rewards, its order kept (it is that of the values); discarded when it does not read. */
 nlohmann::ordered_json WithoutRewardWeights(std::string const& task)
 {
@@ -1266,7 +1277,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         std::unique_ptr<ipc::Supervisor> session;
         if (program.stem() == "ppokit-run" || project_.controlProtocol == "udp/1")
         {
-            session = std::make_unique<ipc::Supervisor>();
+            session = NewSession();
             launchArguments.insert(launchArguments.end(), {"--control", session->Endpoint()});
         }
         process_.Start(program, launchArguments, project_.root);
@@ -1400,7 +1411,7 @@ bool ProjectWindow::LaunchTimeline(std::string const& suite)
     {
         std::vector<std::string> arguments = TimelineArguments(project_.root, suite);
         std::string const publicCommand = editor::QuoteCommandLine(program, arguments);
-        std::unique_ptr<ipc::Supervisor> session = std::make_unique<ipc::Supervisor>();
+        std::unique_ptr<ipc::Supervisor> session = NewSession();
         arguments.insert(arguments.end(), {"--control", session->Endpoint()});
         process_.Start(program, arguments, project_.root);
         control_ = std::move(session);
@@ -2673,7 +2684,7 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
                 Report(MissingProgramText("ppokit-viewer"), true);
                 return;
             }
-            auto session = std::make_unique<ipc::Supervisor>();
+            auto session = NewSession();
             std::vector<std::string> arguments{"--view", observer.component.library->Path().u8string(), "--port",
                 std::to_string(*port), "--control", session->Endpoint()};
             // A training is watched beside its curves; Play and "Open viewer" have a window of their own.
@@ -4807,7 +4818,7 @@ bool ProjectWindow::StartReplayViewer(ReplayRequest const& request)
         std::vector<std::string> arguments = {"--view", library.u8string()};
         std::vector<std::string> const replays = ViewerReplayArguments(request);
         arguments.insert(arguments.end(), replays.begin(), replays.end());
-        std::unique_ptr<ipc::Supervisor> session = std::make_unique<ipc::Supervisor>();
+        std::unique_ptr<ipc::Supervisor> session = NewSession();
         arguments.insert(arguments.end(), {"--control", session->Endpoint()});
         viewer_.Start(viewer, arguments, project_.root);
         replayViewerWatched_ = true;
@@ -4857,7 +4868,7 @@ void ProjectWindow::ConnectTerminalRun()
 {
     try
     {
-        control_ = std::make_unique<ipc::Supervisor>();
+        control_ = NewSession();
         dashboard_->SetSupervisor(control_.get());
     }
     catch (std::exception const& error)
