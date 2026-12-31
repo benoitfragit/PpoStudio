@@ -5,6 +5,7 @@
  */
 #include "scenario_view.hpp"
 #include "open_file.hpp"
+#include "page_keys.hpp"
 #include "settings_form.hpp"
 #include "studio_theme.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
@@ -786,14 +787,14 @@ void ScenarioView::DrawEnvironment()
         std::optional<std::size_t> const action = ViewHeader("Environment",
             "What the simulation does in each episode. The environment checks every value before it is saved.",
             {{"Revert", "Drop the unsaved changes and read the file again.", savable},
-                {"Save", "Have the environment validate the values, then write the file. They apply at the next launch.",
+                {"Save", "Have the environment validate the values, then write the file (Ctrl+S). They apply at the next launch.",
                     savable, true}},
             note.empty() ? nullptr : note.c_str());
         if (action == std::optional<std::size_t>(0))
         {
             Revert();
         }
-        else if (action == std::optional<std::size_t>(1))
+        else if (action == std::optional<std::size_t>(1) || (SavePressed() && savable))
         {
             SaveScenario();
         }
@@ -968,14 +969,14 @@ void ScenarioView::DrawCurriculumHeader()
     }
     std::optional<std::size_t> const action = ViewHeader(title, purpose,
         {{"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && changed},
-            {"Save", "Check the values, then write the curriculum file. They apply at the next Train.",
+            {"Save", "Check the values, then write the curriculum file (Ctrl+S). They apply at the next Train.",
                 editingAllowed_ && changed, true}},
         changed ? "Unsaved changes" : nullptr);
     if (action == std::optional<std::size_t>(0))
     {
         RevertExternal();
     }
-    else if (action == std::optional<std::size_t>(1))
+    else if (action == std::optional<std::size_t>(1) || (SavePressed() && editingAllowed_ && changed))
     {
         SaveExternal();
     }

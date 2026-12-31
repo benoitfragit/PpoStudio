@@ -4617,6 +4617,34 @@ void ClosingTakesTheValueBeingTyped(std::filesystem::path const& into)
         "and Save writes it: " + ReadText(folder / "network.json"));
 }
 
+/** @brief Ctrl+S on the Curriculum page saves as its Save button does, also while a field has the cursor. */
+void ControlSSavesTheCurriculum(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    std::filesystem::path const file = folder / "curriculum.json";
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    Frame(window);
+    Check(window.Scenario().SetExternalScalar("/stages/0/promotion/window", std::uint64_t{40}) && window.Unsaved(), "a value is changed");
+    Press(window, ImGuiKey_S, true);
+    Check(!window.Unsaved() && ReadOrderedJson(file)["stages"][0]["promotion"]["window"] == 40U,
+        "Ctrl+S writes it: " + window.Scenario().Status());
+
+    ImVec2 const threshold = FirstTextField(window);
+    Check(threshold.x > 0.F, "the share of episodes to succeed is a field of the page");
+    Retype(window, threshold, "95");
+    Check(window.Unsaved(), "it is being typed");
+    Press(window, ImGuiKey_S, true);
+    Check(!window.Unsaved() && std::fabs(ReadOrderedJson(file)["stages"][0]["promotion"]["threshold"].get<double>() - 0.95) < 1e-12,
+        "Ctrl+S in the field takes what is typed and writes it: " + ReadOrderedJson(file)["stages"][0]["promotion"].dump());
+
+    window.Scenario().SetEditingAllowed(false);
+    auto const written = ReadText(file);
+    Press(window, ImGuiKey_S, true);
+    Check(ReadText(file) == written, "nothing is written while a program runs");
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -4712,6 +4740,7 @@ int Run()
     BrokenNetworkIsNeverSavedByALaunch(root / "broken_network");
     LeavingAsksAboutTheNetwork(root / "leaving");
     ClosingTakesTheValueBeingTyped(root / "closing_while_typing");
+    ControlSSavesTheCurriculum(root / "control_s");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif
