@@ -4803,6 +4803,32 @@ void NamesTheUnsavedCurriculum(std::filesystem::path const& folder)
     Check(Occurrences(menu, "Unsaved changes.") == 1, "one page of the menu entry has unsaved changes, not two: " + menu);
 }
 
+/** @brief "Check environment" plays the library of the project: before it is built the button says so and starts nothing. */
+void NoCheckBeforeTheBuild(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto project = schema::LoadProject(folder);
+    project.environmentLibrary = "never_built_environment";
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Task);
+    Frame(window);
+    Frame(window);
+    ImVec2 const check = studio::ViewActionCenter(0);
+    ImGui::GetIO().AddMousePosEvent(check.x, check.y);
+    std::string text;
+    bool told = false;
+    for (int frame = 0; frame < 60 && !told; ++frame)
+    {
+        Frame(window, &text);
+        told = text.find(studio::ProjectWindow::NotBuiltTooltip) != std::string::npos;
+    }
+    Check(told && text.find("Check environment") != std::string::npos, "hovering Check environment says that the project is not built: " + text);
+    Click(window, check);
+    Frame(window, &text);
+    Check(text.find("Checking environment") == std::string::npos && text.find("[ Stop ]") == std::string::npos, "and a click starts nothing: " + text);
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -4902,6 +4928,7 @@ int Run()
     EscapeCancelsAndEnterAnswers(root / "escape_and_enter");
     TypingMovesNothing(root / "typing_moves_nothing");
     NamesTheUnsavedCurriculum(root / "unsaved_curriculum");
+    NoCheckBeforeTheBuild(root / "check_before_build");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

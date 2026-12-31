@@ -3853,7 +3853,8 @@ void ProjectWindow::DrawTask()
 {
     if (BeginViewColumn("task"))
     {
-        TaskAction const action = DrawTaskHeader(TrainsWithRunner(), environmentCheck_.Running(), environmentCheck_.Report());
+        TaskAction const action = DrawTaskHeader(TrainsWithRunner(), environmentCheck_.Running(), environmentCheck_.Report(),
+            notBuilt_ ? NotBuiltTooltip : nullptr);
         if (action == TaskAction::Check)
         {
             environmentCheck_.Start(schema::FindProgram(project_, schema::ProjectCommand::Train, programs_),
