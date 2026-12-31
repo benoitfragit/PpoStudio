@@ -789,6 +789,18 @@ private:
             kernels::Active().rectifyGradient(&preActivation_[first], outputGradient + first, last - first, &delta_[first]);
             return;
         }
+        if (activation_ == Activation::Tanh)
+        {
+            // ActivationSlope written out: without a choice for each value, the compiler takes several at once.
+            float const* const gradient = outputGradient + first;
+            float const* const output = &output_[first];
+            float* const delta = &delta_[first];
+            for (std::size_t index = 0; index < last - first; ++index)
+            {
+                delta[index] = gradient[index] * (1.F - output[index] * output[index]);
+            }
+            return;
+        }
         for (std::size_t index = first; index < last; ++index)
         {
             delta_[index] = outputGradient[index] * ActivationSlope(activation_, preActivation_[index], output_[index]);
