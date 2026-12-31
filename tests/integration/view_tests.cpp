@@ -77,6 +77,7 @@ void Frames()
     float const rewards[4] = {0.5F, -1.F, 0.25F, 2.F};
     float const* const values[2] = {pose, rewards};
     std::size_t const size = writer.Write(9, 2, values);
+    Check(size == view::FrameWriter::SizeOf({{"pose", 3}, {"rewards", 2}}, 2), "the size of a frame is known before it is written");
     std::optional<view::Frame> const frame = view::ReadFrame(writer.Data(), size);
     Check(frame && frame->sequence == 9 && frame->agents == 2 && frame->ports.size() == 2, "a frame reads back");
     Check(frame && frame->Value("pose", 1, 2) == 6.F && frame->Value("rewards", 0, 1) == -1.F,

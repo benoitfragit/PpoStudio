@@ -229,6 +229,7 @@ int main()
         SeveralEnvironmentsFailure(root);
         SeveralEnvironmentsCurriculum(root);
         SeveralEnvironmentsObservers(root);
+        WorldTooLargeForTheLiveView(root);
         SeveralEnvironmentsTakeTurns(root);
         SeveralEnvironmentsStop(root);
 #ifndef _WIN32

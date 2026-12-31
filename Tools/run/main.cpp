@@ -149,10 +149,12 @@
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/ipc/control.hpp"
+#include "ppokit/live/datagram.hpp"
 #include "ppokit/network/network_library.hpp"
 #include "ppokit/runtime/history.hpp"
 #include "ppokit/runtime/potential_shaping.hpp"
 #include "ppokit/runtime/observers.hpp"
+#include "ppokit/view/frames.hpp"
 #include "ppokit/view/replay.hpp"
 #include "ppokit/view/xray.hpp"
 #include "ppokit/runtime/curriculum.hpp"
@@ -1771,6 +1773,33 @@ void RequireCollectionApart(RunSetup const& setup)
         + setup.network->Path().filename().string() + " does not play its environments apart: build it with this PPOStudio, or remove the key");
 }
 
+/** @brief Whether an observer is the project's Visualiseur: it sends what it reads to a "port". */
+bool SendsFrames(schema::ObserverSpec const& observer)
+{
+    auto const config = nlohmann::json::parse(observer.config, nullptr, false);
+    return config.is_object() && config.contains("port");
+}
+
+/**
+ * @brief Says that the live view will show nothing of this project: a frame of its world is larger
+ *        than a datagram, so none is sent. A replay takes it.
+ */
+void AnnounceLiveView(RunSetup const& setup)
+{
+    for (schema::ObserverSpec const& observer : setup.graphs.observers)
+    {
+        if (!SendsFrames(observer)) continue;
+        std::vector<view::FramePort> ports;
+        for (schema::ObservedInput const& input : observer.inputs)
+            ports.push_back({input.port, static_cast<std::uint32_t>(input.size)});
+        std::size_t const bytes = view::FrameWriter::SizeOf(ports, setup.environment->Info().agentCapacity);
+        if (bytes <= live::MaximumDatagram) continue;
+        std::cout << "The live view cannot show this world (" << bytes << " bytes per frame, " << live::MaximumDatagram
+                  << " at most): record a replay." << std::endl;
+        return;
+    }
+}
+
 /** @brief Says how many threads play the environments of a training apart from its learner. */
 void AnnounceApart(std::size_t environments, std::size_t threads)
 {
@@ -1982,8 +2011,7 @@ fs::path VisualiserLibrary(RunSetup const& setup)
 {
     for (schema::ObserverSpec const& observer : setup.graphs.observers)
     {
-        auto const config = nlohmann::json::parse(observer.config, nullptr, false);
-        if (observer.component.library && config.is_object() && config.contains("port")) return observer.component.library->Path();
+        if (observer.component.library && SendsFrames(observer)) return observer.component.library->Path();
     }
     return {};
 }
@@ -2479,6 +2507,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
         if (stepped) AnnounceCollection(setup, *stepped);
         else AnnounceApart(environments.Count(), merged->Threads());
+        AnnounceLiveView(setup);
     }
     if (curriculum)
         std::cout << "Curriculum stage " << curriculum->Stage() + 1 << "/" << curriculum->Stages()
@@ -3103,6 +3132,7 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     (void)EffectiveWeights(environment, setup.task.rewards.size(), selected.weights);
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
+    AnnounceLiveView(setup);
     StepSignals signals(setup.environment->Info(), setup.task);
     ProcessControl playing(control);
     double returnSum = 0.0;

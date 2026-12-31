@@ -74,8 +74,8 @@ add_executable(PPOKitRunTests integration/ppokit_run_tests.cpp
     integration/ppokit_run/signals.cpp integration/ppokit_run/support.cpp)
 # PPOKit::Editor: the refusals of ppokit-run are read as the Studio reads them (editor/program_failure.hpp).
 target_link_libraries(PPOKitRunTests PRIVATE PPOKit::Live PPOKit::Editor nlohmann_json::nlohmann_json)
-add_dependencies(PPOKitRunTests ppokit-run ppokit-artifact reach_test_environment reach_serial_environment ppokit_graph_network
-    ppokit_test_components team_line_environment team_line_graph_environment team_line_network
+add_dependencies(PPOKitRunTests ppokit-run ppokit-artifact reach_test_environment reach_serial_environment reach_wide_environment
+    ppokit_graph_network ppokit_test_components ppokit_test_view team_line_environment team_line_graph_environment team_line_network
     team_line_world_environment team_line_native_world_environment pong_world_test_environment
     recording_network recording_batch_network)
 target_compile_definitions(PPOKitRunTests PRIVATE
@@ -85,6 +85,7 @@ target_compile_definitions(PPOKitRunTests PRIVATE
     PPOKIT_REACH_DIR="${_ppokit_reach}"
     PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>"
     PPOKIT_REACH_SERIAL_ENVIRONMENT="$<TARGET_FILE:reach_serial_environment>"
+    PPOKIT_REACH_WIDE_ENVIRONMENT="$<TARGET_FILE:reach_wide_environment>"
     PPOKIT_REACH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
     PPOKIT_RECORDING_NETWORK="$<TARGET_FILE:recording_network>"
     PPOKIT_RECORDING_BATCH_NETWORK="$<TARGET_FILE:recording_batch_network>"
@@ -96,7 +97,8 @@ target_compile_definitions(PPOKitRunTests PRIVATE
     PPOKIT_TEAM_LINE_NATIVE_WORLD_ENVIRONMENT="$<TARGET_FILE:team_line_native_world_environment>"
     PPOKIT_PONG_DIR="${_ppokit_pong_plain}"
     PPOKIT_PONG_WORLD_ENVIRONMENT="$<TARGET_FILE:pong_world_test_environment>"
-    PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
+    PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>"
+    PPOKIT_TEST_VIEW="$<TARGET_FILE:ppokit_test_view>")
 add_test(NAME PPOKitRunTests COMMAND PPOKitRunTests)
 
 add_executable(PPOKitRewardProbeTests integration/reward_probe_tests.cpp)

@@ -219,6 +219,7 @@ void ResumesDrawNewEpisodes(fs::path const& root);
 void SeveralEnvironmentsFailure(fs::path const& root);
 void SeveralEnvironmentsCurriculum(fs::path const& root);
 void SeveralEnvironmentsObservers(fs::path const& root);
+void WorldTooLargeForTheLiveView(fs::path const& root);
 void SeveralEnvironmentsTakeTurns(fs::path const& root);
 void SeveralEnvironmentsStop(fs::path const& root);
 void TeamOnSeveralEnvironments(fs::path const& root);

@@ -11,7 +11,8 @@
  *        Its objects share nothing, so they may step in parallel; built with
  *        PPOKIT_TEST_SERIAL_INSTANCES it does not say so (reach_serial_environment), for the
  *        tests of environments that must take turns. Built that way it has no teacher either, as a
- *        library made before there were any.
+ *        library made before there were any. Built with PPOKIT_TEST_WIDE_WORLD (reach_wide_environment)
+ *        its world also has a terrain, too large for a frame of the live view.
  */
 #include "task.hpp"
 
@@ -38,8 +39,12 @@ namespace {
 using reach_example::ReachTask;
 using Layout = reach_example::Layout;
 
-/** @brief World of task.json: agent x, y and target x, y, recovered from the observation. */
+/** @brief World of task.json: agent x, y and target x, y, recovered from the observation (then a terrain of zeros). */
+#if defined(PPOKIT_TEST_WIDE_WORLD)
+constexpr std::size_t WorldSize = 4 + 16000;
+#else
 constexpr std::size_t WorldSize = 4;
+#endif
 constexpr std::size_t Channels = Layout::Reward::Count;
 /**
  * @brief Factor of the reward channels from the step of unbounded-step.fixture on: rewards
@@ -318,8 +323,7 @@ private:
         {
             return;
         }
-        world[0] = 0.F;
-        world[1] = 0.F;
+        std::fill(world, world + WorldSize, 0.F);
         world[2] = observation[0];
         world[3] = observation[1];
     }

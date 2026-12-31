@@ -511,6 +511,48 @@ void SeveralEnvironmentsObservers(fs::path const& root)
 }
 
 /**
+ * @brief A world too large for a frame of the live view is never seen there: a training and a play say
+ *        so once, with the size of a frame. A world that fits is not spoken of.
+ */
+void WorldTooLargeForTheLiveView(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "wide-world", 100.0);
+    Json task = ReadJson(project / "task.json");
+    task["world"]["terrain"] = {{"set", {{"capacity", 7500}, {"fields", {"x", "y"}}}}};
+    task["world"]["rocks"] = {{"set", {{"capacity", 500}, {"fields", {"x", "y"}}}}};
+    WriteJson(project / "task.json", task);
+    Json manifest = ReadJson(project / "project.json");
+    manifest["libraries"]["environment"] = PPOKIT_REACH_WIDE_ENVIRONMENT;
+    WriteJson(project / "project.json", manifest);
+    // An observer that sends the points it reads to "port", as the Visualiseur of a project does.
+    auto const watch = [&project](std::string const& group) {
+        Json network = ReadJson(project / "network.json");
+        network["components"] = Json::array({PPOKIT_TEST_VIEW});
+        network["observers"] = {{"nodes", {{"seen", {{"type", "input"}, {"from", "world." + group}}},
+                                              {"watch", {{"type", "component:dots@1"}, {"config", {{"port", 47000}}}}}}},
+            {"edges", Json::array({Json::array({"seen", "watch"})})}};
+        WriteJson(project / "network.json", network);
+    };
+    std::string const at = " --project \"" + project.string() + "\"";
+    // 24 bytes for the frame, 12 for its port "points", 4 for each of the 15000 values.
+    std::string const expected =
+        "The live view cannot show this world (60036 bytes per frame, 60000 at most): record a replay.\n";
+    auto const times = [&expected](std::string const& output) {
+        std::size_t const first = output.find(expected);
+        return first == std::string::npos ? 0 : output.find(expected, first + 1) == std::string::npos ? 1 : 2;
+    };
+    watch("terrain");
+    Outcome const trained = Run("train --updates 2 --fresh" + at);
+    Check(trained.code == 0 && times(trained.output) == 1,
+        "a training says once that its world is too large for the live view: " + trained.output);
+    Outcome const played = Run("play --episodes 2" + at);
+    Check(played.code == 0 && times(played.output) == 1, "so does a play: " + played.output);
+    watch("rocks");
+    Outcome const seen = Run("play --episodes 1" + at);
+    Check(seen.code == 0 && !Contains(seen.output, "live view"), "a world that fits is not spoken of: " + seen.output);
+}
+
+/**
  * @brief Environments of a library that does not declare parallel instances may share state:
  *        they are called in the same order whether observers watch one of them or not.
  */
