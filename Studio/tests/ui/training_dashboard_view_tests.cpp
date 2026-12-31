@@ -632,6 +632,91 @@ void RunState()
     std::filesystem::remove(path, ignored);
 }
 
+/**
+ * @brief While a run trains its verdict changes at any update: the tabs, the curve and the weights
+ *        under it stay where they are, however long the sentence, and so does "Open report".
+ */
+void StaysInPlaceWhileItTrains()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_place.jsonl";
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const previous = io.DisplaySize;
+    // The width the page has in a window of 1366 x 768 with the game beside it.
+    io.DisplaySize = ImVec2(548.F + 2.F * ImGui::GetStyle().WindowPadding.x, 768.F);
+    struct Place
+    {
+        float tabs = 0.F;
+        float end = 0.F;
+        float report = 0.F;
+    };
+    auto const place = [](studio::TrainingDashboardView& view) {
+        Frame(view);
+        Frame(view);
+        ImGuiWindow const* const window = ImGui::FindWindowByName("dashboard");
+        return Place{ImGui::GetCurrentContext()->TabBars.GetByIndex(0)->BarRect.Min.y, window->DC.CursorMaxPos.y + window->Scroll.y,
+            view.ReportButtonCenter().x};
+    };
+    // One update more each time: the return rises, then varies with one episode per update, then the updates are too large.
+    auto const write = [&path](std::uint64_t updates, int shape) {
+        std::filesystem::remove(path);
+        runtime::RunHeader header;
+        header.task = "place";
+        header.channels = {{"path", "Path", 1.0}, {"crash", "Crash", 0.5}};
+        header.settings = {{"target_kl", 0.02}, {"actor_learning_rate", 0.0003}};
+        runtime::RunLogWriter writer(path, header);
+        for (std::uint64_t update = 1; update <= updates; ++update)
+        {
+            runtime::UpdateRecord record;
+            record.update = update;
+            // The time of the run gains a digit on the way.
+            record.elapsedSeconds = static_cast<double>(update) * 1.9;
+            record.rewards.steps = 100;
+            record.rewards.episodes = 1;
+            record.rewards.episodeReturnMean = shape == 0 ? static_cast<double>(update)
+                : (update > updates - 5 ? 3.0 : 4.0) + static_cast<double>(update % 3);
+            record.rewards.channels.assign(header.channels.size(), {0.1, 0.1, 9.0, 9.0});
+            record.ppo = {{"entropy", 1.4}, {"approx_kl", shape == 2 ? 0.09 : 0.009}, {"clip_fraction", 0.12}, {"explained_variance", 0.82}};
+            writer.WriteUpdate(record);
+        }
+    };
+    write(50, 0);
+    studio::TrainingDashboardView view(path);
+    view.TrainingStarted();
+    view.SelectTab(studio::TrainingDashboardView::Tab::Rewards);
+    std::string text;
+    Place first;
+    std::uint64_t updates = 50;
+    for (int const shape : {0, 1, 0, 1})
+    {
+        write(++updates, shape);
+        view.Refresh();
+        Place const now = place(view);
+        if (updates == 51) first = now;
+        Frame(view, &text);
+        Check(Has(text, shape == 0 ? "Nothing to change." : "with no clear fall"), "the sentence follows the run: " + text);
+        Check(now.tabs == first.tabs && now.end == first.end && now.report == first.report,
+            "nothing moves at update " + std::to_string(updates) + ": tabs " + std::to_string(first.tabs) + " then "
+                + std::to_string(now.tabs) + ", end " + std::to_string(first.end) + " then " + std::to_string(now.end)
+                + ", report " + std::to_string(first.report) + " then " + std::to_string(now.report));
+    }
+    // A longer sentence takes the place it needs, once.
+    write(++updates, 2);
+    view.Refresh();
+    Place const longest = place(view);
+    Frame(view, &text);
+    Check(Has(text, "Needs attention"), "updates that are too large are said: " + text);
+    write(++updates, 0);
+    view.Refresh();
+    Place const after = place(view);
+    Check(longest.tabs >= first.tabs && after.tabs == longest.tabs && after.end == longest.end,
+        "and nothing moves back when a shorter one follows");
+    view.TrainingEnded();
+    Check(place(view).end < after.end, "once the run has ended the page is as short as its text");
+    io.DisplaySize = previous;
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
 /** @brief A training shared with other computers says what they bring, and what happened to one that was lost. */
 void SharedTraining()
 {
@@ -961,6 +1046,7 @@ int Run()
     MissingXrayIsAskedFor();
 #endif
     RunState();
+    StaysInPlaceWhileItTrains();
     SharedTraining();
     TerminalRun();
     Report();

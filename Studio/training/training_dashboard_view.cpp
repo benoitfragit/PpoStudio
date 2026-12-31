@@ -408,6 +408,13 @@ void TrainingDashboardView::Draw(std::string const& where, std::string const& st
         MutedWrapped(writtenBefore_ ? "They appear after the first update." : "Press Train: they appear after the first update.");
         return;
     }
+    bool const trains = Trains() || Starting();
+    if (float const width = ImGui::GetContentRegionAvail().x; !trains || place_.width != width)
+    {
+        // Two lines each: the verdict is a sentence and its detail, the message one text that wraps.
+        place_ = {width, 0.F, 2.F * ImGui::GetTextLineHeightWithSpacing(),
+            2.F * ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y};
+    }
     DrawRunLine(where.empty() ? Subtitle() : where);
     if (!log_)
     {
@@ -422,8 +429,10 @@ void TrainingDashboardView::Draw(std::string const& where, std::string const& st
     }
     DrawComputers();
     // A run that ended short of its tests is not "going well", however green its checks are.
-    editor::RunSummary const& summary = Trains() || Starting() ? summary_ : endedSummary_;
+    editor::RunSummary const& summary = trains ? summary_ : endedSummary_;
+    float const top = ImGui::GetCursorPosY();
     StatusLine(summary.health, summary.headline.c_str(), summary.sentence.c_str());
+    KeepPlace(top, place_.verdict);
     ImGui::Spacing();
     if (ImGui::BeginTabBar("dashboard", ImGuiTabBarFlags_DrawSelectedOverline))
     {
@@ -519,6 +528,11 @@ void TrainingDashboardView::DrawReport()
         return;
     }
     ImGui::SameLine();
+    if (Trains() || Starting())
+    {
+        place_.report = std::max(place_.report, ImGui::GetCursorPosX());
+        ImGui::SetCursorPosX(place_.report);
+    }
     bool const writing = report_.valid();
     ImGui::BeginDisabled(writing);
     bool const clicked = ImGui::Button(writing ? "Writing report...###report" : "Open report###report");
@@ -746,6 +760,14 @@ void TrainingDashboardView::DrawCopy()
     MutedWrapped(read.c_str());
 }
 
+void TrainingDashboardView::KeepPlace(float top, float& height) const
+{
+    if (!Trains() && !Starting()) return;
+    float const used = ImGui::GetCursorPosY() - top;
+    height = std::max(height, used);
+    if (height > used) ImGui::Dummy(ImVec2(0.F, std::max(0.F, height - used - ImGui::GetStyle().ItemSpacing.y)));
+}
+
 void TrainingDashboardView::DrawReturn()
 {
     TitleText("Return per episode");
@@ -755,7 +777,9 @@ void TrainingDashboardView::DrawReturn()
         editor::HealthCard const& card = health_.front();
         ImGui::SameLine();
         MonoText(card.value.c_str(), HealthColor(card.health));
+        float const top = ImGui::GetCursorPosY();
         MutedWrapped(card.message.c_str());
+        KeepPlace(top, place_.message);
     }
     if (ImPlot::BeginPlot("##return", ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
     {
