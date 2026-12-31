@@ -40,9 +40,11 @@ struct Words final
 
 Words const& WordsOf(TaskSection section)
 {
-    static constexpr Words Observations{"Add an observation", "e.g. ship", "e.g. x, y, angle", "One name per number the game gives, separated by commas."};
+    static constexpr Words Observations{"Add an observation", "e.g. ship", "e.g. x, y, angle",
+        "One name per number the game gives, separated by commas. Left empty: one number, named like the observation."};
     static constexpr Words Rewards{"Add a reward", "e.g. goal", "", ""};
-    static constexpr Words Actions{"Add an action", "e.g. move", "e.g. x, y", "One name per number the agent sets, separated by commas."};
+    static constexpr Words Actions{"Add an action", "e.g. move", "e.g. x, y",
+        "One name per number the agent sets, separated by commas. Left empty: one number, named like the action."};
     return section == TaskSection::Observation ? Observations : section == TaskSection::Reward ? Rewards : Actions;
 }
 
@@ -83,12 +85,25 @@ bool Untouched(TaskRows::Row const& row)
     return row.name[0] == '\0' && row.values[0] == '\0' && row.weight == fresh.weight && row.head == fresh.head;
 }
 
+/** @brief Whether the row has a field for the names of its values: a reward has a weight there, a choice a number of options. */
+bool NamesValues(TaskSection section, TaskRows::Row const& row)
+{
+    return section == TaskSection::Observation || (section == TaskSection::Action && row.head != ActionHead::Categorical);
+}
+
+/** @brief The values of a row as they are typed; none is one number, which has the name of the row. */
+std::vector<std::string> ValuesOf(TaskRows::Row const& row)
+{
+    std::vector<std::string> values = editor::NamesIn(row.values.data());
+    if (values.empty() && row.name[0] != '\0') values.emplace_back(row.name.data());
+    return values;
+}
+
 void AddRow(editor::TaskDraft& draft, TaskSection section, TaskRows::Row const& row)
 {
-    if (section == TaskSection::Observation) draft.observations.push_back({row.name.data(), editor::NamesIn(row.values.data())});
+    if (section == TaskSection::Observation) draft.observations.push_back({row.name.data(), ValuesOf(row)});
     else if (section == TaskSection::Reward) draft.rewards.push_back({row.name.data(), row.weight});
-    else draft.actions.push_back({row.name.data(), row.head, editor::NamesIn(row.values.data()),
-        static_cast<std::size_t>(std::max(row.choices, 0))});
+    else draft.actions.push_back({row.name.data(), row.head, ValuesOf(row), static_cast<std::size_t>(std::max(row.choices, 0))});
 }
 
 int ColumnsOf(TaskSection section)
@@ -162,7 +177,8 @@ bool TaskRows::DrawValues(Row& row, bool focus)
         }
     }
     if (focus) ImGui::SetKeyboardFocusHere();
-    return NamesField("##values", WordsOf(section_).valuesHint, row.values, true);
+    // Left empty, the field shows the name that its one number takes.
+    return NamesField("##values", row.name[0] != '\0' ? row.name.data() : WordsOf(section_).valuesHint, row.values, true);
 }
 
 /** @brief One row of the table. @return True when its bin was clicked. */
@@ -175,8 +191,9 @@ bool TaskRows::DrawRow(Row& row, bool focus)
     bool const named = NamesField("##name", WordsOf(section_).nameHint, row.name, false);
     ImGui::PopStyleColor();
     ImGui::TableNextColumn();
-    // Enter goes on: from the name to the values the row still misses, then to one more row.
-    bool const entered = DrawValues(row, named && row.name[0] != '\0' && row.values[0] == '\0') || named;
+    // Enter goes on: from the name to the names of its values while there is none, then to one more row.
+    bool const toValues = named && row.name[0] != '\0' && row.values[0] == '\0' && NamesValues(section_, row);
+    bool const entered = DrawValues(row, toValues) || (named && !toValues);
     add_ = add_ || (entered && &row == &rows_.back() && !Untouched(row) && row.problem.empty());
     ImGui::TableNextColumn();
     return IconButton("remove", StudioIcon::Remove, "Remove", rows_.size() > 1 || !Untouched(row));

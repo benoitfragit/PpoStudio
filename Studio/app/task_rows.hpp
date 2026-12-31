@@ -26,7 +26,7 @@ public:
     struct Row final
     {
         std::array<char, 48> name{};
-        /** @brief The names of its values, separated by commas: an observation, and an action that is not a choice. */
+        /** @brief The names of its values, separated by commas: an observation, and an action that is not a choice. Empty: one value named like the row. */
         std::array<char, 512> values{};
         double weight = 1.0;
         schema::ActionHead head = schema::ActionHead::Gaussian;

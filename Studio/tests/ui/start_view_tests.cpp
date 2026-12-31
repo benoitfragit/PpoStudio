@@ -575,11 +575,10 @@ void TheGuideWritesWhatWasTyped(fs::path const& root)
     if (OpenLists() == 1) Click(app, EntryOfOpenList(1));
     Check(guide.Rows(Step::Actions).Rows().size() == 2 && guide.Rows(Step::Actions).Rows()[1].head == schema::ActionHead::Bernoulli,
         "a click in the list chooses On or off");
-    guide.Rows(Step::Actions).Fill({guide.Rows(Step::Actions).Rows()[0], [&guide] {
-        studio::TaskRows::Row row = Typed("fire", "fire");
-        row.head = guide.Rows(Step::Actions).Rows()[1].head;
-        return row;
-    }()});
+    Frame(app, &text);
+    std::size_t const named = text.find("fire");
+    Check(named != std::string::npos && text.find("fire", named + 1) != std::string::npos && guide.Project().has_value(),
+        "its name is enough: the field of its values shows the name they take: [" + text + "]");
 
     // Escape leaves the guide, which still holds everything.
     Press(app, ImGuiKey_Escape);
@@ -652,7 +651,8 @@ void EachStepSaysWhatItMisses(fs::path const& root)
     Check(guide.GoTo(Step::Observations) && !guide.GoTo(Step::Actions), "a step cannot be jumped over");
 
     Refuses(app, Step::Observations, {}, "Add an observation first.");
-    Refuses(app, Step::Observations, {Typed("ship")}, "ship: Name its values, such as x, y.");
+    guide.Rows(Step::Observations).Fill({Typed("distance"), Typed("ship", "x, y")});
+    Check(guide.Rows(Step::Observations).Problem().empty(), "a name alone is one number: " + guide.Rows(Step::Observations).Problem());
     Refuses(app, Step::Observations, {Typed("", "x")}, "Give it a name.");
     Refuses(app, Step::Observations, {Typed("2nd", "x")}, "2nd: Start the name with a letter.");
     Refuses(app, Step::Observations, {Typed("ship", "x, 2")}, "ship: Start each value with a letter.");
@@ -670,7 +670,9 @@ void EachStepSaysWhatItMisses(fs::path const& root)
     Check(guide.GoTo(Step::Actions), "one reward is enough");
 
     Refuses(app, Step::Actions, {}, "Add an action first.");
-    Refuses(app, Step::Actions, {Typed("move")}, "move: Name what it sets, such as x, y.");
+    guide.Rows(Step::Actions).Fill({Typed("move")});
+    std::optional<studio::GuidedProject> const single = guide.Project();
+    Check(single && Has(single->task, "\"names\": [\"move\"]"), "an action without values sets one amount, which has its name");
     Refuses(app, Step::Actions, {Choice("gear", 1)}, "gear: Between 2 and 1000 choices.");
     Refuses(app, Step::Actions, {Choice("gear", 3), Choice("", 3)}, "Give it a name.");
     guide.Rows(Step::Actions).Fill({Choice("gear", 3)});
@@ -847,8 +849,8 @@ void TheKindSaysWhatTheRowNeeds(fs::path const& root)
     Check(actions.Rows()[0].choices == 1 && actions.Problem() == "gear: Between 2 and 1000 choices.",
         "a choice has several options: " + std::to_string(actions.Rows()[0].choices) + " " + actions.Problem());
     choose(1);
-    Check(actions.Rows()[0].head == schema::ActionHead::Bernoulli && actions.Problem() == "gear: Name what it sets, such as x, y.",
-        "On or off needs the names of its values: " + actions.Problem());
+    Check(actions.Rows()[0].head == schema::ActionHead::Bernoulli && actions.Problem().empty() && guide.Project().has_value(),
+        "On or off only needs its name too: " + actions.Problem());
 }
 
 int Run()
