@@ -611,11 +611,11 @@ void WriteCurriculumStatus(schema::Project const& project, std::string const& te
         artifacts::AtomicWriteOptions{}, "curriculum status");
 }
 
-/** @brief Independent reasons to finish after the scheduled campaigns of an update. */
+/** @brief What the campaigns of an update changed for the training. */
 struct CampaignOutcome final
 {
+    /** @brief The suite of --until-passed reached its goal. */
     bool goalReached = false;
-    bool curriculumEnded = false;
     /** @brief A promotion gave the training environments another stage: their episodes cannot go on. */
     bool trainingStageChanged = false;
 };
@@ -1809,6 +1809,26 @@ void PrintCopyScore(schema::Project const& project)
     if (score) std::cout << score->Sentence() << " (" << score->metric << " on '" << score->suite << "')\n";
 }
 
+/** @brief The time spent since `start`. */
+double SecondsSince(std::chrono::steady_clock::time_point start)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+/** @brief One update of a training, as its steps hand it on. */
+struct MadeUpdate final
+{
+    CollectionTimes times;
+    PpokitUpdateStatistics statistics{};
+    runtime::RewardSummary rewards;
+    /** @brief The curriculum stage it trained in (and collected its rewards in), before any promotion; empty without. */
+    std::string stage;
+    /** @brief An episode of a merged rollout decided another stage: applied after the update. */
+    bool stageDecided = false;
+    /** @brief Seconds since the training started. */
+    double elapsed = 0.0;
+};
+
 /**
  * @brief A training from its first update to its last: what its loop carries, and what it does with it.
  * @details Train opened the parts it refers to, and closes them in the reverse order.
@@ -1826,8 +1846,8 @@ struct TrainingRun final
     PausedCurriculum const* paused;
     /** @brief The computers that share the training; null without. */
     RolloutHelpers* helpers;
-    /** @brief The environments, then the one that they are: played apart from the learner, or stepped with it. */
     TrainedEnvironments& environments;
+    /** @brief The same environments as what they are, the other one null: played apart from the learner, or stepped with it. */
     MergedRollouts* merged;
     TrainingEnvironments* stepped;
     runtime::RewardLedger& ledger;
@@ -1841,17 +1861,18 @@ struct TrainingRun final
     std::size_t observed = 0;
     std::uint64_t updates = trainee.Updates();
     /** @brief The update of the last checkpoint, resumed or saved by this run. */
-    std::optional<std::uint64_t> published;
+    std::optional<std::uint64_t> published{};
     /** @brief The generation a failed update publishes: the one of the last completed update. */
-    UpdateBoundary boundary;
-    std::chrono::steady_clock::time_point started, stageStarted;
+    UpdateBoundary boundary{};
+    /** @brief When the training started, and the curriculum stage it is at. */
+    std::chrono::steady_clock::time_point started{}, stageStarted{};
     std::size_t const initialStage = curriculum ? curriculum->Stage() : 0;
-    /** @brief Every stage is already passed: the loop trains nothing, and the run says so. */
+    /** @brief Every stage was already passed: the loop trains nothing, and the run says so. */
     bool const nothingLeft = curriculum && curriculum->Completed();
     /** @brief Where the curriculum stands in the status the Studio reads. */
     std::size_t statusStage = initialStage;
     bool statusCompleted = nothingLeft;
-    /** @brief The last update said why the training ends with it. */
+    /** @brief The training is over, and said why. */
     bool ended = false;
 
     UpdateBoundary Boundary() const;
@@ -1860,14 +1881,22 @@ struct TrainingRun final
     void StartHistory(bool resumed);
     void Announce(std::uint64_t environmentSeed, fs::path const& curriculumFile) const;
 
-    bool GoesOn() const { return !ended && updates < budget.target && (!curriculum || !curriculum->Completed()); }
+    bool CurriculumCompleted() const { return curriculum && curriculum->Completed(); }
+    bool GoesOn() const { return !ended && updates < budget.target && !CurriculumCompleted(); }
     /** @brief Whether a run of one stage passed it (--one-curriculum-stage). */
     bool StagePassed() const { return options.oneCurriculumStage && curriculum && curriculum->Stage() != initialStage; }
-    RolloutReaders Readers();
     std::optional<int> MakeUpdate();
+    RolloutReaders Readers();
+    bool Collect(CollectionTimes& times);
+    std::optional<int> CollectAndLearn(MadeUpdate& made);
+    void AdvanceCurriculum(bool stageDecided);
+    void WriteJournal(MadeUpdate& made);
+    void Print(MadeUpdate const& made) const;
+    void PublishIfDue(std::vector<std::string> const& due, bool stop, bool last);
     CampaignOutcome RunDueCampaigns(std::vector<std::string> due, bool resumed);
-    std::optional<int> PlayCampaigns(std::vector<std::string> const& due, bool resumed, CampaignOutcome& outcome);
+    std::optional<int> PlayCampaigns(std::vector<std::string> const& due, bool resumed);
     std::optional<int> FinishCampaigns(std::vector<std::string> const& pending);
+    bool EndsWithStage() const;
     int Stop(char const* saved);
     int End() const;
 };
@@ -1932,23 +1961,14 @@ RolloutReaders TrainingRun::Readers()
         }};
 }
 
-/**
- * @brief Makes one update, publishes it when it is due, and plays its evaluations.
- * @return The exit code of a training that ends at once. Nothing when it goes on, or is over (GoesOn).
- */
-std::optional<int> TrainingRun::MakeUpdate()
+/** @brief Plays a rollout. @return Whether an episode of it decided another stage, to apply after the update. */
+bool TrainingRun::Collect(CollectionTimes& times)
 {
-    // No transition has been collected for the next update.
-    if (!stopGate.Continue()) return Stop("");
-    CollectionTimes times;
-    // The stage a merged rollout is played at, before an episode of it decides another.
-    std::string const playedStage = curriculum ? curriculum->ActiveStageName() : std::string();
-    auto const collectionStarted = std::chrono::steady_clock::now();
-    bool stageDecided = false;
     try
     {
-        if (merged) stageDecided = merged->Play(Readers(), times);
-        else PlayWithLearner(*stepped, Readers(), times);
+        if (merged) return merged->Play(Readers(), times);
+        PlayWithLearner(*stepped, Readers(), times);
+        return false;
     }
     catch (std::exception const&)
     {
@@ -1959,93 +1979,98 @@ std::optional<int> TrainingRun::MakeUpdate()
                                 : std::string("this run saved no checkpoint")) << ".\n";
         throw;
     }
+}
+
+/** @brief Plays a rollout and learns from it. @return The exit code of a training whose learner failed; nothing otherwise. */
+std::optional<int> TrainingRun::CollectAndLearn(MadeUpdate& made)
+{
+    // A merged rollout is played at one stage, whatever its episodes decide; the other one goes on at the stage they reach.
+    if (curriculum) made.stage = curriculum->ActiveStageName();
+    auto const collectionStarted = std::chrono::steady_clock::now();
+    made.stageDecided = Collect(made.times);
     auto const updateStarted = std::chrono::steady_clock::now();
-    PpokitUpdateStatistics statistics{};
     try
     {
-        statistics = trainee.Update();
+        made.statistics = trainee.Update();
     }
     catch (std::exception const& failure)
     {
         return EndAfterFailedUpdate(trainee, setup.project, boundary, published, failure.what());
     }
-    times.update = std::chrono::steady_clock::now() - updateStarted;
-    times.collection = updateStarted - collectionStarted;
-    if (merged) merged->Learned(statistics.updates, times.update);
-    updates = statistics.updates;
-    // Before the save of this update: the common engine owns promotion and rehearsal.
-    bool curriculumEnded = false;
-    // The stage this update trained in (and collected its rewards in), before any promotion.
-    std::string const trainedStage = merged || !curriculum ? playedStage : curriculum->ActiveStageName();
-    if (curriculum)
-    {
-        std::size_t const active = curriculum->ActiveStage();
-        runtime::CurriculumDecision const decision = curriculum->RecordUpdate(updates);
-        curriculumEnded = decision.completed;
-        if (stageDecided || decision.changed || curriculum->ActiveStage() != active)
-        {
-            environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-            AbandonEpisodes(trainee, ledger, environments);
-            if (decision.changed) stageStarted = std::chrono::steady_clock::now();
-            std::cout << "curriculum: " << decision.reason << " Active stage '"
-                      << curriculum->ActiveStageName() << "'." << std::endl;
-        }
-    }
-    double const elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    runtime::RewardSummary const rewards = ledger.Summarize();
-    runtime::UpdateRecord record{updates, elapsed, trainee.UpdateMetrics(statistics), rewards, {}, {}};
-    record.stage = trainedStage;
+    made.times.update = std::chrono::steady_clock::now() - updateStarted;
+    made.times.collection = updateStarted - collectionStarted;
+    if (merged) merged->Learned(made.statistics.updates, made.times.update);
+    else if (curriculum) made.stage = curriculum->ActiveStageName();
+    updates = made.statistics.updates;
+    return std::nullopt;
+}
+
+/** @brief Counts the update for the curriculum, before its save: the common engine owns promotion and rehearsal. */
+void TrainingRun::AdvanceCurriculum(bool stageDecided)
+{
+    std::size_t const active = curriculum->ActiveStage();
+    runtime::CurriculumDecision const decision = curriculum->RecordUpdate(updates);
+    if (!stageDecided && !decision.changed && curriculum->ActiveStage() == active) return;
+    environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+    AbandonEpisodes(trainee, ledger, environments);
+    if (decision.changed) stageStarted = std::chrono::steady_clock::now();
+    std::cout << "curriculum: " << decision.reason << " Active stage '"
+              << curriculum->ActiveStageName() << "'." << std::endl;
+}
+
+/** @brief Closes the window of the rewards, and writes the update in the journal. */
+void TrainingRun::WriteJournal(MadeUpdate& made)
+{
+    made.elapsed = SecondsSince(started);
+    made.rewards = ledger.Summarize();
+    runtime::UpdateRecord record{updates, made.elapsed, trainee.UpdateMetrics(made.statistics), made.rewards, {}, {}};
+    record.stage = made.stage;
     if (options.teamEvery && updates % options.teamEvery == 0) record.team = trainee.TeamSample();
-    AppendTimes(record.timing, times);
+    AppendTimes(record.timing, made.times);
     if (merged) record.computers = merged->TakeNews();
     journal.WriteUpdate(record);
-    for (runtime::ProbeRecord const& probes : trainee.UpdateProbes(updates))
-    {
-        journal.WriteProbes(probes);
-    }
-    (void)stopGate.Continue();
+    for (runtime::ProbeRecord const& probes : trainee.UpdateProbes(updates)) journal.WriteProbes(probes);
+}
+
+/** @brief The line of an update. */
+void TrainingRun::Print(MadeUpdate const& made) const
+{
     std::cout << "update " << updates << (budget.unlimited ? std::string() : "/" + std::to_string(budget.target));
     if (setup.plan.Imitates())
     {
-        std::cout << "  loss " << statistics.policyLoss;
+        std::cout << "  loss " << made.statistics.policyLoss;
         // Without episodes kept aside both are measured on those learned from: no second loss to read.
-        if (!std::isnan(statistics.valueLoss))
-            std::cout << "  on the episodes kept aside " << statistics.valueLoss;
-        std::cout << "  agreement " << 100.0 * statistics.explainedVariance << " %" << std::endl;
+        if (!std::isnan(made.statistics.valueLoss))
+            std::cout << "  on the episodes kept aside " << made.statistics.valueLoss;
+        std::cout << "  agreement " << 100.0 * made.statistics.explainedVariance << " %" << std::endl;
     }
-    else std::cout << "  episodes " << rewards.episodes << "  mean return "
-              << rewards.episodeReturnMean << "  explained variance " << statistics.explainedVariance
+    else std::cout << "  episodes " << made.rewards.episodes << "  mean return "
+              << made.rewards.episodeReturnMean << "  explained variance " << made.statistics.explainedVariance
               << std::endl;
-    if (control)
-    {
-        if (auto const request = control->TakeWeights())
-            control->Answer(ApplyWeights(*request, environments, ledger, journal, updates + 1));
-    }
-    bool const stop = stopGate.Stopping();
-    bool const globalOutOfTime = options.maxSeconds > 0.0 && elapsed >= options.maxSeconds;
-    double const stageElapsed = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - stageStarted).count();
-    double const stageLimit = curriculum ? curriculum->MaximumSeconds() : 0.0;
-    bool stageOutOfTime = stageLimit > 0.0 && stageElapsed >= stageLimit;
-    bool outOfTime = globalOutOfTime || stageOutOfTime;
-    bool const last = updates == budget.target || outOfTime || curriculumEnded;
+}
+
+/**
+ * @brief Publishes the update when something asks for its checkpoint, and keeps it in the learning history when it is due.
+ * @param due Campaigns to play on it: published with the generation, a stop leaves them to the next run.
+ * @param stop A stop was asked.
+ * @param last The training ends with this update, unless a campaign decides otherwise.
+ */
+void TrainingRun::PublishIfDue(std::vector<std::string> const& due, bool stop, bool last)
+{
     // A run of one stage ends with the update that passed it, whether a checkpoint was due or not.
-    bool const stageDone = StagePassed();
-    // Published with the generation: a stop, now or during them, leaves them to the next run.
-    std::vector<std::string> const due = DueCampaigns(setup.suites, updates, last);
-    bool const campaigns = !stop && !due.empty();
+    bool const ends = stop || last || StagePassed();
     tools::Competition* const competition = environments.competition.get();
     bool const snapshotDue = competition && competition->Due(updates);
     if (snapshotDue) competition->Snapshot(updates, [this](fs::path const& path) { trainee.Save({}, path); });
     // Read at every update, saved or not: the generation a later failed update publishes.
     boundary = Boundary();
-    if (snapshotDue || updates % budget.saveEvery == 0 || last || stageDone || stop || campaigns)
+    if (snapshotDue || updates % budget.saveEvery == 0 || ends || !due.empty())
     {
         if (stop) stopGate.Saving();
         PublishBoundary(trainee, setup.project, boundary, due);
         if (competition) competition->Prune();
         published = updates;
-        if (merged && !last && !stageDone && !stop) merged->Saved();
+        if (merged && !ends) merged->Saved();
     }
     else if (curriculum && (curriculum->Stage() != statusStage || curriculum->Completed() != statusCompleted))
     {
@@ -2058,40 +2083,51 @@ std::optional<int> TrainingRun::MakeUpdate()
         statusCompleted = curriculum->Completed();
     }
     if (runtime::SnapshotDue(history.every, updates)) SnapshotHistory(trainee, setup.project.Checkpoints(), boundary, history);
+}
+
+/**
+ * @brief Makes one update, then what follows it, in this order: the journal, the checkpoint, the evaluations, the end.
+ * @return The exit code of a training that ends at once. Nothing when it goes on, or is over (GoesOn).
+ */
+std::optional<int> TrainingRun::MakeUpdate()
+{
+    // No transition has been collected for the next update.
+    if (!stopGate.Continue()) return Stop("");
+    MadeUpdate made;
+    if (std::optional<int> const failed = CollectAndLearn(made)) return failed;
+    if (curriculum) AdvanceCurriculum(made.stageDecided);
+    WriteJournal(made);
+    (void)stopGate.Continue();
+    Print(made);
+    if (control)
+    {
+        if (auto const request = control->TakeWeights())
+            control->Answer(ApplyWeights(*request, environments, ledger, journal, updates + 1));
+    }
+    bool const stop = stopGate.Stopping();
+    bool const runOutOfTime = options.maxSeconds > 0.0 && made.elapsed >= options.maxSeconds;
+    double const stageLimit = curriculum ? curriculum->MaximumSeconds() : 0.0;
+    bool const stageOutOfTime = stageLimit > 0.0 && SecondsSince(stageStarted) >= stageLimit;
+    bool const last = updates == budget.target || runOutOfTime || stageOutOfTime || CurriculumCompleted();
+    std::vector<std::string> const due = DueCampaigns(setup.suites, updates, last);
+    PublishIfDue(due, stop, last);
     // Stop may have arrived after the save decision but before a due campaign.
     if (stop || stopGate.Stopping()) return Stop(", checkpoint saved");
-    CampaignOutcome campaignOutcome;
-    if (campaigns)
+    std::size_t const stage = curriculum ? curriculum->Stage() : 0;
+    if (!due.empty())
     {
-        std::size_t const stageBeforeCampaign = curriculum ? curriculum->Stage() : 0;
-        if (std::optional<int> const code = PlayCampaigns(due, false, campaignOutcome)) return code;
-        if (curriculum && curriculum->Stage() != stageBeforeCampaign)
-        {
-            stageOutOfTime = false;
-            outOfTime = globalOutOfTime;
-        }
+        if (std::optional<int> const code = PlayCampaigns(due, false)) return code;
     }
-    if (outOfTime)
-    {
-        double const spentLimit = globalOutOfTime ? options.maxSeconds : stageLimit;
-        std::cout << "Time budget of " << spentLimit << " s spent at update " << updates
+    // The time of a stage no longer counts once a campaign has passed it.
+    bool const stageChanged = curriculum && curriculum->Stage() != stage;
+    ended = true;
+    if (runOutOfTime || (stageOutOfTime && !stageChanged))
+        std::cout << "Time budget of " << (runOutOfTime ? options.maxSeconds : stageLimit) << " s spent at update " << updates
                   << ", checkpoint saved." << std::endl;
-        ended = true;
-        return std::nullopt;
-    }
-    if (curriculumEnded || campaignOutcome.curriculumEnded)
-    {
+    else if (CurriculumCompleted())
         std::cout << "The curriculum ended the training at update " << updates
                   << ", checkpoint saved." << std::endl;
-        ended = true;
-        return std::nullopt;
-    }
-    if (StagePassed())
-    {
-        std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
-        ended = true;
-        return std::nullopt;
-    }
+    else ended = EndsWithStage();
     return std::nullopt;
 }
 
@@ -2103,9 +2139,8 @@ std::optional<int> TrainingRun::MakeUpdate()
  * run interrupted at any point plays the others again and counts none twice.
  * @param due Suites to play (DueCampaigns, or CampaignsToResume).
  * @param resumed The campaigns of an interrupted run: it may have recorded a result already.
- * @return Whether the requested suite or the common curriculum ended training, and whether a
- *         promotion changed the stage of the training environments (the caller then abandons
- *         the episodes in progress).
+ * @return Whether the requested suite reached its goal, and whether a promotion changed the stage of the
+ *         training environments (the caller then abandons the episodes in progress).
  */
 CampaignOutcome TrainingRun::RunDueCampaigns(std::vector<std::string> due, bool resumed)
 {
@@ -2166,7 +2201,6 @@ CampaignOutcome TrainingRun::RunDueCampaigns(std::vector<std::string> due, bool 
             std::size_t const active = curriculum->ActiveStage();
             runtime::CurriculumDecision const decision = curriculum->RecordEvaluation(report.suite, metrics, report.Passed());
             std::cout << "curriculum: " << decision.reason << std::endl;
-            outcome.curriculumEnded = outcome.curriculumEnded || decision.completed;
             curriculumChanged = decision.changed;
             // The environments take the active stage before the state below is published: after
             // a promotion, the new stage's schedule at this update; after the completion, the
@@ -2213,9 +2247,10 @@ CampaignOutcome TrainingRun::RunDueCampaigns(std::vector<std::string> due, bool 
  * @return The exit code of a training that ends with them: the goal of --until-passed is reached, or a stop
  *         interrupted one. Nothing when it goes on.
  */
-std::optional<int> TrainingRun::PlayCampaigns(std::vector<std::string> const& due, bool resumed, CampaignOutcome& outcome)
+std::optional<int> TrainingRun::PlayCampaigns(std::vector<std::string> const& due, bool resumed)
 {
     std::size_t const stage = curriculum ? curriculum->Stage() : 0;
+    CampaignOutcome outcome;
     try
     {
         outcome = RunDueCampaigns(due, resumed);
@@ -2250,11 +2285,17 @@ std::optional<int> TrainingRun::FinishCampaigns(std::vector<std::string> const& 
         return std::nullopt;
     }
     std::cout << "Playing the evaluation of update " << updates << " that the former run did not finish." << std::endl;
-    CampaignOutcome outcome;
-    if (std::optional<int> const code = PlayCampaigns(due, true, outcome)) return code;
-    ended = StagePassed();
-    if (ended) std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
+    if (std::optional<int> const code = PlayCampaigns(due, true)) return code;
+    ended = EndsWithStage();
     return std::nullopt;
+}
+
+/** @brief Whether the training ends because it passed its one stage: says so. */
+bool TrainingRun::EndsWithStage() const
+{
+    if (!StagePassed()) return false;
+    std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
+    return true;
 }
 
 /** @brief Ends the training on the stop that was asked, its last update saved. @param saved What the line says of it. @return Its exit code. */
