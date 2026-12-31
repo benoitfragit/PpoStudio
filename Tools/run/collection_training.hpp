@@ -59,6 +59,12 @@ struct RolloutReaders final
     std::function<void(runtime::CurriculumDecision const&)> promoted;
 };
 
+/**
+ * @brief Where task.json declares the flag whose episodes promote a stage; "won" and "won.rate" both name the flag "won".
+ * @throws std::runtime_error naming the stage, when the metric is not declared or is not a flag.
+ */
+std::size_t PromotionFlag(schema::TaskSchema const& task, std::string const& stage, std::string metric);
+
 /** @brief One rollout for which the learner decides at each step: every environment steps, then everything reads them in turn. */
 void PlayWithLearner(TrainingEnvironments& environments, RolloutReaders const& readers, CollectionTimes& times);
 

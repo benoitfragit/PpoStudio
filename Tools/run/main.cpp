@@ -1663,20 +1663,61 @@ runtime::OrchestrationPlan SelectedCurriculumPlan(runtime::OrchestrationPlan pla
 }
 
 /**
- * @brief Refuses a curriculum that waits for an evaluation suite the project does not have: its
- *        stage would never be passed.
+ * @brief Refuses a curriculum that waits for an evaluation suite the project does not have, or for a
+ *        metric that its evaluations or its episodes do not measure: its stage would never be passed.
  */
-void RequireStageSuites(runtime::OrchestrationPlan const& plan, RunSetup const& setup)
+void RequireStagePromotions(runtime::OrchestrationPlan const& plan, RunSetup const& setup)
 {
+    std::vector<std::string> const measured = eval::MetricNames(setup.task.metrics);
     for (runtime::OrchestrationStage const& stage : plan.stages)
     {
-        std::string const& suite = stage.promotion.suite;
-        if (stage.promotion.source == runtime::PromotionSource::Evaluation && !suite.empty()
-            && FindSuite(setup.suites, suite) == nullptr)
+        runtime::PromotionCriterion const& promotion = stage.promotion;
+        if (promotion.source == runtime::PromotionSource::Episode)
+            (void)PromotionFlag(setup.task, stage.name, promotion.metric);
+        if (promotion.source != runtime::PromotionSource::Evaluation) continue;
+        if (!promotion.suite.empty() && FindSuite(setup.suites, promotion.suite) == nullptr)
         {
-            throw std::runtime_error("PPOKit curriculum: stage '" + stage.name + "' waits for the evaluation suite '" + suite
+            throw std::runtime_error("PPOKit curriculum: stage '" + stage.name + "' waits for the evaluation suite '" + promotion.suite
                 + "', which " + setup.project.Evaluations().string() + " does not have" + tools::AvailableSuites(setup.suites));
         }
+        // Without a metric, the stage is passed with the gates of the suite.
+        if (promotion.metric.empty() || std::find(measured.begin(), measured.end(), promotion.metric) != measured.end()) continue;
+        std::string names;
+        for (std::string const& name : measured) names += (names.empty() ? "" : ", ") + name;
+        throw std::runtime_error("PPOKit curriculum: stage '" + stage.name + "': unknown metric '" + promotion.metric
+            + "' (available: " + names + ")");
+    }
+}
+
+/**
+ * @brief Refuses a training that could never pass one of its stages: the evaluation suite it waits for does not run during
+ *        training.
+ * @details Two trainings may stay at such a stage, and one line says why: the practice of the last stage, and a training told
+ * how many updates to make. --until-curriculum asks for every stage to be passed. The stages before the current one, those
+ * after it in a run of one stage, and those that never advance by themselves wait for nothing.
+ */
+void RequireStageEvaluations(runtime::OrchestrationPlan const& plan, runtime::CurriculumEngine const& curriculum,
+    RunSetup const& setup, Options const& options)
+{
+    if (curriculum.Completed()) return;
+    std::size_t const end = options.oneCurriculumStage ? curriculum.Stage() + 1 : plan.stages.size();
+    for (std::size_t index = curriculum.Stage(); index < end; ++index)
+    {
+        runtime::OrchestrationStage const& stage = plan.stages[index];
+        std::string const& name = stage.promotion.suite;
+        if (stage.promotion.source != runtime::PromotionSource::Evaluation || !stage.autoAdvance
+            || std::any_of(setup.suites.begin(), setup.suites.end(), [&name](eval::EvaluationSuite const& suite) {
+                   return suite.everyUpdates != 0 && (name.empty() || suite.name == name);
+               }))
+            continue;
+        std::string const reason = "stage '" + stage.name + "' waits for "
+            + (name.empty() ? "an evaluation, and no suite of " + setup.project.Evaluations().string() + " runs during training: give one"
+                            : "the evaluation suite '" + name + "', which does not run during training: give it")
+            + " \"during_training\": {\"every_updates\": N}";
+        bool const practice = index + 1 == plan.stages.size() || options.updates || options.untilUpdate;
+        if (options.untilCurriculum || !practice) throw std::runtime_error("PPOKit curriculum: " + reason);
+        std::cout << "Curriculum: " << reason << ".\n";
+        return;
     }
 }
 
@@ -2196,7 +2237,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (!curriculumFile.empty())
     {
         runtime::OrchestrationPlan const plan = SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(curriculumFile), options);
-        RequireStageSuites(plan, setup);
+        RequireStagePromotions(plan, setup);
         curriculum.emplace(plan);
         if (generation)
         {
@@ -2242,6 +2283,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             if (!stage) throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
             curriculum->Restore(*stage, 0, 0, startUpdate, startUpdate);
         }
+        RequireStageEvaluations(plan, *curriculum, setup, options);
     }
     if (options.untilCurriculum && !curriculum)
         throw UsageError("--until-curriculum requires a curriculum that is declared and switched on, or --curriculum FILE");

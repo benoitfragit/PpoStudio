@@ -127,6 +127,16 @@ void RefusedFreshRunKeepsTheFormerRun(fs::path const& root)
         {"promotion", {{"source", "evaluation"}, {"suite", "campain"}, {"threshold", 1.0}}}}}));
     refused("", "stage 'only' waits for the evaluation suite 'campain'", "an evaluation suite the project does not have");
     WriteCurriculum(project, Json::array({{{"name", "only"},
+        {"promotion", {{"source", "evaluation"}, {"suite", "campaign"}, {"metric", "reached.rat"}, {"threshold", 1.0}}}}}));
+    refused("", "stage 'only': unknown metric 'reached.rat' (available: mean_return, ", "a metric that no evaluation measures");
+    for (auto const& [metric, reason] : std::map<std::string, std::string>{
+             {"reachd", "is absent from task.json"}, {"distance", "must be a task flag"}})
+    {
+        WriteCurriculum(project, Json::array({{{"name", "only"},
+            {"promotion", {{"source", "episode"}, {"metric", metric}, {"window", 2}, {"threshold", 0.5}}}}}));
+        refused("", "stage 'only': episode metric '" + metric + "' " + reason, "the episode metric '" + metric + "'");
+    }
+    WriteCurriculum(project, Json::array({{{"name", "only"},
         {"promotion", {{"source", "updates"}, {"updates", 100}, {"treshold", 1.0}}}}}));
     refused("", "stage 'only'.promotion.treshold: unknown key", "a misspelt promotion rule");
     WriteCurriculum(project, plan);

@@ -491,6 +491,73 @@ void CompletedCurriculumSaysNothingIsLeft(fs::path const& root)
 }
 
 /**
+ * @brief A stage that waits for an evaluation suite that never runs during training is refused, before anything
+ *        of the former run moves, when nothing else ends the training there; otherwise one line says it.
+ */
+void StageWaitingForAnEvaluationThatNeverRuns(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "silent-suite", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const checkpoints = project / "checkpoints";
+    WriteSuite(project, "final", ">= 0", 1);
+    Json suite = ReadJson(project / "eval" / "final.json");
+    suite.erase("during_training");
+    WriteJson(project / "eval" / "final.json", suite);
+    auto const updates = [&checkpoints] { return ppokit::artifacts::ReadArtifactHeader(checkpoints / "latest.ppokit").updates; };
+    Json evaluated{{"name", "evaluated"}, {"payload", Json::object()},
+        {"promotion", {{"source", "evaluation"}, {"suite", "final"}, {"metric", "reached.rate"}, {"threshold", 0.0}}}};
+    std::string const reason = "stage 'evaluated' waits for the evaluation suite 'final', which does not run during training: "
+                               "give it \"during_training\": {\"every_updates\": N}";
+
+    // Told how long to train, a training may stay at a stage: it says why.
+    WriteCurriculum(project, Json::array({evaluated, UpdateStage("next", 2)}));
+    Outcome const numbered = Run("train --fresh --updates 1" + at);
+    Check(numbered.code == 0 && updates() == 1 && Contains(numbered.output, reason),
+        "a training of a number of updates says that it cannot pass its stage: " + numbered.output);
+    std::map<std::string, std::string> const before = Fingerprint(checkpoints);
+    // The time limit only ends the test, should the training start.
+    for (std::string const arguments : {"--fresh", "--resume", "--fresh --until-curriculum --max-seconds 5",
+             "--resume --until-curriculum --updates 1"})
+    {
+        Outcome const refused = Run("train " + arguments + at);
+        Check(refused.code == 1 && Contains(refused.output, "PPOKit curriculum: " + reason)
+                && Fingerprint(checkpoints) == before && Archives(project).empty(),
+            "a stage that no evaluation can pass is refused, train " + arguments + ": " + refused.output);
+    }
+    // Without a suite named, any that runs during training would do.
+    Json const named = evaluated;
+    evaluated["promotion"].erase("suite");
+    WriteCurriculum(project, Json::array({evaluated, UpdateStage("next", 2)}));
+    Outcome const unnamed = Run("train --fresh" + at);
+    Check(unnamed.code == 1 && Contains(unnamed.output, "stage 'evaluated' waits for an evaluation, and no suite of ")
+            && Fingerprint(checkpoints) == before,
+        "and so is a stage that names no suite when none runs: " + unnamed.output);
+    evaluated = named;
+
+    // The stages before the one that trains wait for nothing any more.
+    WriteCurriculum(project, Json::array({evaluated, UpdateStage("next", 2)}));
+    Outcome const later = Run("train --fresh --until-curriculum --curriculum-stage next" + at);
+    Check(later.code == 0 && updates() == 2 && !Contains(later.output, reason),
+        "a training that starts after that stage is not concerned: " + later.output);
+    // Nor does a run of one stage wait for those after it.
+    WriteCurriculum(project, Json::array({UpdateStage("first", 1), evaluated, UpdateStage("next", 2)}));
+    Outcome const one = Run("train --fresh --one-curriculum-stage" + at);
+    Check(one.code == 0 && updates() == 1 && !Contains(one.output, reason), "nor is a run of one stage before it: " + one.output);
+    // The last stage may be practised without an end; a stage that never advances waits for nothing.
+    WriteCurriculum(project, Json::array({UpdateStage("first", 1), evaluated}));
+    Outcome const last = Run("train --fresh" + at);
+    Check(last.code == 0 && updates() == 100 && Contains(last.output, reason), "the last stage is practised, and the line says it: "
+            + last.output.substr(0, 800));
+    Outcome const goal = Run("train --fresh --until-curriculum --max-seconds 5" + at);
+    Check(goal.code == 1 && Contains(goal.output, reason), "unless the curriculum has to be completed: " + goal.output);
+    evaluated["auto_advance"] = false;
+    WriteCurriculum(project, Json::array({UpdateStage("first", 1), evaluated}));
+    Outcome const kept = Run("train --fresh --updates 2" + at);
+    Check(kept.code == 0 && updates() == 2 && !Contains(kept.output, reason),
+        "a stage that is never passed by itself waits for nothing: " + kept.output);
+}
+
+/**
  * @brief A number of updates given with --until-curriculum ends the training too, whichever comes
  *        first; alone, --until-curriculum goes on until the last stage is passed.
  */

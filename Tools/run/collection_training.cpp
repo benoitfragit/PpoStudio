@@ -72,7 +72,7 @@ void RecordStep(runtime::RewardLedger& ledger, StepRows const& step, std::size_t
  *        counts for its promotion: one of a rehearsal block, or begun before any stage was
  *        applied, counts for none.
  * @param metrics EpisodeMetrics of the environment.
- * @throws std::runtime_error when the criterion's metric is not a flag of task.json.
+ * @throws std::runtime_error when the criterion's metric is not a flag of task.json (PromotionFlag).
  */
 runtime::CurriculumDecision RecordCurriculumEpisode(RunSetup const& setup, runtime::CurriculumEngine& curriculum,
     std::string const& playedStage, std::vector<double> const& metrics)
@@ -80,21 +80,24 @@ runtime::CurriculumDecision RecordCurriculumEpisode(RunSetup const& setup, runti
     std::optional<std::size_t> const played = curriculum.StageIndex(playedStage);
     if (!played)
         return {false, false, "Episode played at no stage of the curriculum ignored."};
-    std::string metric = curriculum.Criterion().metric;
-    if (metric.size() > 5 && metric.compare(metric.size() - 5, 5, ".rate") == 0)
-        metric.resize(metric.size() - 5);
-    auto const found = std::find_if(setup.task.metrics.begin(), setup.task.metrics.end(),
-        [&](schema::EpisodeMetric const& candidate) { return candidate.name == metric; });
-    if (found == setup.task.metrics.end())
-        throw std::runtime_error("curriculum episode metric '" + metric + "' is absent from task.json");
-    if (found->kind != schema::MetricKind::Flag)
-        throw std::runtime_error("curriculum episode metric '" + metric + "' must be a task flag");
-    std::size_t const index = static_cast<std::size_t>(found - setup.task.metrics.begin());
+    std::size_t const index = PromotionFlag(setup.task, curriculum.StageName(), curriculum.Criterion().metric);
     bool const eligible = std::isfinite(metrics[index]);
     return curriculum.RecordEpisode(*played, eligible, eligible && metrics[index] >= 0.5);
 }
 
 } // namespace
+
+std::size_t PromotionFlag(schema::TaskSchema const& task, std::string const& stage, std::string metric)
+{
+    if (metric.size() > 5 && metric.compare(metric.size() - 5, 5, ".rate") == 0)
+        metric.resize(metric.size() - 5);
+    auto const found = std::find_if(task.metrics.begin(), task.metrics.end(),
+        [&](schema::EpisodeMetric const& candidate) { return candidate.name == metric; });
+    std::string const what = "PPOKit curriculum: stage '" + stage + "': episode metric '" + metric + "' ";
+    if (found == task.metrics.end()) throw std::runtime_error(what + "is absent from task.json");
+    if (found->kind != schema::MetricKind::Flag) throw std::runtime_error(what + "must be a task flag");
+    return static_cast<std::size_t>(found - task.metrics.begin());
+}
 
 void PlayWithLearner(TrainingEnvironments& environments, RolloutReaders const& readers, CollectionTimes& times)
 {

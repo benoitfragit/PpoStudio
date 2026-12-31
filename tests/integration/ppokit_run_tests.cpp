@@ -195,6 +195,7 @@ int main()
         NoCurriculumOptionKeepsTheProgress(root);
         ChangedCurriculumRestartsAtTheStageReached(root);
         CompletedCurriculumSaysNothingIsLeft(root);
+        StageWaitingForAnEvaluationThatNeverRuns(root);
         UpdateLimitWithUntilCurriculum(root);
         OneStageRunSavesTheStagePassed(root);
         BestOfTheProjectForASuiteWithoutOne(root);
