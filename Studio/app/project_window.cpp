@@ -3347,7 +3347,11 @@ void ProjectWindow::WatchEpisode(std::size_t index)
     {
         // Just recorded, and still not a replay of this evaluation: recording once more would not help.
         if (recorded) Report(problem, true);
-        else if (RecordEvaluationReplay()) episodeToWatch_ = index;
+        else if (RecordEvaluationReplay())
+        {
+            episodeToWatch_ = index;
+            suiteToWatch_ = evaluation_->SelectedSuite();
+        }
         return;
     }
     ReplayRequest request;
@@ -3393,7 +3397,12 @@ void ProjectWindow::DrawEvaluation()
         if (evaluation_)
         {
             if (auto const episode = evaluation_->TakeWatchRequest()) WatchEpisode(*episode);
-            else if (episodeToWatch_ && !running_) WatchEpisode(*episodeToWatch_);
+            else if (episodeToWatch_ && !running_)
+            {
+                // Another suite was chosen meanwhile: its episode was not asked for.
+                if (evaluation_->SelectedSuite() == suiteToWatch_) WatchEpisode(*episodeToWatch_);
+                else episodeToWatch_.reset();
+            }
         }
         return;
     }

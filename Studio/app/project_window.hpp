@@ -895,8 +895,9 @@ private:
     bool recordingXray_ = false;
     /** @brief The evaluation that runs records the replay Watch asked for. */
     bool recordingReplay_ = false;
-    /** @brief The episode to open once that replay is recorded. */
+    /** @brief The episode to open once that replay is recorded, and its suite. */
     std::optional<std::size_t> episodeToWatch_;
+    std::string suiteToWatch_;
     /** @brief The evaluation that runs is the teacher being recorded (RecordTeacher). */
     bool recordingTeacher_ = false;
     /** @brief The program that runs prepares the improvement of the copy (ImproveCopy). */

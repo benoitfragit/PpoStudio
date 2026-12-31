@@ -4078,6 +4078,29 @@ void WatchRecordsTheReplay(std::filesystem::path const& folder)
     Check(opened().size() == 2 && window.Status() == "Replay ready. Choose Watch next to an episode.",
         "the page was left: the replay waits for a click: " + window.Status());
 
+    // Another suite is shown when it ends, with a replay of its own: that one was not asked for.
+    Check(window.Launch(Command::Evaluate, "pong_confirmation"), "the other suite is evaluated: " + window.Status());
+    WaitForProgram(window);
+    auto const show = [&](char const* suite) {
+        window.Evaluation()->SelectSuite(suite);
+        Frame(window);
+        Frame(window);
+    };
+    show("pong_confirmation");
+    watch();
+    Check(settled(3) && opened().back().find("evaluation_pong_confirmation.ppkr") != std::string::npos,
+        "and has its replay: " + window.Status());
+    show("pong_validation");
+    std::filesystem::remove(folder / "checkpoints" / "evaluation_pong_validation.ppkr");
+    watch();
+    Check(window.Running(), "the replay that was removed is recorded again: " + window.Status());
+    show("pong_confirmation");
+    WaitForProgram(window);
+    PollUntil(window, [] { return false; }, std::chrono::milliseconds(300));
+    Check(opened().size() == 3 && window.Status() == "Replay ready. Choose Watch next to an episode.",
+        "another suite was chosen: no episode of it opens: " + window.Status());
+    show("pong_validation");
+
     // With changes to save the evaluation shown is not the one that would be recorded.
     std::filesystem::remove(folder / "checkpoints" / "evaluation_pong_validation.ppkr");
     window.Evaluation()->Document().Suite(0).episodesPerSeed += 1;
