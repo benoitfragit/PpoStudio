@@ -441,6 +441,14 @@ def assist():
         self.run_it("train", "--updates", "1", "--fresh")
         self.refuses('metric "pace"', "speed, won", command="eval", arguments=())
 
+    def test_a_game_of_the_former_gym_is_told_what_to_return(self):
+        """Its reset gives the observation alone, and its step one flag for the two ends."""
+        self.game(LINE, ("return numpy.array([self.place, self.pace]), {}", "return numpy.array([self.place, self.pace])"))
+        self.refuses("reset() must return 2 values (observation, info): it returned 1")
+        self.game(LINE, ("won or lost,\n                self.steps == 50, {", "won or lost or self.steps == 50, {"))
+        self.refuses("step() must return 5 values (observation, reward, terminated, truncated, info): it returned 4")
+        self.assertIn("it returned 4", self.run_it("check", code=1))
+
     def test_a_game_that_ends_the_program_ends_the_training_cleanly(self):
         for ending in ("raise SystemExit(0)", "import os; os._exit(0)"):
             self.game(LINE, ("        self.steps += 1\n", f"        self.steps += 1\n        {ending}\n"))
@@ -647,6 +655,12 @@ class PythonTeams(PythonGames):
         self.game(team, ("if not gone[name] and not over[name]]\n",
                          "if not gone[name] and not over[name]]\n        if self.steps == 4:\n            self.agents.insert(0, 'one')\n"))
         self.refuses(*refusal)
+
+    def test_a_team_of_the_former_api_is_told_what_to_return(self):
+        self.game(TEAM, ("return self.views(), {name: {} for name in self.agents}", "return self.views()"))
+        self.refuses("reset() must return 2 values (observations, infos): it returned 1")
+        self.game(TEAM, ("1.0 for name in playing}, gone, over,", "1.0 for name in playing}, over,"))
+        self.refuses("step() must return 5 values (observations, rewards, terminations, truncations, infos): it returned 4")
 
     def test_an_agent_still_listed_after_it_ended_has_not_joined(self):
         """Some games leave the names of those that ended in their list: nothing changes for them."""

@@ -73,6 +73,14 @@ def numbers(count):
     return f"{count} number" + ("" if count == 1 else "s")
 
 
+def counted(answer, call, *names):
+    """What a call of the game returned, unless values are missing: the former API of Gym had fewer."""
+    given = len(answer) if isinstance(answer, (tuple, list)) else int(answer is not None)
+    if given != len(names):
+        raise GameError(f"{call}() must return {len(names)} values ({', '.join(names)}): it returned {given}")
+    return answer
+
+
 def load(script):
     """The Python file of the project, as a module: its folder is where it finds its own files."""
     folder = os.path.dirname(script)
@@ -226,13 +234,14 @@ class Solo:
         self.pack = struct.Struct(f"={len(task['rewards'])}d").pack
 
     def reset(self, seed):
-        observation, info = self.game.reset(seed=seed)
+        observation, info = counted(self.game.reset(seed=seed), "reset", "observation", "info")
         self.infos = (info,)
         self.shown = observation
         return b"\x01" + self.observations.row(observation)
 
     def step(self, values):
-        observation, reward, terminated, truncated, info = self.game.step(self.actions.convert(values))
+        observation, reward, terminated, truncated, info = counted(
+            self.game.step(self.actions.convert(values)), "step", "observation", "reward", "terminated", "truncated", "info")
         self.infos = (info,)
         self.shown = observation
         end = TERMINATED if terminated else TRUNCATED if truncated else RUNNING
@@ -264,7 +273,7 @@ class Team:
             for name, converter in zip(self.names, self.observations))
 
     def reset(self, seed):
-        observations, infos = self.game.reset(seed=seed)
+        observations, infos = counted(self.game.reset(seed=seed), "reset", "observations", "infos")
         self.listed = list(self.game.agents)
         self.playing = [name for name in self.names if name in self.listed]
         self.infos = tuple((infos or {}).values())
@@ -273,7 +282,8 @@ class Team:
     def step(self, values):
         actions = {name: self.actions[row].convert(values[row * self.width:(row + 1) * self.width])
                    for row, name in enumerate(self.names) if name in self.playing}
-        observations, rewards, terminations, truncations, infos = self.game.step(actions)
+        observations, rewards, terminations, truncations, infos = counted(
+            self.game.step(actions), "step", "observations", "rewards", "terminations", "truncations", "infos")
         points = []
         for name in self.names:
             points += (self.rewards.points(rewards.get(name, 0.0), infos.get(name) if infos else None)
