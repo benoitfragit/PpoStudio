@@ -33,6 +33,15 @@ struct Variant final
 /** @brief The section of training.json that holds the settings and the seed of its algorithm. */
 char const* SettingsSection(Json const& training);
 
+/** @brief training.json of a trial, but for its seed: `training` with these settings in the section of its algorithm. */
+Json WithSettings(Json training, Variant const& settings);
+
+/**
+ * @brief task.json of a trial: `task` with these weights.
+ * @throws std::runtime_error for a name that is no reward channel of the task, or a weight that is no number.
+ */
+Json WithWeights(Json task, Variant const& weights);
+
 /** @brief What the trials of a sweep, or of a rung of a search, have in common. */
 struct TrialRules
 {

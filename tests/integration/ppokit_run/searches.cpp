@@ -674,6 +674,12 @@ void SweepSpecsAreChecked(fs::path const& root, fs::path const& project)
         {{{"settings", {{{"name", "lr"}, {"pppo", {{"actor_learning_rate", 0.1}}}}}}}, "unknown key 'pppo'"},
         {{{"weights", {{{"name", "w"}, {"reward", {{"progress", 2.0}}}}}}}, "unknown key 'reward'"},
         {{{"settings", {{{"name", "lr"}, {"rewards", Json::object()}}}}}, "unknown key 'rewards'"},
+        {{{"settings", {{{"name", "lr"}, {"ppo", {{"actor_learning_rat", 0.1}}}}}}},
+            "\"settings\".lr: ppo.actor_learning_rat: unknown PPO parameter (did you mean 'actor_learning_rate'?)"},
+        {{{"settings", {{{"name", "lr"}, {"ppo", {{"minibatch", 0}}}}}}}, "\"settings\".lr: ppo.minibatch"},
+        {{{"settings", {{{"name", "lr"}, {"ppo", {{"seed", 7}}}}}}}, "\"settings\".lr.ppo has a \"seed\": list it in \"seeds\""},
+        {{{"weights", {{{"name", "w"}, {"rewards", {{"Progres", 2.0}}}}}}}, "'Progres' is not a reward channel"},
+        {{{"weights", {{{"name", "w"}, {"rewards", {{"Progress", "2"}}}}}}}, "its weight is not a number"},
         {{{"seeds", {1, 2, 1}}}, "\"seeds\" lists 1 twice"},
         {{{"settings", Json::array({entry("a"), entry("a__b")})}, {"weights", Json::array({entry("b__c"), entry("c")})}},
             "a / b__c and a__b / c would share the folder a__b__c__seed1"}};
@@ -685,6 +691,7 @@ void SweepSpecsAreChecked(fs::path const& root, fs::path const& project)
         Outcome const outcome = Run("sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"");
         Check(outcome.code == 1 && Contains(outcome.output, reason) && !fs::exists(root / "checked.sweep"),
             "sweep: refused before anything runs, " + change.dump() + ": " + outcome.output);
+        fs::remove_all(root / "checked.sweep");
     }
 }
 
@@ -760,21 +767,25 @@ void SweepResumeAnswersTheSpec(fs::path const& root, fs::path const& source)
         "sweep: the runs of another project are not published: " + other.output);
 }
 
-/** @brief A sweep whose trainings are all refused ranks nothing: exit 1; one that evaluated some runs keeps exit 0. */
-void SweepWithoutAnyScoreFails(fs::path const& root, fs::path const& project)
+/** @brief A sweep whose trainings all fail ranks nothing: exit 1; one that evaluated some runs keeps exit 0. */
+void SweepWithoutAnyScoreFails(fs::path const& root)
 {
-    fs::path const spec = root / "typo.json";
-    Json document{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"},
-        {"settings", Json::array({{{"name", "typo"}, {"ppo", {{"learning_rat", 0.1}}}}})}};
+    fs::path const project = MakeProject(root / "failing-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    // The environment of the training seed 1 fails at its first step.
+    WriteText(project / "fail-seeds.fixture", "2 1");
+    fs::path const spec = root / "failing.json";
+    Json document{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "smoke"}};
     WriteJson(spec, document);
     std::string const line = " --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"";
     Outcome const none = Run("sweep" + line);
-    Check(none.code == 1 && Contains(none.output, "no run was evaluated") && fs::exists(root / "typo.sweep" / "summary.json"),
+    Check(none.code == 1 && Contains(none.output, "no run was evaluated") && fs::exists(root / "failing.sweep" / "summary.json"),
         "sweep: exit 1 when nothing was evaluated: " + none.output);
-    document["settings"].push_back({{"name", "base"}});
+    document["seeds"] = {1, 2};
     WriteJson(spec, document);
     Outcome const some = Run("sweep --resume" + line);
-    Check(some.code == 0 && !Contains(some.output, "no run was evaluated"), "sweep: one evaluated run is a ranking: " + some.output);
+    Check(some.code == 0 && Contains(some.output, "1 to run") && !Contains(some.output, "no run was evaluated"),
+        "sweep: one evaluated run is a ranking: " + some.output);
 }
 
 /**
@@ -897,7 +908,7 @@ void SweepAndRewards(fs::path const& root)
     SweepRanksByLearningSpeed(root, project);
     SweepSpecsAreChecked(root, project);
     SweepResumeAnswersTheSpec(root, project);
-    SweepWithoutAnyScoreFails(root, project);
+    SweepWithoutAnyScoreFails(root);
     SweepPlaysKilledRunsAgain(root);
     SuitesHaveTheirOwnNames(root, project);
 }

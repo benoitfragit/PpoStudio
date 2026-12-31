@@ -788,6 +788,12 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     fs::path const training = schema::LoadProject(project).Training();
     if (fs::exists(training)) spec.section = SettingsSection(ReadJson(training));
     spec.settings = ReadVariants(root, "settings", spec.section.c_str(), path);
+    for (Variant const& settings : spec.settings)
+    {
+        if (settings.values.contains("seed"))
+            throw std::runtime_error(path.string() + ": \"settings\"." + settings.name + "." + spec.section
+                + " has a \"seed\": list it in \"seeds\"");
+    }
     spec.weights = ReadVariants(root, "weights", "rewards", path);
     if (!root.contains("suite") || !root.at("suite").is_string())
     {
@@ -802,6 +808,32 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     if (root.contains("reference")) spec.reference = ReadReference(root.at("reference"), spec, path);
     RequireOwnFolders(spec, path);
     return spec;
+}
+
+/**
+ * @brief Refuses a sweep of which a run could not train: a setting that training.json does not
+ *        take, or a weight of no reward channel.
+ * @param project The project the runs copy.
+ * @param source The spec, named in the message.
+ */
+void RequireTrainable(SweepSpec const& spec, schema::Project const& project, fs::path const& source)
+{
+    Json const training = ReadJson(project.Training());
+    for (Variant const& settings : spec.settings)
+    {
+        try
+        {
+            (void)schema::ParseTrainingPlan(WithSettings(training, settings).dump(), source.string() + ": \"settings\"." + settings.name);
+        }
+        catch (std::exception const&)
+        {
+            // training.json itself may be at fault: then it says so.
+            (void)schema::LoadTrainingPlan(project.Training());
+            throw;
+        }
+    }
+    Json const task = ReadJson(project.Task());
+    for (Variant const& weights : spec.weights) (void)WithWeights(task, weights);
 }
 
 /**
@@ -1350,6 +1382,7 @@ int Sweep(int argc, char** argv)
         throw std::runtime_error(std::string(error.what())
             + ". (The project may be right now, but this sweep keeps the copy it started from: choose another \"output\")");
     }
+    RequireTrainable(spec, schema::LoadProject(keepsSnapshot ? ProjectIn(base, project) : project), specPath);
     if (!resume && HoldsRuns(spec.output, base))
     {
         throw std::runtime_error("sweep: " + spec.output.string()

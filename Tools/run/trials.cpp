@@ -59,6 +59,27 @@ char const* SettingsSection(Json const& training)
     return named.Section();
 }
 
+Json WithSettings(Json training, Variant const& settings)
+{
+    Json& section = training[SettingsSection(training)];
+    for (auto const& item : settings.values.items()) section[item.key()] = item.value();
+    return training;
+}
+
+Json WithWeights(Json task, Variant const& weights)
+{
+    for (auto const& item : weights.values.items())
+    {
+        if (!task.contains("rewards") || !task.at("rewards").contains(item.key()) || !item.value().is_number())
+        {
+            throw std::runtime_error("sweep: weights '" + weights.name + "': '" + item.key()
+                + "' is not a reward channel of task.json, or its weight is not a number");
+        }
+        task["rewards"][item.key()]["weight"] = item.value();
+    }
+    return task;
+}
+
 bool EvaluatesDuringTraining(TrialRules const& rules, schema::Project const& project)
 {
     if (rules.RanksSpeed()) return true;
@@ -148,28 +169,10 @@ void PrepareCopy(fs::path const& base, SweepRun const& run)
     fs::path const target = run.Copy();
     fs::remove_all(target);
     schema::Project const copy = CopyProject(base, target).loaded;
-    Json training = ReadJson(copy.Training());
-    Json& settings = training[SettingsSection(training)];
-    for (auto const& item : run.settings->values.items())
-    {
-        settings[item.key()] = item.value();
-    }
-    settings["seed"] = run.seed;
+    Json training = WithSettings(ReadJson(copy.Training()), *run.settings);
+    training[SettingsSection(training)]["seed"] = run.seed;
     WriteJson(copy.Training(), training, "training settings of a run");
-    if (!run.weights->values.empty())
-    {
-        Json task = ReadJson(copy.Task());
-        for (auto const& item : run.weights->values.items())
-        {
-            if (!task.contains("rewards") || !task.at("rewards").contains(item.key()) || !item.value().is_number())
-            {
-                throw std::runtime_error("sweep: weights '" + run.weights->name + "': '" + item.key()
-                    + "' is not a reward channel of task.json, or its weight is not a number");
-            }
-            task["rewards"][item.key()]["weight"] = item.value();
-        }
-        WriteJson(copy.Task(), task, "task of a run");
-    }
+    if (!run.weights->values.empty()) WriteJson(copy.Task(), WithWeights(ReadJson(copy.Task()), *run.weights), "task of a run");
 }
 
 /** @brief File of a run's reward weights, beside its copy (`train --reward-weights`). */
