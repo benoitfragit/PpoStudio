@@ -360,7 +360,7 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
             minClip = i ? std::min(minClip, clip) : clip;
         }
         if (pace)
-            findings.push_back("Actor learning rate may be too high." + evidence + "Recent rate " + Show(rate)
+            findings.push_back("Learning rate may be too high." + evidence + "Recent rate " + Show(rate)
                 + ", minimum KL " + Show(minKl) + " (target " + Show(*target) + "), minimum clip fraction "
                 + Show(minClip) + ". Test: lower only the actor rate in paired restarts. Look for lower KL "
                   "and recovery on held-out seeds. Check advantage outliers if neither improves.");

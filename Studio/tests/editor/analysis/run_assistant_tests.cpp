@@ -134,7 +134,7 @@ int main()
             row.ppo[1].second = .09;
             row.ppo[2].second = .5;
         }
-    expect(log, "Actor learning rate");
+    expect(log, "Learning rate may be too high");
     log.header.settings.clear();
     expect(log);
     log = healthy;
@@ -405,7 +405,7 @@ int main()
     other = plateau;
     metric(other, "approx_kl", .09, 1);
     metric(other, "clip_fraction", .5, 1);
-    expect(other, "Actor learning rate may be too high");
+    expect(other, "Learning rate may be too high");
 
     // A time penalty at every step does not hide that the other channels never pay.
     other = plateau;

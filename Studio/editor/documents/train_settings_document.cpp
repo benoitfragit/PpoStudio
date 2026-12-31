@@ -559,7 +559,7 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     if (actorRate > 3e-3)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::ActorLearningRate},
-            "An actor learning rate of " + Shown(actorRate)
+            "A learning rate of " + Shown(actorRate)
                 + " is large for PPO: watch approx_kl, and lower it if the returns collapse."});
     }
     double const criticRate = values[PpoParameter::CriticLearningRate];
@@ -577,7 +577,7 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     if (values[PpoParameter::EntropyCoefficient] > 0.05)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::EntropyCoefficient},
-            "An entropy bonus above 0.05 can keep the policy random: the returns may never settle."});
+            "Exploration above 0.05 can keep the policy random: the returns may never settle."});
     }
 
     // What the values mean, for a reader learning PPO.

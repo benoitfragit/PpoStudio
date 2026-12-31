@@ -494,8 +494,7 @@ std::optional<HealthCard> PolicyChangeCard(runtime::RunLog const& log)
     if (*recent > 2.0 * limit)
     {
         card.health = Health::Problem;
-        card.message = "Updates move the policy far more than " + reference + ": lower the actor learning rate "
-                       "or the epochs.";
+        card.message = "Updates move the policy far more than " + reference + ": lower the learning rate or the epochs.";
     }
     else if (*recent > limit)
     {

@@ -8,6 +8,7 @@
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <imgui.h>
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -226,6 +228,26 @@ void StaysInPlaceWhenLocked(std::filesystem::path const& folder)
         "the page stays in place: " + std::to_string(before) + " then " + std::to_string(height()));
 }
 
+/** @brief A setting has one name, on this page, in the settings of a run and with the other algorithms. */
+void OneNamePerSetting()
+{
+    std::map<std::string, std::string> names;
+    for (std::size_t index = 0; index < ppokit::core::PpoParameterCount; ++index)
+    {
+        auto const parameter = static_cast<PpoParameter>(index);
+        std::string const key = ppokit::core::SpecOf(parameter).name;
+        names[key] = ppokit::studio::TrainSettingsView::Label(parameter);
+        auto const* const help = ppokit::editor::FindHelp(key);
+        Check(help != nullptr && help->title == names[key], key + " is \"" + names[key] + "\" on every page, not \""
+                + (help != nullptr ? help->title : "") + '"');
+    }
+    for (auto const* const algorithm : {&ppokit::editor::DqnParameterHelp(), &ppokit::editor::SacParameterHelp()})
+        for (ppokit::editor::HelpEntry const& entry : *algorithm)
+            if (auto const known = names.find(entry.name); known != names.end())
+                Check(known->second == entry.title, known->first + " is \"" + known->second + "\" with every algorithm, not \""
+                        + entry.title + '"');
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -249,6 +271,7 @@ int Run()
   "optimizer": { "adam": "rltools" } })");
 
     NumbersTyped();
+    OneNamePerSetting();
     SavedWhileTyping(folder);
     StaysInPlaceWhenLocked(folder);
     {
@@ -352,11 +375,11 @@ int Run()
                 && panel.find("lambda 0.95") == std::string::npos,
             "shown, the advanced settings replace their summary");
         // The end of a schedule is shown once the schedule is on.
-        Check(panel.find("Final entropy bonus") == std::string::npos, "a setting the training does not use is not drawn");
+        Check(panel.find("Final exploration") == std::string::npos, "a setting the training does not use is not drawn");
         view.Document().Set(PpoParameter::EntropySchedule, static_cast<double>(ppokit::core::EntropySchedule::Linear));
         Frame(view);
         Frame(view, &panel);
-        Check(panel.find("Final entropy bonus") != std::string::npos, "with the schedule on, its end is drawn");
+        Check(panel.find("Final exploration") != std::string::npos, "with the schedule on, its end is drawn");
         view.Document().Undo();
         view.SetAdvancedShown(false);
         view.Document().Set(PpoParameter::Environments, 4);

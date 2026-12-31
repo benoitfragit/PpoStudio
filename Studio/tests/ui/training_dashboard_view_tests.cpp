@@ -499,7 +499,7 @@ void VerdictsFirst()
         Check(Has(learning, "Needs attention: critic fit, policy change."),
             "a troubled run names what to look at: " + learning);
         Check(Has(learning, "Too large: lower the learning rate.") && Has(learning, "0.09 \xC2\xB7 above target 0.02")
-                && Has(learning, "Open \"Actor learning rate\" in Training")
+                && Has(learning, "Open \"Learning rate\" in Training")
                 && Has(learning, "Worse than a constant. Check target scale and value loss.")
                 && !Has(learning, "Open \"Critic learning rate\" in Training"),
             "link the actor setting without prescribing a critic learning rate: " + learning);
@@ -950,7 +950,7 @@ int Run()
             std::filesystem::remove_all(untrained);
         }
         std::string const settings = TabText(view, Tab::Settings);
-        Check(Has(settings, "Read only: as at the start of this run.") && Has(settings, "Discount factor (gamma)"),
+        Check(Has(settings, "Read only: as at the start of this run.") && Has(settings, "Horizon (gamma)"),
             "Settings: the run's hyper-parameters, read only: " + settings);
         {
             std::filesystem::path const dqnPath = std::filesystem::temp_directory_path() / "ppokit_dashboard_dqn_tests.jsonl";

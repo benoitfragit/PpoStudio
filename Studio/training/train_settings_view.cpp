@@ -31,11 +31,10 @@ namespace {
 
 using core::PpoParameter;
 
-/** @brief One of the settings shown first: its name and its explanation in plain words. */
+/** @brief One of the settings shown first, with its explanation in plain words. */
 struct MainSetting final
 {
     PpoParameter parameter;
-    char const* label;
     /** @brief One sentence; the horizon writes its own (HorizonExplanation). */
     char const* explanation;
     /** @brief Unit written after the value, or nullptr. */
@@ -44,13 +43,13 @@ struct MainSetting final
 
 /** @brief The five settings that matter most, in reading order; the others are advanced. */
 constexpr std::array<MainSetting, 5> MainSettings{{
-    {PpoParameter::ActorLearningRate, "Learning rate", "Size of each learning step. Lower it if the curves jump around.",
+    {PpoParameter::ActorLearningRate, "Size of each learning step. Lower it if the curves jump around.",
         nullptr},
-    {PpoParameter::Gamma, "Horizon (gamma)", nullptr, nullptr},
-    {PpoParameter::RolloutSteps, "Data per update", "Steps collected before each update. More is steadier but slower.",
+    {PpoParameter::Gamma, nullptr, nullptr},
+    {PpoParameter::RolloutSteps, "Steps collected before each update. More is steadier but slower.",
         "steps"},
-    {PpoParameter::EntropyCoefficient, "Exploration", "Higher keeps the agent trying new actions for longer.", nullptr},
-    {PpoParameter::Environments, "Parallel environments", "Episodes run at the same time while collecting.", nullptr},
+    {PpoParameter::EntropyCoefficient, "Higher keeps the agent trying new actions for longer.", nullptr},
+    {PpoParameter::Environments, "Episodes run at the same time while collecting.", nullptr},
 }};
 
 /** @brief The main setting of a parameter, or null for an advanced one. */
@@ -544,7 +543,6 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
 
 char const* TrainSettingsView::Label(PpoParameter parameter)
 {
-    if (MainSetting const* const main = FindMain(parameter)) return main->label;
     char const* const name = core::SpecOf(parameter).name;
     editor::HelpEntry const* const help = editor::FindHelp(name);
     return help != nullptr ? help->title : name;
