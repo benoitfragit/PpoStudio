@@ -79,9 +79,9 @@ void ReadMessage(std::string const& content)
 protocol::Project SomeProject()
 {
     protocol::Project project;
-    project.name = "Cloudbreak";
-    project.folder = "cloudbreak";
-    for (char const* const path : {"cloudbreak/environment.so", "cloudbreak/project.json", "shared/map.bin"})
+    project.name = "Harbor";
+    project.folder = "harbor";
+    for (char const* const path : {"harbor/environment.so", "harbor/project.json", "shared/map.bin"})
     {
         protocol::ManifestFile file;
         file.path = path;
@@ -242,7 +242,7 @@ std::vector<std::string> Notebooks()
     std::filesystem::path const folder = Scratch() / "worker-seed";
     distributed::worker::Notebook notebook(folder);
     notebook.Meet({}, {});
-    notebook.Allow({}, {"Cloudbreak", std::string(64, 'c'), true});
+    notebook.Allow({}, {"Harbor", std::string(64, 'c'), true});
     return {ReadFile(folder / "worker.json")};
 }
 

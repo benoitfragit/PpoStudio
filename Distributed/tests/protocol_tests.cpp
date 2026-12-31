@@ -158,7 +158,7 @@ void Messages()
     Whole("a status", Encode(Status{true, 3}), [](Bytes const& bytes) { Check(DecodeStatus(bytes).busy, "with what it says"); });
     Whole("a refusal", Encode(Refusal{RefusalReason::NotAllowed, "no"}), [](Bytes const& bytes) { Check(DecodeRefusal(bytes).text == "no", "with its reason"); });
     Project project;
-    project.name = "Cloudbreak";
+    project.name = "Harbor";
     project.folder = "game";
     project.manifest = Files({"game/a.so", "game/project.json"});
     project.manifest.files[0].executable = true;

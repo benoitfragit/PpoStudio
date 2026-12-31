@@ -57,13 +57,13 @@ void NotebookKeepsWhoItIs()
         notebook.SetName("PC-Salon");
         notebook.SetThreads(6);
         ticket = notebook.Meet(Main(1), {});
-        notebook.Allow(Main(1), {"Cloudbreak", "abc", false});
+        notebook.Allow(Main(1), {"Harbor", "abc", false});
         CheckRefused<std::invalid_argument>([&] { notebook.SetName("two\nlines"); }, "not a name", "a name on two lines");
     }
     worker::Notebook notebook(home);
     Check(notebook.Id() == id && notebook.Code().Text() == code && notebook.Name() == "PC-Salon" && notebook.Threads() == 6, "a worker is the same once started again");
     Check(notebook.Meet(Main(1), ticket) == ticket, "a main computer that shows its ticket is recognised");
-    Check(notebook.Find(Main(1), "Cloudbreak").has_value() && !notebook.Find(Main(1), "Pong") && !notebook.Find(Main(2), "Cloudbreak"), "a permission is for one project of one computer");
+    Check(notebook.Find(Main(1), "Harbor").has_value() && !notebook.Find(Main(1), "Pong") && !notebook.Find(Main(2), "Harbor"), "a permission is for one project of one computer");
 #if !defined(_WIN32)
     auto const others = fs::perms::group_all | fs::perms::others_all;
     Check((fs::status(home / "worker.json").permissions() & others) == fs::perms::none, "the code is readable by its user alone");
@@ -71,14 +71,14 @@ void NotebookKeepsWhoItIs()
 #endif
 
     protocol::Ticket const other = notebook.Meet(Main(1), {});
-    Check(other != ticket && !notebook.Find(Main(1), "Cloudbreak"), "who takes the identity of another computer finds nothing allowed");
+    Check(other != ticket && !notebook.Find(Main(1), "Harbor"), "who takes the identity of another computer finds nothing allowed");
 
     std::uint32_t const serial = notebook.CodeSerial();
-    notebook.Allow(Main(1), {"Cloudbreak", "abc", true});
+    notebook.Allow(Main(1), {"Harbor", "abc", true});
     notebook.NewCode();
-    Check(notebook.Code().Text() != code && notebook.CodeSerial() != serial && !notebook.Find(Main(1), "Cloudbreak"), "a new code forgets everything");
-    notebook.Allow(Main(1), {"Cloudbreak", "abc", true});
-    Check(!notebook.Find(Main(1), "Cloudbreak"), "nothing is allowed to a computer that was forgotten");
+    Check(notebook.Code().Text() != code && notebook.CodeSerial() != serial && !notebook.Find(Main(1), "Harbor"), "a new code forgets everything");
+    notebook.Allow(Main(1), {"Harbor", "abc", true});
+    Check(!notebook.Find(Main(1), "Harbor"), "nothing is allowed to a computer that was forgotten");
 
     for (std::uint8_t number = 0; number < 100; ++number) notebook.Meet(Main(number), {});
     notebook.Allow(Main(99), {"first", "", false});
@@ -94,14 +94,14 @@ void DeskAsksOnce()
     worker::Desk desk(worker::Permission::Ask);
     auto job = desk.Take("PC-Bureau");
     Check(job != nullptr && desk.Take("PC-Salon") == nullptr, "one main program at a time");
-    job->Show("Cloudbreak");
-    Check(desk.Now().busy && desk.Now().project == "Cloudbreak", "the desk says what it does");
+    job->Show("Harbor");
+    Check(desk.Now().busy && desk.Now().project == "Harbor", "the desk says what it does");
     job.reset();
     Check(!desk.Now().busy && desk.Take("PC-Salon") != nullptr, "the place is free again");
 
     worker::Question question;
     question.main = "PC-Bureau";
-    question.project = "Cloudbreak";
+    question.project = "Harbor";
     auto const ask = [&](worker::Decision decision) {
         std::thread user([&] {
             Check(Await([&] { return desk.Now().question.has_value(); }), "the question is shown");
@@ -291,16 +291,16 @@ void OptionsAndTexts()
     Check(worker::MakeView(state).state == "Waiting, connected to PC-Bureau", "a worker that is seen");
     state.desk.busy = true;
     state.desk.main = "PC-Bureau";
-    state.desk.project = "Cloudbreak";
+    state.desk.project = "Harbor";
     worker::View const helping = worker::MakeView(state);
-    Check(helping.state == "Helping PC-Bureau: Cloudbreak" && helping.helping, "a worker that helps");
+    Check(helping.state == "Helping PC-Bureau: Harbor" && helping.helping, "a worker that helps");
     worker::Question question;
     question.number = 4;
     question.main = "PC-Bureau";
-    question.project = "Cloudbreak";
+    question.project = "Harbor";
     state.desk.question = question;
     worker::View const asking = worker::MakeView(state);
-    Check(asking.questionNumber == 4 && asking.question.find("PC-Bureau wants to run 'Cloudbreak'") == 0 && asking != helping, "the question names the project and the computer");
+    Check(asking.questionNumber == 4 && asking.question.find("PC-Bureau wants to run 'Harbor'") == 0 && asking != helping, "the question names the project and the computer");
     Check(asking.state == "Waiting for your answer", "it does not say that it helps before it may");
     state.desk.question->main = "PC " + std::string(97, 'x');
     state.desk.question->project = std::string(100, 'y');

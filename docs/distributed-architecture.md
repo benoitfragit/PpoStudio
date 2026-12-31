@@ -71,7 +71,7 @@ the user says so. Its data may change without a question, so it names no library
 `PPOKIT_LIBRARIES_INSIDE` for that, and the new programs of a project take their place there once its user allows them. What an allowed
 project does there, it does with the rights of that user: nothing confines it.
 
-The folders beside the project are those `project.json` declares, such as `"companions": ["../CloudbreakPilot"]`. Without that key, they
+The folders beside the project are those `project.json` declares, such as `"companions": ["../HarborPilot"]`. Without that key, they
 are those its JSON files name with `../`, and the command says which ones it took. `sweep`, `tune`, `bench` and `check` copy a project the
 same way. A path that leads further, such as `../../Shared`, is refused with the name of the file that holds it.
 
