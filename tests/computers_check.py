@@ -36,7 +36,7 @@ def main():
             training["ppo"].update(environments=4, rollout_steps=8192, epochs=1)
             (game / "training.json").write_text(json.dumps(training))
             project = ["--project", game]
-        with LoopbackComputers(RUN, WORKER, root / "computers", names=("PC-Salon",), added=False, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
+        with LoopbackComputers("computers_check", RUN, WORKER, root / "computers", names=("PC-Salon",), added=False, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
             code = others.code("PC-Salon")
             command = [RUN, "computers", "check", *project, "--report", report, "--seconds", "1"]
             process = subprocess.Popen(command, env=others.environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

@@ -142,7 +142,7 @@ def threads_change_nothing(root):
 
 def computers_change_nothing(root, count):
     """Every case with `count` computers beside this one, against one thread of this one."""
-    with LoopbackComputers(RUN, WORKER, root / f"computers{count}", count, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
+    with LoopbackComputers("collection", RUN, WORKER, root / f"computers{count}", count, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
         for case in CASES:
             reference = case.project(root, f"alone{count}")
             case.train(reference, case.updates, "--threads", "1")
@@ -212,7 +212,7 @@ def interrupted(root, others, label, accident, updates=4, save_every=3):
 
 def accidents(root):
     home = root / "accidents"
-    with LoopbackComputers(RUN, WORKER, home, 2, PPOKIT_COMPUTERS_EVEN_SHARES="1", PPOKIT_COMPUTERS_SILENCE="2") as others:
+    with LoopbackComputers("collection", RUN, WORKER, home, 2, PPOKIT_COMPUTERS_EVEN_SHARES="1", PPOKIT_COMPUTERS_SILENCE="2") as others:
         def goes_on(label, name, reason, accident, updates=3, save_every=3):
             project, code, output = interrupted(root, others, label, accident, updates, save_every)
             check(code == 0 and f"{name} no longer helps: " in output and reason in output, f"{label}: exit {code}\n{output}")
@@ -269,7 +269,7 @@ def measures(root):
         return json.loads(lines[0])
     project = CASES[0].project(root, "measured", key=False)
     before = (project / "training.json").read_bytes()
-    with LoopbackComputers(RUN, WORKER, root / "measures", 1) as others:
+    with LoopbackComputers("collection", RUN, WORKER, root / "measures", 1) as others:
         environment = others.environment
         found = estimate(project)
         check(found["schema"] == "ppokit.computers-estimate/1" and found["needs_random_key"] and found["refused"] == "" and found["sentence"], f"{found}")

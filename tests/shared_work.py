@@ -32,7 +32,7 @@ class Computers(LoopbackComputers):
     """Two workers, added on this one."""
 
     def __init__(self, folder):
-        super().__init__(runner, worker, folder, threads=2, names=("PC-Salon", "PC-Bureau"))
+        super().__init__("shared_work " + (part or "eval"), runner, worker, folder, threads=2, names=("PC-Salon", "PC-Bureau"))
 
     def run(self, *arguments, expected_exit=0):
         result = subprocess.run([runner, *arguments], env=self.environment, capture_output=True, encoding="utf-8", errors="replace")

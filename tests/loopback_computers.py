@@ -19,14 +19,19 @@ def await_that(condition, what, seconds=30):
     return found
 
 
+# Where each test draws the four ports of its computers. CTest runs several tests at the same time, and none may take the ports of
+# another: Distributed/tests/network_tests.cpp has those from 20000 to 23999. From 32768 on, Linux gives ports to any program.
+PORTS = {"collection": range(24000, 26000, 4), "computers_check": range(26000, 28000, 4), "shared_work eval": range(28000, 30000, 4),
+         "shared_work trials": range(30000, 32000, 4)}
+
+
 class LoopbackComputers:
     """Workers named PC-1, PC-2..., or as `names` says, that `ppokit-run --computers` finds with `environment`; close them at the end.
-    With `added` false, their codes are for the caller to type."""
+    `test` is the one of PORTS that runs. With `added` false, their codes are for the caller to type."""
 
-    def __init__(self, runner, worker, folder, count=0, threads=1, names=(), added=True, **variables):
+    def __init__(self, test, runner, worker, folder, count=0, threads=1, names=(), added=True, **variables):
         self.runner, self.worker, self.folder, self.threads = Path(runner), Path(worker), Path(folder), threads
-        # Ports of its own, so that several of these tests may run at the same time.
-        port = 20000 + 4 * random.SystemRandom().randrange(2500)
+        port = random.SystemRandom().choice(PORTS[test])
         self.environment = dict(os.environ, PPOKIT_COMPUTERS_LOOPBACK=str(port), PPOKIT_COMPUTERS_DIR=str(self.folder / "computers"),
                                 **variables)
         self.processes = {}

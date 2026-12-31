@@ -442,8 +442,9 @@ int main(int argc, char** argv)
     if (mode == "main" && argc == 4) return PlayMain(fs::u8path(argv[2]), fs::u8path(argv[3]));
     if (argc != 3) return EXIT_FAILURE;
     fs::path const worker = fs::absolute(fs::u8path(argv[2]));
-    // Ports of its own, so that several of these tests may run at the same time.
-    std::uint16_t const port = static_cast<std::uint16_t>(20000 + 4 * (std::random_device{}() % 2500));
+    // CTest runs several tests at the same time: each draws among ports of its own (the others: tests/loopback_computers.py).
+    std::uint32_t const first = mode == "frozen" ? 22000 : 20000;
+    std::uint16_t const port = static_cast<std::uint16_t>(first + 4 * (std::random_device{}() % 500));
     Set("PPOKIT_COMPUTERS_LOOPBACK", std::to_string(port));
     TemporaryFolder folder;
     Set("PPOKIT_COMPUTERS_DIR", (folder.Path() / "computers").u8string());
