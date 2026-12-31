@@ -2040,7 +2040,7 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
     }
     if (info == nullptr)
     {
-        ImGui::TextColored(FaultText(), "Unknown block type: remove this node.");
+        ImGui::TextColored(FaultText(), "Unknown block type: remove this block.");
         return;
     }
     std::string const name = node.name;
@@ -2227,7 +2227,7 @@ void GraphEditorView::DrawExtraParameters(editor::EditorNode const& node, schema
         }
         Explain("On: the output of an entity is the entity plus what it took from the others, so the block "
                 "learns a correction and a new one barely changes the set. Off: the output is only what was "
-                "taken from the entities. A block added from the palette starts with it on; a network.json that "
+                "taken from the entities. A new block starts with it on; a network.json that "
                 "does not write residual means off.");
     }
     if (type == schema::BlockType::Lstm)
@@ -2409,12 +2409,12 @@ void GraphEditorView::DrawConvolution(editor::EditorNode const& node, bool grid)
     Explain(grid ? "What a filter reads beyond the four sides. none: nothing, the output loses kernel - 1 rows and "
                     "columns. zero: zeros, the size is kept at stride 1. circular_width: the first and last "
                     "columns are joined (a lidar covering 360 degrees) and zeros stand above and below; the size "
-                    "is kept at stride 1. A block added from the palette starts with zero; a network.json that does "
+                    "is kept at stride 1. A new block starts with zero; a network.json that does "
                     "not write padding means none."
                   : "What a filter reads beyond the two ends. none: nothing, the output is kernel - 1 positions "
                     "shorter. zero: zeros, the length is kept at stride 1. circular: the other end, for a ring "
-                    "such as a lidar covering 360 degrees; the length is kept at stride 1. A block added from the "
-                    "palette starts with zero; a network.json that does not write padding means none.");
+                    "such as a lidar covering 360 degrees; the length is kept at stride 1. A new block starts "
+                    "with zero; a network.json that does not write padding means none.");
 }
 
 void GraphEditorView::DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type)
@@ -2429,8 +2429,7 @@ void GraphEditorView::DrawMaskParameters(editor::EditorNode const& node, schema:
                                                                : nlohmann::ordered_json();
             Apply("changed " + name, [&]() { document_.SetParameter(network_, name, "encode_absent", value); });
         }
-        Explain("When enabled, padded entities pass through the encoder before their mask is applied. "
-                   "Keep this enabled for the historical RLMission graph.");
+        Explain("When enabled, padded entities pass through the encoder before their mask is applied.");
         return;
     }
     bool const supportsFill = type == schema::BlockType::MaskedAttention
@@ -2447,7 +2446,7 @@ void GraphEditorView::DrawMaskParameters(editor::EditorNode const& node, schema:
         Apply("changed " + name, [&]() { document_.SetParameter(network_, name, "mask_fill", value); });
     }
     Explain("Finite value substituted for an absent entity before max pooling or attention. "
-               "RLMission historically uses -1e9; changing it changes the network contract.");
+               "Usually -1e9; changing it changes the network contract.");
     if (custom)
     {
         double const shown = node.parameters.value("mask_fill", -1.0e9);
@@ -3003,7 +3002,7 @@ void GraphEditorView::DrawLibraries()
         {
             removed = library.reference;
         }
-        ImGui::SetItemTooltip("Remove this library from network.json (its nodes stay, and are reported)");
+        ImGui::SetItemTooltip("Remove this library from network.json (its blocks stay, and are reported)");
         if (!library.error.empty())
         {
             ImGui::PushTextWrapPos(0.F);
@@ -3138,7 +3137,7 @@ void GraphEditorView::DrawComponentParameters(editor::EditorNode const& node)
     if (component == nullptr)
     {
         ImGui::PushTextWrapPos(0.F);
-        ImGui::TextColored(FaultText(), "No library of this graph provides %s: add its library in the palette.",
+        ImGui::TextColored(FaultText(), "No library of this graph provides %s: add its library in the Blocks panel.",
             node.type.c_str());
         ImGui::PopTextWrapPos();
         return;
