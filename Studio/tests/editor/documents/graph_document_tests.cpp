@@ -232,6 +232,23 @@ void BlueRoundTrip(schema::TaskSchema const& task)
         restored = restored || (node.name == "policy" && node.position.x == 1234 && node.position.y == 56);
     }
     Check(restored, "the layout file restores node positions");
+
+    // The layout only says where the blocks are drawn: a merge conflict or a cut file must not close the drawing.
+    std::string const layout = document.LayoutJson();
+    for (std::string const& unreadable : {"<<<<<<< HEAD\n" + layout + "=======\n" + layout + ">>>>>>> other\n", layout.substr(0, layout.size() / 2)})
+    {
+        std::string laidOut;
+        try
+        {
+            laidOut = GraphDocument::Open(document.GraphJson(), unreadable).LayoutJson();
+        }
+        catch (std::exception const& error)
+        {
+            laidOut = error.what();
+        }
+        Check(laidOut == GraphDocument::Open(document.GraphJson()).LayoutJson(),
+            "an unreadable layout counts as absent, got: " + laidOut.substr(0, 60));
+    }
 }
 
 /** @brief A broken file still opens: errors are shown, not thrown, and point at the wire. */

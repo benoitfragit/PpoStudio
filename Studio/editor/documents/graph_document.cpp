@@ -587,7 +587,8 @@ GraphDocument GraphDocument::Open(std::string_view graphText, std::string_view l
         }
     }
 
-    Json const layout = layoutText.empty() ? Json::object() : ReadJson(layoutText, "graph layout");
+    // The layout only holds the places of the blocks: one that cannot be read counts as absent, and they are placed again.
+    Json const layout = Json::parse(layoutText, nullptr, false);
     for (Network const network : AllNetworks)
     {
         NetworkDocument& target = document.Mutable(network);
