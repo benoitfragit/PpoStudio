@@ -147,7 +147,8 @@ void RequireSound(CollectionLog const& log, EnvironmentSpan span, LogShape const
             "an impossible number of matches");
 }
 
-RangeCollector::RangeCollector(RunSetup const& setup, CollectionStart const& start, std::filesystem::path const& opponents)
+RangeCollector::RangeCollector(
+    RunSetup const& setup, CollectionStart const& start, std::filesystem::path const& opponents, SparePolicies& spare)
     : span_(start.span), shape_(ShapeOf(setup)), environments_(setup, start.seed, start.span.count, 1, false, start.span.first),
       collector_(setup.network, setup.project.root, start.span.count),
       nobody_(setup.task, {}, setup.environment->Info().agentCapacity, setup.settings.seed), observations_(start.span.count),
@@ -164,7 +165,8 @@ RangeCollector::RangeCollector(RunSetup const& setup, CollectionStart const& sta
         weights_ = std::move(weights);
     }
     if (start.matches)
-        opponents_.emplace(*setup.environment, setup.network, setup.project.root, *start.matches, span_.first, start.matchDraws, opponents);
+        opponents_.emplace(
+            *setup.environment, setup.network, setup.project.root, *start.matches, span_.first, start.matchDraws, opponents, spare);
 }
 
 void RangeCollector::ApplyStage(StageToPlay const& stage)
@@ -342,7 +344,7 @@ CollectionState LocalPlayer::Prepare(CollectionStart const& start)
 {
     collectors_.clear();
     for (EnvironmentSpan const span : SpansOf(start.span, threads_))
-        collectors_.push_back(std::make_unique<RangeCollector>(setup_, start.Of(span), opponents_));
+        collectors_.push_back(std::make_unique<RangeCollector>(setup_, start.Of(span), opponents_, spare_));
     return State();
 }
 

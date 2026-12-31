@@ -20,6 +20,19 @@ target_compile_definitions(PPOKitCampaignPlayerTests PRIVATE
     PPOKIT_REACH_SERIAL_ENVIRONMENT="$<TARGET_FILE:reach_serial_environment>"
     PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
 add_test(NAME PPOKitCampaignPlayerTests COMMAND PPOKitCampaignPlayerTests)
+# The opponents of self-play, with the duel.
+if (TARGET duel_environment)
+    add_executable(PPOKitOpponentsTests run/opponents_tests.cpp "${_run}/opponents.cpp")
+    target_include_directories(PPOKitOpponentsTests PRIVATE "${_run}")
+    target_link_libraries(PPOKitOpponentsTests PRIVATE PPOKit::Schema PPOKit::Network PPOKit::Artifacts nlohmann_json::nlohmann_json
+        Threads::Threads)
+    add_dependencies(PPOKitOpponentsTests ppokit_graph_network duel_environment)
+    target_compile_definitions(PPOKitOpponentsTests PRIVATE
+        PPOKIT_DUEL_PROJECT="${PROJECT_SOURCE_DIR}/examples/duel/project"
+        PPOKIT_DUEL_ENVIRONMENT="$<TARGET_FILE:duel_environment>"
+        PPOKIT_SHARED_GRAPH_NETWORK="$<TARGET_FILE:ppokit_graph_network>")
+    add_test(NAME PPOKitOpponentsTests COMMAND PPOKitOpponentsTests)
+endif()
 if (PPOSTUDIO_BUILD_DISTRIBUTED)
     # The same campaigns shared with programs that answer well, badly or no more; and ppokit-run with two real workers.
     add_executable(PPOKitSharedCampaignTests run/shared_campaign_tests.cpp "${_run}/campaign_player.cpp" "${_run}/campaign.cpp"

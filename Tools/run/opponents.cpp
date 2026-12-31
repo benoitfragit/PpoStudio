@@ -13,6 +13,36 @@
 namespace ppokit::tools {
 namespace fs = std::filesystem;
 
+void SparePolicies::CloseTheRest()
+{
+    if (policies_.size() > most_) policies_.erase(policies_.begin(), policies_.end() - static_cast<std::ptrdiff_t>(most_));
+}
+
+void SparePolicies::Limit(std::size_t most)
+{
+    std::lock_guard<std::mutex> const lock(mutex_);
+    most_ = most;
+    CloseTheRest();
+}
+
+std::optional<OpenedPolicy> SparePolicies::Take(std::string const& digest)
+{
+    std::lock_guard<std::mutex> const lock(mutex_);
+    auto const found = std::find_if(policies_.begin(), policies_.end(), [&](OpenedPolicy const& policy) { return policy.digest == digest; });
+    if (found == policies_.end()) return std::nullopt;
+    std::optional<OpenedPolicy> taken(std::move(*found));
+    policies_.erase(found);
+    return taken;
+}
+
+void SparePolicies::Give(OpenedPolicy policy)
+{
+    if (policy.digest.empty()) return;
+    std::lock_guard<std::mutex> const lock(mutex_);
+    policies_.push_back(std::move(policy));
+    CloseTheRest();
+}
+
 Opponent::Opponent(environment::EnvironmentLibrary const& game,
     std::shared_ptr<network::NetworkLibrary const> network, fs::path project)
     : match_(game.MatchInterface()), network_(std::move(network)), project_(std::move(project)),
@@ -23,18 +53,24 @@ Opponent::Opponent(environment::EnvironmentLibrary const& game,
     if (!match_) throw std::invalid_argument("this environment does not support self-play (PPOKIT_OPPONENT)");
 }
 
-void Opponent::Load(fs::path const& path, std::string const& digest)
+void Opponent::Load(fs::path const& path, std::string const& digest, SparePolicies* spare)
 {
-    if (digest == digest_ && !digest.empty()) return;
-    auto verify = [&] {
-        if (artifacts::Sha256OfFile(path) != digest)
-            throw std::runtime_error("opponent policy changed: " + path.string());
-    };
-    verify();
-    if (available_.size() == 1) single_ = std::make_unique<network::Policy>(network_, project_, path);
-    else team_ = std::make_unique<network::TeamPolicy>(network_, project_, path);
-    verify();
-    digest_ = digest;
+    if (digest == policy_.digest && !digest.empty()) return;
+    auto next = spare ? spare->Take(digest) : std::nullopt;
+    if (!next)
+    {
+        auto verify = [&] {
+            if (artifacts::Sha256OfFile(path) != digest)
+                throw std::runtime_error("opponent policy changed: " + path.string());
+        };
+        verify();
+        next.emplace().digest = digest;
+        if (available_.size() == 1) next->single = std::make_unique<network::Policy>(network_, project_, path);
+        else next->team = std::make_unique<network::TeamPolicy>(network_, project_, path);
+        verify();
+    }
+    if (spare) spare->Give(std::move(policy_));
+    policy_ = std::move(*next);
 }
 
 void Opponent::Begin(environment::Environment& game, std::uint64_t seed, std::string const& script)
@@ -42,8 +78,8 @@ void Opponent::Begin(environment::Environment& game, std::uint64_t seed, std::st
     scripted_ = !script.empty();
     if (!scripted_)
     {
-        if (single_) single_->StartEpisode();
-        else if (team_) team_->StartEpisode();
+        if (policy_.single) policy_.single->StartEpisode();
+        else if (policy_.team) policy_.team->StartEpisode();
         else throw std::logic_error("opponent has no policy");
     }
     PpokitMatchV1 call{};
@@ -75,12 +111,12 @@ void Opponent::Decide(environment::Environment& game)
         }
         else std::fill_n(observations_.data() + i * width, width, 0.F);
     std::fill(actions_.begin(), actions_.end(), 0.F);
-    if (single_)
+    if (policy_.single)
     {
-        if (available_.front()) single_->Act(observations_.data(), actions_.data(), true);
-        else single_->StartEpisode();
+        if (available_.front()) policy_.single->Act(observations_.data(), actions_.data(), true);
+        else policy_.single->StartEpisode();
     }
-    else team_->Act(observations_.data(), available_.data(), actions_.data());
+    else policy_.team->Act(observations_.data(), available_.data(), actions_.data());
     for (float action : actions_)
         if (!std::isfinite(action)) throw std::runtime_error("invalid opponent action");
     PpokitMatchV1 decision{};
@@ -152,8 +188,8 @@ std::uint64_t MatchSeed(std::uint64_t key) { return Mix(key + 2); }
 
 RangeOpponents::RangeOpponents(environment::EnvironmentLibrary const& game,
     std::shared_ptr<network::NetworkLibrary const> const& network, fs::path const& project, MatchTerms terms, std::size_t first,
-    std::vector<std::uint64_t> draws, fs::path folder)
-    : terms_(std::move(terms)), first_(first), draws_(std::move(draws)), folder_(std::move(folder))
+    std::vector<std::uint64_t> draws, fs::path folder, SparePolicies& spare)
+    : terms_(std::move(terms)), first_(first), draws_(std::move(draws)), folder_(std::move(folder)), spare_(spare)
 {
     seats_.reserve(draws_.size());
     for (std::size_t index = 0; index < draws_.size(); ++index) seats_.push_back({Opponent(game, network, project), {}});
@@ -167,7 +203,7 @@ void RangeOpponents::Begin(std::size_t index, environment::Environment& game)
     std::uint64_t const key = lane + DrawStep * (++draws_.at(index));
     auto const drawn = DrawOpponent(key, terms_.scripted, pool_.size());
     seat.playing = drawn ? pool_.at(*drawn) : std::string();
-    if (drawn) seat.actor.Load(folder_ / (seat.playing + ".ppokit"), seat.playing);
+    if (drawn) seat.actor.Load(folder_ / (seat.playing + ".ppokit"), seat.playing, &spare_);
     seat.actor.Begin(game, MatchSeed(key), drawn ? std::string() : terms_.script);
 }
 
@@ -186,6 +222,7 @@ Competition::Competition(schema::Project const& project, environment::Environmen
         throw std::runtime_error("unmanaged opponents directory: move it before using self-play");
     contract_ = artifacts::Sha256Hex(runtime::CompetitionText(plan_) + artifacts::Sha256OfFile(project.Task())
         + artifacts::Sha256OfFile(project.Network()) + std::to_string(seed_) + "/" + std::to_string(count));
+    spare_.Limit(static_cast<std::size_t>(plan_.keep));
     slots_.reserve(count);
     for (std::size_t i = 0; i < count; ++i) slots_.push_back({Opponent(game, network, project.root), {}});
     if (!state.is_null()) Restore(state, generation);
@@ -280,7 +317,7 @@ void Competition::Begin(std::size_t index, environment::Environment& game)
         return;
     }
     slot.playing = pool_.at(*chosen);
-    slot.actor.Load(File(slot.playing->digest), slot.playing->digest);
+    slot.actor.Load(File(slot.playing->digest), slot.playing->digest, &spare_);
     slot.actor.Begin(game, MatchSeed(key), {});
 }
 
@@ -377,7 +414,7 @@ void Competition::Restore(Json const& state, std::uint64_t generation)
         if (!DigestName(digest) || update > generation || !Due(update) || (!pool_.empty() && update <= pool_.back()->update)
             || std::any_of(pool_.begin(), pool_.end(), [&](auto const& p) { return p->digest == digest; }))
             throw std::runtime_error("invalid snapshot identity or order");
-        slots_.front().actor.Load(File(digest), digest);
+        slots_.front().actor.Load(File(digest), digest, &spare_);
         if (artifacts::ReadArtifactHeader(File(digest)).updates != update)
             throw std::runtime_error("wrong opponent update");
         auto const record = ReadRecord(row.at("record"), remaining.Games());
