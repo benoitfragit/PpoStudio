@@ -3387,6 +3387,26 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     std::filesystem::remove_all(folder / "checkpoints");
     train();
     Check(given() && inForce() == 0.75, "a training from zero takes the weights of the page, also after an edit in another editor");
+
+    // The network changed since: the agent no longer fits it, and the way out is next to the reason.
+    std::uint64_t const updates = artifacts::ReadArtifactHeader(window.Project().LatestCheckpoint()).updates;
+    window.Network()->Change("a wider block", [](editor::GraphDocument& network) {
+        for (editor::EditorNode const& node : network.At(editor::Network::Actor).nodes)
+        {
+            if (!node.parameters.contains("width")) continue;
+            network.SetParameter(editor::Network::Actor, node.name, "width", node.parameters.at("width").get<int>() + 8);
+            return;
+        }
+        Check(false, "the actor has a block with a width");
+    });
+    Check(window.Network()->Dirty() && !window.Launch(schema::ProjectCommand::Train) && window.StatusIsError(),
+        "a training cannot go on with another network: " + window.Status());
+    ImVec2 const fresh = FindItem(window, "From scratch");
+    Check(fresh.x > 0.F, "the refusal offers to start from scratch");
+    Click(window, fresh);
+    train();
+    Check(artifacts::ReadArtifactHeader(window.Project().LatestCheckpoint()).updates <= updates && !window.StatusIsError(),
+        "and the next Train does: " + window.Status());
 }
 
 /** @brief A training that stops when a suite passes: Studio says so, and trains without it once the suite is off. */

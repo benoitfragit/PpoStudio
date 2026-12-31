@@ -1295,6 +1295,13 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         control_ = std::move(session);
         dashboard_->SetSupervisor(command == schema::ProjectCommand::Train ? control_.get() : nullptr);
     }
+    catch (artifacts::ArtifactMismatch const& mismatch)
+    {
+        // The agent was trained for other files: a training can start without it.
+        Report(mismatch.what(), true);
+        statusOffersFresh_ = command == schema::ProjectCommand::Train;
+        return false;
+    }
     catch (std::exception const& error)
     {
         Report(error.what(), true);
