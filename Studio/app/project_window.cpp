@@ -2583,10 +2583,7 @@ void ProjectWindow::DrawRunningActions()
         stopHelp = "Ask training to save a checkpoint and stop after the current update.";
     bool const pressed = ImGui::Button(StopLabel());
     ItemTooltip(stopHelp);
-    stopButtonCenter_ = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    stopButtonCenter_.x = (stopButtonCenter_.x + maximum.x) * 0.5F;
-    stopButtonCenter_.y = (stopButtonCenter_.y + maximum.y) * 0.5F;
+    stopButtonCenter_ = ItemCenter();
     if (pressed) StopOrKill();
 }
 

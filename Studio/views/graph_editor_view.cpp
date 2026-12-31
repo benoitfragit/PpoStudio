@@ -220,14 +220,6 @@ ImVec4 FaultText() noexcept
     return HealthColor(editor::Health::Watch);
 }
 
-/** @brief Middle of the item just drawn, in screen pixels. */
-ImVec2 ItemCenter()
-{
-    ImVec2 const minimum = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
-}
-
 /** @brief One sentence under a setting of the panel: what it does. */
 void Explain(char const* text)
 {

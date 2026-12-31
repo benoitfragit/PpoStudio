@@ -62,14 +62,6 @@ TuneVerdict ReadTuneVerdict(fs::path const& summary)
     return ParseTuneVerdict(text.str());
 }
 
-/** @brief Middle of the item drawn last. */
-ImVec2 LastItemCenter()
-{
-    ImVec2 const minimum = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
-}
-
 TuneRow RowOf(editor::TuneDocument const& document, editor::TuneEntry const& entry)
 {
     TuneRow row;
@@ -378,7 +370,7 @@ std::optional<TuneAction> TunePanel::Draw(TuneContext const& context)
         {
             expandedChallenger_ = expandedChallenger_.empty() ? document_.challenger : std::string{};
         }
-        hotspots_.compare = LastItemCenter();
+        hotspots_.compare = ItemCenter();
         if (!expandedChallenger_.empty())
         {
             MutedWrapped("Only seeds with scores for both finalists can be compared.");
@@ -417,7 +409,7 @@ bool TunePanel::DrawSearchButton(TuneContext const& context)
         clicked = true;
     }
     ImGui::EndDisabled();
-    hotspots_.search = LastItemCenter();
+    hotspots_.search = ItemCenter();
     ItemTooltip(blocked != nullptr ? blocked : WhatItDoes);
     // The one reason the user can remove: said without waiting for the pointer.
     if (context.runner && !context.hasSuite) MutedWrapped(blocked);
@@ -455,7 +447,7 @@ bool TunePanel::DrawWinner(TuneContext const& context)
         clicked = true;
     }
     ImGui::EndDisabled();
-    hotspots_.apply = LastItemCenter();
+    hotspots_.apply = ItemCenter();
     ItemTooltip("Writes these values into training.json. The former file is kept beside it as "
                 "training.json.before-tune.");
     ImGui::SameLine();

@@ -158,6 +158,9 @@ void StatusLine(editor::Health health, char const* sentence, char const* detail 
  */
 void ContinueLine(float width, float gap = -1.F);
 
+/** @brief Middle of the item drawn last, in screen coordinates. */
+ImVec2 ItemCenter();
+
 /**
  * @brief Opens a list of settings: one row each, with the explanation on the left, the value
  *        in the middle and the state on the right. Narrow rows stack these in one cell.

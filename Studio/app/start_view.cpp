@@ -9,6 +9,7 @@
 #include "file_dialogs.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/tools/scaffold.hpp"
@@ -62,14 +63,6 @@ void CopyInto(std::array<char, Size>& buffer, std::string const& text)
     std::size_t const length = std::min(text.size(), buffer.size() - 1);
     std::memcpy(buffer.data(), text.data(), length);
     buffer[length] = '\0';
-}
-
-/** @brief Centre of the widget drawn last, in pixels. */
-ImVec2 LastItemCenter()
-{
-    ImVec2 const low = ImGui::GetItemRectMin();
-    ImVec2 const high = ImGui::GetItemRectMax();
-    return ImVec2((low.x + high.x) * 0.5F, (low.y + high.y) * 0.5F);
 }
 
 /** @brief The template of the form at `index`. */
@@ -187,7 +180,7 @@ void StartView::DrawDemo(float width)
     bool const pressed = IconLabelButton(Label, StudioIcon::Train,
         "It starts from zero, learns in a few seconds, then plays. Nothing to install or to build.", true, true);
     ImGui::PopStyleVar();
-    hotspots_.demo = LastItemCenter();
+    hotspots_.demo = ItemCenter();
     ImGui::Dummy(ImVec2(width, ImGui::GetFontSize() * 0.6F));
     if (pressed)
     {
@@ -204,7 +197,7 @@ void StartView::DrawActions(float width)
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.F, (width - row) * 0.5F));
     bool const openProject = IconTile("Open project", StudioIcon::Open,
         "Open the folder of a project (the one with project.json).", side);
-    hotspots_.openProject = LastItemCenter();
+    hotspots_.openProject = ItemCenter();
     if (openProject)
     {
         OpenFolder();
@@ -212,7 +205,7 @@ void StartView::DrawActions(float width)
     ImGui::SameLine(0.F, spacing);
     bool const newProject = IconTile("New project", StudioIcon::New,
         "Start your own project from an example. Its game is written in C++: it has to be built once.", side);
-    hotspots_.newProject = LastItemCenter();
+    hotspots_.newProject = ItemCenter();
     if (newProject)
     {
         OpenCreateForm();
@@ -244,7 +237,7 @@ void StartView::DrawOpenByPath(float width)
     if (std::exchange(focusPath_, false)) ImGui::SetKeyboardFocusHere();
     bool const entered = ImGui::InputTextWithHint("##project-path", "project folder (the one with project.json)",
         pathBuffer_.data(), pathBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-    hotspots_.projectPath = LastItemCenter();
+    hotspots_.projectPath = ItemCenter();
     ImGui::SameLine();
     bool const open = IconLabelButton("Open", StudioIcon::Open, "Open the project in this folder.", pathBuffer_[0] != '\0', true);
     hotspots_.openPathRight = ImGui::GetItemRectMax().x;
@@ -434,7 +427,7 @@ void StartView::DrawCreateFields()
     bool const browse = NativeDialogsAvailable();
     ImGui::SetNextItemWidth(browse ? -ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x * 2.F : -1.F);
     bool const located = ImGui::InputText("##location", locationBuffer_.data(), locationBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-    hotspots_.location = LastItemCenter();
+    hotspots_.location = ItemCenter();
     if (browse)
     {
         ImGui::SameLine();
@@ -466,7 +459,7 @@ void StartView::DrawCreateButtons(bool typing)
     else if (taken) help = "Choose another name: this one already exists in the folder.";
     else if (!valid) help = "Choose a folder first.";
     bool const create = IconLabelButton("Create", StudioIcon::New, help.c_str(), valid, true);
-    hotspots_.create = LastItemCenter();
+    hotspots_.create = ItemCenter();
     if (create)
     {
         RequestCreate();

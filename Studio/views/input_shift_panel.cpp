@@ -150,9 +150,7 @@ std::optional<InputShift> InputShiftPanel::Draw(schema::Project const& project, 
     ImGui::BeginDisabled(!usable);
     bool const clicked = AccentButton("Open in the viewer");
     ImGui::EndDisabled();
-    ImVec2 const from = ImGui::GetItemRectMin();
-    ImVec2 const to = ImGui::GetItemRectMax();
-    start_ = ImVec2(0.5F * (from.x + to.x), 0.5F * (from.y + to.y));
+    start_ = ItemCenter();
     if (usable)
     {
         MutedWrapped("The replay opens paused. Space plays and pauses, F8 and F7 change the input, R puts it back. The "

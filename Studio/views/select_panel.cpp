@@ -7,6 +7,7 @@
 #include "select_panel.hpp"
 
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -22,13 +23,6 @@ constexpr char KeptPayload[] = "PPOKIT_KEPT";
 constexpr float ListRows = 8.F;
 /** @brief Space above and below the text of a row, in pixels: the lists hold many. */
 constexpr float RowPadding = 1.F;
-
-ImVec2 ItemCenter()
-{
-    ImVec2 const minimum = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
-}
 
 /** @brief Whether `text` contains `part`, whatever the case of the letters. */
 bool Matches(std::string const& text, std::string const& part)

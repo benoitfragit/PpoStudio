@@ -243,9 +243,7 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
             {
                 clicked = index;
             }
-            ImVec2 const minimum = ImGui::GetItemRectMin();
-            ImVec2 const maximum = ImGui::GetItemRectMax();
-            lastActionCenters.emplace_back((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
+            lastActionCenters.push_back(ItemCenter());
             ++index;
         }
     }
@@ -282,6 +280,13 @@ void ContinueLine(float width, float gap)
     float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     float const space = gap < 0.F ? ImGui::GetStyle().ItemSpacing.x : gap;
     if (ImGui::GetItemRectMax().x + space + width <= right) ImGui::SameLine(0.F, space);
+}
+
+ImVec2 ItemCenter()
+{
+    ImVec2 const minimum = ImGui::GetItemRectMin();
+    ImVec2 const maximum = ImGui::GetItemRectMax();
+    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
 }
 
 void StatusLine(editor::Health health, char const* sentence, char const* detail)

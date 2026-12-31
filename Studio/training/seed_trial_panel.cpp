@@ -28,13 +28,6 @@ constexpr char WhatItDoes[] =
     "One training proves little: another seed can say the opposite. This trains the current value and another one on "
     "the same seeds, then says whether the difference is more than luck. Your settings do not change.";
 
-ImVec2 LastItemCenter()
-{
-    ImVec2 const from = ImGui::GetItemRectMin();
-    ImVec2 const to = ImGui::GetItemRectMax();
-    return {0.5F * (from.x + to.x), 0.5F * (from.y + to.y)};
-}
-
 /** @brief A value worth trying first: twice the current one, or the other choice, within the range. */
 double Suggested(core::PpoParameter parameter, double current)
 {
@@ -108,7 +101,7 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     {
         open_ = ImGui::Button("Try a change...");
         if (open_) reveal_ = FramesToSettle;
-        hotspots_.open = LastItemCenter();
+        hotspots_.open = ItemCenter();
         ItemTooltip(WhatItDoes);
         ImGui::PopID();
         return action;
@@ -222,10 +215,10 @@ bool SeedTrialPanel::DrawStart(TuneContext const& context)
     ImGui::BeginDisabled(!blocked.empty());
     bool const clicked = AccentButton((label + "###start").c_str());
     ImGui::EndDisabled();
-    hotspots_.start = LastItemCenter();
+    hotspots_.start = ItemCenter();
     ImGui::SameLine();
     if (ImGui::Button("Cancel")) open_ = false;
-    hotspots_.cancel = LastItemCenter();
+    hotspots_.cancel = ItemCenter();
     std::string const cost = std::to_string(2 * trial_.seeds) + " trainings of " + std::to_string(trial_.updates) + " updates.";
     MutedWrapped(blocked.empty() ? cost.c_str() : blocked.c_str());
     return clicked;
@@ -248,7 +241,7 @@ std::optional<SeedTrialAction> SeedTrialPanel::DrawResult(TuneContext const& con
     std::string const label = "Use " + editor::SeedTrialValue(result_.trial.parameter, result_.trial.tried);
     bool const clicked = ImGui::Button((label + "###use").c_str());
     ImGui::EndDisabled();
-    hotspots_.use = LastItemCenter();
+    hotspots_.use = ItemCenter();
     ItemTooltip("Puts the value in the settings. Save keeps it; Ctrl+Z takes it back.");
     return clicked ? std::optional<SeedTrialAction>(SeedTrialAction::UseValue) : std::nullopt;
 }
@@ -271,7 +264,7 @@ bool SeedTrialPanel::DrawConfirm(TuneContext const& context, core::PpoParameterV
     std::string const label = "Confirm on " + std::to_string(next->seeds) + " new seeds";
     bool const clicked = AccentButton((label + "###confirm").c_str());
     ImGui::EndDisabled();
-    hotspots_.confirm = LastItemCenter();
+    hotspots_.confirm = ItemCenter();
     std::string const help = "The same comparison on seeds " + std::to_string(next->firstSeed) + " to "
         + std::to_string(next->firstSeed + next->seeds - 1) + ", which no trial used: "
         + std::to_string(2 * next->seeds) + " trainings of " + std::to_string(next->updates) + " updates.";

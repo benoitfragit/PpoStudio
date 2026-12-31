@@ -299,14 +299,6 @@ void Move(std::vector<Item>& items, std::size_t index, int offset)
     }
 }
 
-/** @brief Middle of the item just drawn. */
-ImVec2 ItemCenter()
-{
-    ImVec2 const minimum = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
-}
-
 /** @brief Opens the rules of a suite: a row each, what it is about on the left. Closed by ImGui::EndTable. */
 bool BeginRules()
 {

@@ -7,6 +7,7 @@
 #include "team_critic_panel.hpp"
 
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -36,13 +37,6 @@ constexpr PartText PartTexts[] = {
     {"living_fraction", "In play", "Agents still in play, divided by the most the task allows."},
     {"team_fraction", "Team size", "Agents of the team, divided by the most the task allows."},
 };
-
-ImVec2 ItemCenter()
-{
-    ImVec2 const minimum = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
-}
 
 /** @brief The name of a field, amber when what the field holds is refused; the field takes the width left. */
 void FieldLabel(char const* label, bool fault)

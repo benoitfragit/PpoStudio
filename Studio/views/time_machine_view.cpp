@@ -187,14 +187,6 @@ bool HasReplay(editor::Timeline const& timeline, std::size_t index)
     return index < timeline.snapshots.size() && !timeline.snapshots[index].replay.empty();
 }
 
-/** @brief Middle of the item drawn last. */
-ImVec2 LastItemCenter()
-{
-    ImVec2 const minimum = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
-}
-
 /** @brief Smallest and largest score of the points; a flat series is widened so that it has a height. */
 ImVec2 ScoreRange(std::vector<TimeMachinePoint> const& points)
 {
@@ -684,7 +676,7 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
         action = TimeMachineAction{TimeMachineAction::Kind::Play, model_.SuiteName(), std::move(play)};
     }
     ImGui::EndDisabled();
-    hotspots_.play = LastItemCenter();
+    hotspots_.play = ItemCenter();
     ItemTooltip("Opens the viewer on this snapshot, with every snapshot loaded: PageDown and PageUp go to the next "
                 "and the previous one at the same episode and step.");
     ImGui::SameLine();
@@ -697,7 +689,7 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
         action = TimeMachineAction{TimeMachineAction::Kind::Play, model_.SuiteName(), std::move(flip)};
     }
     ImGui::EndDisabled();
-    hotspots_.flip = LastItemCenter();
+    hotspots_.flip = ItemCenter();
     ItemTooltip("Opens the viewer on A and B only: PageDown (or PageUp) flips between them at the same step. "
                 "Choose B with \"Compare with\".");
     if (context.project != nullptr)
@@ -709,7 +701,7 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
             inputShift_.SetOpen(!inputShift_.Open());
         }
         ImGui::EndDisabled();
-        hotspots_.tryInput = LastItemCenter();
+        hotspots_.tryInput = ItemCenter();
         ItemTooltip("Would the agent have decided otherwise with another value of one input? Choose the input, then "
                     "change it at any moment of the replay.");
     }

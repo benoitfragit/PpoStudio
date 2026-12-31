@@ -537,9 +537,7 @@ void TrainingDashboardView::DrawReport()
     ImGui::BeginDisabled(writing);
     bool const clicked = ImGui::Button(writing ? "Writing report...###report" : "Open report###report");
     ImGui::EndDisabled();
-    ImVec2 const from = ImGui::GetItemRectMin();
-    ImVec2 const to = ImGui::GetItemRectMax();
-    reportButton_ = ImVec2(Half * (from.x + to.x), Half * (from.y + to.y));
+    reportButton_ = ItemCenter();
     ItemTooltip("One page that explains this run: verdict, curves with what they mean, possible reasons and how to "
                 "test them. It opens in your browser and can be sent as it is.");
     if (clicked)

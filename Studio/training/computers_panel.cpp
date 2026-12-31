@@ -32,13 +32,6 @@ constexpr float DotInEms = 0.55F;
 constexpr float RowColumnsInEms[] = {11.F, 6.F, 4.F, 4.F, 4.5F};
 constexpr int MostThreads = 65535;
 
-ImVec2 LastItemCenter()
-{
-    ImVec2 const from = ImGui::GetItemRectMin();
-    ImVec2 const to = ImGui::GetItemRectMax();
-    return {0.5F * (from.x + to.x), 0.5F * (from.y + to.y)};
-}
-
 /** @brief The dot of a computer, then its name: what the color means is their tooltip. */
 void NameWithDot(editor::ComputerDot dot, std::string const& name, std::string const& meaning)
 {
@@ -144,13 +137,13 @@ bool ComputersPanel::Draw(ComputersContext const& context)
     if (others.empty())
     {
         asked = ImGui::Button("Add computer...");
-        hotspots_.add = LastItemCenter();
+        hotspots_.add = ItemCenter();
         ItemTooltip("Let another computer help this one.");
     }
     else
     {
         if (ImGui::TextLink(shown ? "Hide###fold" : "Show###fold")) shown_ = !shown;
-        hotspots_.fold = LastItemCenter();
+        hotspots_.fold = ItemCenter();
     }
     if (shown)
     {
@@ -158,7 +151,7 @@ bool ComputersPanel::Draw(ComputersContext const& context)
         ImGui::Indent();
         agreed = DrawOpened(context, others);
         asked = ImGui::Button("Add computer...");
-        hotspots_.add = LastItemCenter();
+        hotspots_.add = ItemCenter();
         ImGui::Unindent();
     }
     if (asked)
@@ -252,7 +245,7 @@ void ComputersPanel::DrawRow(editor::Computer const& computer, std::size_t posit
         session_.Request({enabled ? "enable" : "disable", computer.id});
         if (enabled && session_.Estimated() && !session_.Estimated()->Counts(computer.id)) ++estimateRound_;
     }
-    if (position == 0) hotspots_.use = LastItemCenter();
+    if (position == 0) hotspots_.use = ItemCenter();
     ItemTooltip("Unchecked, this computer is left alone. It stays in the list.");
     ImGui::TableNextColumn();
     ImGui::AlignTextToFramePadding();
@@ -266,7 +259,7 @@ void ComputersPanel::DrawRow(editor::Computer const& computer, std::size_t posit
         measure_.clear();
         problem_.clear();
     }
-    if (position == 0) hotspots_.details = LastItemCenter();
+    if (position == 0) hotspots_.details = ItemCenter();
 }
 
 void ComputersPanel::DrawDetails(editor::Computer const& computer)
@@ -335,7 +328,7 @@ void ComputersPanel::DrawRemoval(editor::Computer const& computer)
     if (!removing_)
     {
         removing_ = ImGui::Button("Remove...");
-        hotspots_.remove = LastItemCenter();
+        hotspots_.remove = ItemCenter();
         return;
     }
     ImGui::AlignTextToFramePadding();
@@ -345,7 +338,7 @@ void ComputersPanel::DrawRemoval(editor::Computer const& computer)
         session_.Request({"remove", computer.id});
         opened_.clear();
     }
-    hotspots_.confirmRemove = LastItemCenter();
+    hotspots_.confirmRemove = ItemCenter();
     ImGui::SameLine();
     if (ImGui::Button("Keep")) removing_ = false;
 }
@@ -401,7 +394,7 @@ bool ComputersPanel::DrawPromise(ComputersContext const& context, std::vector<ed
         ContinueLine(ImGui::CalcTextSize("Make it shareable").x + ImGui::GetStyle().FramePadding.x * 2.F);
         ImGui::BeginDisabled(!context.idle);
         bool const agreed = ImGui::Button("Make it shareable");
-        hotspots_.randomKey = LastItemCenter();
+        hotspots_.randomKey = ItemCenter();
         ImGui::EndDisabled();
         return agreed;
     }
@@ -467,7 +460,7 @@ void ComputersPanel::DrawAddWindow()
         ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsUppercase);
     ImGui::SameLine();
     bool const clicked = AccentButton("Add");
-    hotspots_.confirmAdd = LastItemCenter();
+    hotspots_.confirmAdd = ItemCenter();
     ImGui::EndDisabled();
     ImGui::SameLine();
     bool const cancelled = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
@@ -476,7 +469,7 @@ void ComputersPanel::DrawAddWindow()
     if (!addProblem_.empty()) StatusLine(editor::Health::Watch, "Not added.", addProblem_.c_str());
     ImGui::Spacing();
     if (ImGui::TextLink("It does not appear")) notShown_ = !notShown_;
-    hotspots_.notShown = LastItemCenter();
+    hotspots_.notShown = ItemCenter();
     if (notShown_) DrawNotShown();
     if (added_ || cancelled)
     {
