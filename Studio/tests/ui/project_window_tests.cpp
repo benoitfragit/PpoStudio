@@ -18,6 +18,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/editor/tune_document.hpp"
+#include "ppokit/live/datagram.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
@@ -3997,6 +3998,26 @@ void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
     Click(window, window.StopButtonCenter());
     WaitForProgram(window);
     Check(window.Status() == "Train stopped, as you asked.", "and stops when asked: " + window.Status());
+
+    // Another viewer listens on the port already: the page says so, for a training that goes on and for Play that ends.
+    live::DatagramReceiver const other(0);
+    std::string refusal;
+    try { live::DatagramReceiver const second(other.Port()); }
+    catch (std::runtime_error const& taken) { refusal = taken.what(); }
+    std::ofstream(fakeViewer) << "#!/bin/sh\nsleep 1\necho 'ppokit-viewer: " << refusal << "' >&2\nexit 1\n";
+    std::string const uses = "another viewer already uses port " + std::to_string(other.Port()) + ". Close it";
+    std::string const change = ", or change \"port\" in network.json.";
+    Check(window.Launch(Command::Train), "a training starts beside another viewer: " + window.Status());
+    PollUntil(window, [&] { return window.StatusIsError(); }, std::chrono::seconds(10));
+    Check(window.Running() && window.Status() == "No live view: " + uses + " and press Open viewer" + change,
+        "a live view that cannot open is said on the page, and the training goes on: " + window.Status());
+    Click(window, window.StopButtonCenter());
+    WaitForProgram(window);
+    Check(window.Launch(Command::Inference), "Play starts beside another viewer: " + window.Status());
+    ended = PollUntil(window, [&] { return !window.Running(); }, std::chrono::seconds(30));
+    Frame(window);
+    Check(ended && window.Status() == "Play stopped: " + uses + change && window.StatusIsError(),
+        "and Play says it in the same words: " + window.Status());
 
     // A replay asked during Play takes the one game window: nothing is left to watch, Play ends too.
     std::ofstream(fakeViewer) << "#!/bin/sh\nexec sleep 30\n";

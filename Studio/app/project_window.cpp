@@ -124,6 +124,26 @@ std::string MissingProgramText(std::string const& name)
                                          : "Program '" + name + "' not found: put it beside project.json.";
 }
 
+/**
+ * @brief Why the window of a live game closed by itself. New projects all send their game to the same port: two of them
+ *        watched at once is what a user meets.
+ * @param start What it means for the run: "No live view", "Play stopped".
+ * @param message What the viewer said ("PPOKit datagram: port 47000 is taken"), without its name; empty when it said nothing.
+ * @param again What to do once the other viewer is closed (" and press Open viewer"); empty for nothing.
+ */
+std::string LiveViewProblem(std::string const& start, std::string const& message, char const* again)
+{
+    constexpr std::string_view Port = "port ";
+    constexpr std::string_view Taken = " is taken";
+    std::size_t const taken = message.rfind(Taken);
+    std::size_t const port = message.rfind(Port, taken);
+    if (taken == std::string::npos || port == std::string::npos)
+        return start + ": its game window closed with an error" + (message.empty() ? std::string(".") : ": " + message);
+    std::size_t const number = port + Port.size();
+    return start + ": another viewer already uses port " + message.substr(number, taken - number) + ". Close it" + again
+        + ", or change \"port\" in network.json.";
+}
+
 /** @brief A number of things in words: "1 suite", "5 suites". */
 std::string CountText(std::size_t count, char const* thing)
 {
@@ -1613,6 +1633,7 @@ void ProjectWindow::RequestStop()
 void ProjectWindow::RequestViewerStop()
 {
     if (!viewer_.Running() || viewerStopAt_) return;
+    liveViewerWatched_ = false;
     if (viewerControl_) viewerControl_->Request(ipc::Command::Stop);
     viewerStopAt_ = std::chrono::steady_clock::now();
 }
@@ -1680,10 +1701,12 @@ void ProjectWindow::PollViewerOutput()
         viewerMessage_ = line.substr(prefix.size());
         console_.Add(std::move(line));
     }
-    if (!ended || !replayViewerWatched_) return;
-    replayViewerWatched_ = false;
-    if (viewer_.ExitCode().value_or(0) != 0)
+    if (!ended) return;
+    bool const failed = viewer_.ExitCode().value_or(0) != 0;
+    if (std::exchange(replayViewerWatched_, false) && failed)
         Report("The viewer closed with an error" + (viewerMessage_.empty() ? std::string(".") : ": " + viewerMessage_), true);
+    if (std::exchange(liveViewerWatched_, false) && failed)
+        Report(LiveViewProblem("No live view", viewerMessage_, " and press Open viewer"), true);
 }
 
 void ProjectWindow::Poll()
@@ -1810,8 +1833,7 @@ void ProjectWindow::StopUnwatchedPlay()
     // Esc or the close button of the game window: nothing is left to watch, so the game ends too.
     playWatched_ = false;
     bool const failed = viewer_.ExitCode().value_or(0) != 0;
-    gameClosed_ = !failed ? "Play stopped: its game window was closed."
-        : "Play stopped: its game window closed with an error" + (viewerMessage_.empty() ? std::string(".") : ": " + viewerMessage_);
+    gameClosed_ = failed ? LiveViewProblem("Play stopped", viewerMessage_, "") : "Play stopped: its game window was closed.";
     gameClosedIsError_ = failed;
     RequestStop();
 }
@@ -2705,6 +2727,7 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
                     + std::to_string(static_cast<int>(place.z)) + "," + std::to_string(static_cast<int>(place.w)));
             }
             viewer_.Start(viewer, arguments, project_.root);
+            liveViewerWatched_ = true;
             viewerMessage_.clear();
             viewerControl_ = std::move(session);
             viewerStopAt_.reset();
@@ -4789,6 +4812,7 @@ bool ProjectWindow::OpenReplayViewer(ReplayRequest const& request)
         RequestStop();
     }
     replayViewerWatched_ = false;
+    liveViewerWatched_ = false;
     viewer_.Kill();
     viewerControl_.reset();
     viewerStopAt_.reset();
@@ -4828,6 +4852,7 @@ bool ProjectWindow::StartReplayViewer(ReplayRequest const& request)
         arguments.insert(arguments.end(), {"--control", session->Endpoint()});
         viewer_.Start(viewer, arguments, project_.root);
         replayViewerWatched_ = true;
+        liveViewerWatched_ = false;
         playerWindow_.reset();
         viewerMessage_.clear();
         viewerControl_ = std::move(session);

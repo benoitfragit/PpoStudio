@@ -842,6 +842,8 @@ private:
     editor::Process viewer_;
     /** @brief A replay viewer runs that nothing asked to stop: an error at its end is news. */
     bool replayViewerWatched_ = false;
+    /** @brief The same for the viewer of a live game. */
+    bool liveViewerWatched_ = false;
     /** @brief Last message of the viewer: it may arrive some frames before the end of the program. */
     std::string viewerMessage_;
     std::optional<schema::ProjectCommand> running_;
