@@ -639,6 +639,7 @@ void TrainingDashboardView::TrainingStarted()
     writtenBefore_ = error ? std::filesystem::file_time_type::min() : written;
     endedAt_.reset();
     elsewhere_ = false;
+    reportText_.clear();
 }
 
 void TrainingDashboardView::TrainingEnded()

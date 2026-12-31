@@ -839,6 +839,11 @@ void Report()
     works = false;
     click();
     Check(until("Report written. Open it in a browser"), "without a browser the page says where the report is");
+    std::string next;
+    view.TrainingStarted();
+    Frame(view, &next);
+    Check(!Has(next, "Report written"), "a training that starts takes away the line about the report of the one before: " + next);
+    view.TrainingEnded();
     std::filesystem::remove(report);
     std::filesystem::create_directories(report / "not-a-file");
     click();
