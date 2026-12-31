@@ -91,7 +91,7 @@ float ActionsWidth(std::initializer_list<ViewAction> actions, char const* note)
 bool DrawAction(ViewAction const& action)
 {
     ImGui::BeginDisabled(!action.enabled);
-    ImGui::PushStyleColor(ImGuiCol_Border, action.emphasized ? PrimaryAccent : FrameOutline);
+    ImGui::PushStyleColor(ImGuiCol_Border, action.emphasized && action.enabled ? PrimaryAccent : FrameOutline);
     bool const pressed = ImGui::Button(action.label);
     ImGui::PopStyleColor();
     ImGui::EndDisabled();

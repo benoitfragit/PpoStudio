@@ -340,10 +340,11 @@ void Heading(char const* title, char const* description)
 
 bool AccentButton(char const* label)
 {
+    // The full accent at rest, as Train: a darker one reads as a button that cannot be clicked.
     ImVec4 const accent = PrimaryAccent;
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x * 0.72F, accent.y * 0.72F, accent.z * 0.72F, 1.F));
+    ImGui::PushStyleColor(ImGuiCol_Button, accent);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(accent.x * 0.88F, accent.y * 0.88F, accent.z * 0.88F, 1.F));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(accent.x * 0.72F, accent.y * 0.72F, accent.z * 0.72F, 1.F));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.02F, 0.05F, 0.1F, 1.F));
     bool const pressed = ImGui::Button(label);
     ImGui::PopStyleColor(4);

@@ -62,7 +62,7 @@ struct ViewAction final
     char const* tooltip = nullptr;
     /** @brief False draws the action dimmed and ignores clicks. */
     bool enabled = true;
-    /** @brief True outlines the action in the accent: the one that keeps the work (Save). */
+    /** @brief True outlines the action in the accent while it is enabled: the one that keeps the work (Save). */
     bool emphasized = false;
 };
 

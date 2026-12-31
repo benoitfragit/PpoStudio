@@ -11,7 +11,9 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <imnodes.h>
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <optional>
@@ -459,6 +461,34 @@ void TheDotOfATabIsBesideTheHelp()
         "the help of a tab has the size of the text, not of the names of the tabs");
 }
 
+/** @brief The accent says "this one works now": it never colors what cannot be clicked. */
+void TheAccentMarksWhatCanBeClicked()
+{
+    ImU32 const accent = ImGui::ColorConvertFloat4ToU32(studio::PrimaryAccent);
+    bool enabled = true;
+    auto const button = [&]() {
+        ImGui::BeginDisabled(!enabled);
+        studio::AccentButton("Save");
+        ImGui::EndDisabled();
+    };
+    auto const filled = [&]() {
+        ImVector<ImDrawVert> const& vertices = ImGui::GetDrawData()->CmdLists[0]->VtxBuffer;
+        return std::any_of(vertices.begin(), vertices.end(), [&](ImDrawVert const& vertex) { return vertex.col == accent; });
+    };
+    Frame(button);
+    Check(filled(), "the main button of a question is filled like Train");
+    enabled = false;
+    Frame(button);
+    Check(!filled(), "it is dimmed when it cannot be clicked");
+
+    auto const header = [&]() { studio::ViewHeader("Training", nullptr, {{"Save", nullptr, enabled, true}}); };
+    Frame(header);
+    Check(Drawn(studio::PrimaryAccent).IsInverted(), "Save has no accent when there is nothing to save");
+    enabled = true;
+    Frame(header);
+    Check(!Drawn(studio::PrimaryAccent).IsInverted(), "it has it when there is");
+}
+
 int Run()
 {
     IMGUI_CHECKVERSION();
@@ -484,7 +514,12 @@ int Run()
     ColumnIsBounded();
     BarsStayInsideTheirWidth();
     TheDotOfATabIsBesideTheHelp();
+    // Last: with the colors and the outlines of the studio.
+    ImNodes::CreateContext();
+    studio::ApplyStudioTheme();
+    TheAccentMarksWhatCanBeClicked();
 
+    ImNodes::DestroyContext();
     ImGui::DestroyContext();
     return failures;
 }
