@@ -52,7 +52,8 @@ The deterministic actor is exported. A network using external component blocks i
 
 Studio requires three unused names and a destination supporting hard links, such as NTFS or ext4.
 Use a local folder first for removable media without hard links. Local verification also needs
-permission to execute there. The terminal command keeps its existing replacement rules.
+permission to execute there. In a terminal, `export` replaces its own files when you export again. It
+refuses to replace a file that it did not write: move that file, or choose another `--output`.
 Studio adds no SDK, model, project or command-line format change.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit

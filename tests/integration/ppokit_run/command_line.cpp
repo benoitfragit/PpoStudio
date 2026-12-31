@@ -511,6 +511,12 @@ void ExportHeader(fs::path const& root)
     Check(refused.code == 1 && Contains(refused.output, "mine_test.c") && !fs::exists(own / "mine.h")
             && Snapshot(own).at("mine_test.c") == "/* my file */\n",
         "export: a file of the user under the name of the test is kept, and nothing is written: " + refused.output);
+    std::ofstream(own / "hand.h", std::ios::binary) << "/* my header */\n";
+    auto const mine = Snapshot(own);
+    Outcome const kept = Run("export" + at + " --output \"" + (own / "hand.h").string() + "\"");
+    Check(kept.code == 1 && Contains(kept.output, "hand.h, which it did not write: move it, or choose another --output")
+            && Snapshot(own) == mine,
+        "export: a header that the user wrote is kept as well, and nothing is written: " + kept.output);
     Check(Run("export --name reach" + at + to).code == 0, "export: its own files are written again");
     Outcome const latest = Run("export --model LATEST" + at + " --output \"" + (root / "export-out" / "latest.h").string() + "\"");
     Check(latest.code == 0 && Contains(Snapshot(header.parent_path()).at("latest.h"), "int policy_act(policy_state* state"),
