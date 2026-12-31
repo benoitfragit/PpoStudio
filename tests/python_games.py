@@ -190,6 +190,35 @@ def meet(place):
                    "            assert not self.first, 'the first one failed'\n            while True: pass\n"))
         self.refuses("game.py, line", "the first one failed", arguments=("--updates", "1", "--threads", "1", "--fresh"))
 
+    def test_the_games_of_a_training_close_at_the_same_time(self):
+        """Each game waits, in its close, for the others to close too: told one after the other, they would never meet."""
+        self.write("training.json", {"schema": "ppokit.train/1", "ppo": dict(TRAINING["ppo"], rollout_steps=126, environments=3)})
+        meet = LINE + """
+
+import os
+import time
+
+
+def meet():
+    open(f'closing.{os.getpid()}', 'w').close()
+    while sum(name.startswith('closing.') for name in os.listdir('.')) < 3:
+        time.sleep(0.01)
+    open(f'closed.{os.getpid()}', 'w').close()
+"""
+        close = ("    def close(self):\n        pass", "    def close(self):\n        meet()")
+        # At the end of a training, then when one game fails while the two others are in the middle of a step.
+        fails = ("            self.dice = random.Random(seed)\n",
+                 "            self.dice = random.Random(seed)\n            self.first = seed == 4\n")
+        step = ("        self.steps += 1\n", "        self.steps += 1\n        if self.steps == 3:\n"
+                "            assert not self.first, 'the first one failed'\n            time.sleep(0.5)\n")
+        for code, changes in ((0, (close,)), (1, (close, fails, step))):
+            self.game(meet, *changes)
+            for file in [*self.project.glob("closing.*"), *self.project.glob("closed.*")]:
+                file.unlink()
+            with self.subTest(code=code):
+                self.run_it("train", "--updates", "1", "--threads", "1", "--fresh", code=code)
+                self.assertEqual(len(list(self.project.glob("closed.*"))), 3)
+
     def test_an_evaluation_is_repeatable_and_its_episodes_differ(self):
         self.run_it("train", "--updates", "1")
         reports = []
@@ -373,10 +402,12 @@ def assist():
                    "        assert action.shape == (1,) and 10.0 <= action[0] <= 20.0, action\n"
                    "        self.seen.add(float(action[0]))\n        self.place += 0.01\n"),
                   ("    def close(self):\n        pass",
-                   "    def close(self):\n        open('seen.json', 'w').write(str([min(self.seen), max(self.seen)]))"))
+                   "    def close(self):\n        import os\n        open(f'seen.{os.getpid()}', 'w').write(str([min(self.seen), max(self.seen)]))"))
         self.run_it("train", "--updates", "2", "--threads", "1")
-        lowest, highest = json.loads((self.project / "seen.json").read_text())
-        self.assertTrue(10.0 <= lowest < 11.0 and 19.0 < highest <= 20.0, (lowest, highest))
+        games = [json.loads(game.read_text()) for game in self.project.glob("seen.*")]  # They close at the same time.
+        self.assertEqual(len(games), 2)
+        for lowest, highest in games:
+            self.assertTrue(10.0 <= lowest < 11.0 and 19.0 < highest <= 20.0, (lowest, highest))
         update = [event for event in self.journal() if event.get("event") == "update"][-1]
         self.assertIn("temperature", json.dumps(update))
         first = self.digest("checkpoints/latest.ppokit")

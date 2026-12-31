@@ -6,6 +6,7 @@
  */
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -22,10 +23,13 @@ class PythonProcess final
 public:
     /** @brief Starts `python -c code`. @throws std::runtime_error when it cannot be started. */
     PythonProcess(std::filesystem::path const& python, std::string const& code);
-    /** @brief Closes the channel, leaves the program a moment to end, then ends it. */
+    /** @brief Leaves, gives the program the rest of its moment to end, then ends it. */
     ~PythonProcess();
     PythonProcess(PythonProcess const&) = delete;
     PythonProcess& operator=(PythonProcess const&) = delete;
+
+    /** @brief Closes the channel, without waiting: the program has a moment to end from now. For several to end together. */
+    void Leave() noexcept;
 
     /** @brief Sends all of `data`. @return False when the program is gone. */
     bool Send(void const* data, std::size_t size) noexcept;
@@ -33,6 +37,8 @@ public:
     bool Receive(void* data, std::size_t size) noexcept;
 
 private:
+    /** @brief When a program that was left has had its moment. */
+    std::chrono::steady_clock::time_point limit_;
 #if defined(_WIN32)
     void* process_ = nullptr;
     void* requests_ = nullptr;

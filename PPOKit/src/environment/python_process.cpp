@@ -7,6 +7,7 @@
 #include "python_process.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 #include <vector>
 
@@ -17,7 +18,6 @@
 #include <windows.h>
 #else
 #include <cerrno>
-#include <chrono>
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
@@ -31,7 +31,7 @@ namespace ppokit::environment::detail {
 namespace {
 
 /** @brief What a game may take to close before it is ended. */
-constexpr int ClosingMilliseconds = 2000;
+constexpr std::chrono::milliseconds ClosingTime{2000};
 #if !defined(_WIN32)
 /** @brief How long an answer is watched for before the thread sleeps until it comes. */
 constexpr int WatchingMicroseconds = 200;
@@ -161,10 +161,19 @@ PythonProcess::PythonProcess(std::filesystem::path const& python, std::string co
     }
 }
 
+void PythonProcess::Leave() noexcept
+{
+    if (requests_ == nullptr) return;
+    Close(requests_);
+    limit_ = std::chrono::steady_clock::now() + ClosingTime;
+}
+
 PythonProcess::~PythonProcess()
 {
-    Close(requests_);
-    if (WaitForSingleObject(process_, ClosingMilliseconds) != WAIT_OBJECT_0) TerminateProcess(process_, 1);
+    Leave();
+    auto const rest = std::chrono::duration_cast<std::chrono::milliseconds>(limit_ - std::chrono::steady_clock::now());
+    if (WaitForSingleObject(process_, static_cast<DWORD>(std::max<long long>(rest.count(), 0))) != WAIT_OBJECT_0)
+        TerminateProcess(process_, 1);
     Close(answers_);
     Close(process_);
     Close(job_);
@@ -254,13 +263,20 @@ PythonProcess::PythonProcess(std::filesystem::path const& python, std::string co
     channel_ = ends[0];
 }
 
+void PythonProcess::Leave() noexcept
+{
+    if (channel_ < 0) return;
+    ::close(channel_);
+    channel_ = -1;
+    limit_ = std::chrono::steady_clock::now() + ClosingTime;
+}
+
 PythonProcess::~PythonProcess()
 {
-    ::close(channel_);
-    auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ClosingMilliseconds);
+    Leave();
     while (::waitpid(process_, nullptr, WNOHANG) == 0)
     {
-        if (std::chrono::steady_clock::now() >= end)
+        if (std::chrono::steady_clock::now() >= limit_)
         {
             ::kill(process_, SIGKILL);
             ::waitpid(process_, nullptr, 0);

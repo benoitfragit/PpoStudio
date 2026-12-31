@@ -211,6 +211,8 @@ struct Pool final
 {
     std::mutex mutex;
     std::vector<std::unique_ptr<Worker>> idle;
+    /** @brief Those that cannot be used again: told to end, and not waited for yet. */
+    std::vector<std::unique_ptr<Worker>> leaving;
     /** @brief The script whose make() has succeeded once in this program. */
     fs::path checked;
 };
@@ -269,8 +271,10 @@ public:
 
         Pool& pool = Workers();
         bool checked = false;
+        std::vector<std::unique_ptr<Worker>> former;
         {
             std::lock_guard<std::mutex> const lock(pool.mutex);
+            former.swap(pool.leaving);
             checked = pool.checked == script_;
             for (auto worker = pool.idle.begin(); worker != pool.idle.end() && !worker_; ++worker)
             {
@@ -303,10 +307,13 @@ public:
 
     ~Game()
     {
-        if (!worker_ || worker_->lost || worker_->waiting) return;
+        if (!worker_) return;
+        bool const usable = !worker_->lost && !worker_->waiting;
+        // Not waited for here: when a training fails, its other games are told to end at the same time.
+        if (!usable) worker_->process.Leave();
         Pool& pool = Workers();
         std::lock_guard<std::mutex> const lock(pool.mutex);
-        pool.idle.push_back(std::move(worker_));
+        (usable ? pool.idle : pool.leaving).push_back(std::move(worker_));
     }
 
     void AskReset(std::optional<std::uint32_t> seed)
@@ -632,7 +639,10 @@ void ForgetPythonWorkers(fs::path const& script) noexcept
     std::lock_guard<std::mutex> const lock(pool.mutex);
     auto const others = std::stable_partition(pool.idle.begin(), pool.idle.end(),
         [&script](std::unique_ptr<Worker> const& worker) { return worker->script != script; });
+    // All are told to end before the first one is waited for: together they take the time of the slowest.
+    std::for_each(others, pool.idle.end(), [](std::unique_ptr<Worker> const& worker) { worker->process.Leave(); });
     pool.idle.erase(others, pool.idle.end());
+    pool.leaving.clear();
     if (pool.checked == script) pool.checked.clear();
 }
 
