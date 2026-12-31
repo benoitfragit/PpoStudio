@@ -1370,6 +1370,12 @@ void EvaluationView::DrawBest(editor::EditableSuite const& rules)
     {
         values += " \xC2\xB7 " + all;
     }
+    std::string const meanReturn = "mean return " + ValueText(best_->report.meanReturn);
+    if (judged("mean_return"))
+    {
+        values += " \xC2\xB7 " + meanReturn;
+    }
+    all += "\n" + meanReturn;
     for (eval::NamedValue const& aggregate : best_->report.aggregates)
     {
         std::string const value = aggregate.name + " " + MetricText(aggregate.name, aggregate.value, document_.Metrics());

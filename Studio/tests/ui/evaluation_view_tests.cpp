@@ -554,6 +554,7 @@ int Run()
         report.suite = "validation";
         report.policySha256 = ppokit::artifacts::Sha256OfFile(checkpoints / "policy.ppokit");
         report.successRate = 1.0;
+        report.meanReturn = 3.5;
         report.aggregates = {{"stopped.rate", 1.0}, {"stop_m.mean", 410.0}};
         report.gates = {{parsed.gates[0], 1.0, true}};
         report.episodes = {{4342, 4.0, 12, true, {1, 410}}, {4343, 3.0, 9, true, {1, 396}}};
@@ -729,6 +730,17 @@ int Run()
         auto const promoted = Frame(view, &journal);
         Check(promoted.find("update 10") != std::string::npos && promoted.find("Packaged BEST") == std::string::npos,
             "a newly promoted local BEST takes precedence for its suite");
+        // What ranks the BEST is beside it, the return too.
+        auto const line = [](std::string const& page) {
+            std::size_t const start = page.find("BEST update");
+            return start == std::string::npos ? page : page.substr(start, page.find('\n', start) - start);
+        };
+        Check(!Has(line(promoted), "mean return"), "a suite that does not judge on the return does not show it: " + line(promoted));
+        auto& ranked = view.Document().Suite(0).ranking;
+        ranked.push_back({"mean_return", true});
+        auto const byReturn = Frame(view, &journal);
+        Check(Has(line(byReturn), "mean return 3.5"), "a suite ranked by the return shows it: " + line(byReturn) + " / " + byReturn);
+        ranked.pop_back();
         view.SetProject({checkpoints / "policy.ppokit"});
         for (bool const same : {true, false})
         {
