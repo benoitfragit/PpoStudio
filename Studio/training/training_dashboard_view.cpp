@@ -1070,7 +1070,7 @@ void TrainingDashboardView::DrawCompare()
         {
             auto const project = schema::LoadProject(editor::TypedPath(referenceProject_.data()));
             if (!std::filesystem::is_regular_file(project.Journal()))
-                throw std::runtime_error("Reference journal is missing or not a regular file.");
+                throw std::runtime_error("This project has no training yet.");
             auto const reference = runtime::LoadRunLog(project.Journal());
             comparison_ = editor::CompareRuns(reference, *log_, project.Checkpoints(), checkpoints_, comparisonSuite_.data());
         }

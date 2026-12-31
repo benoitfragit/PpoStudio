@@ -916,6 +916,39 @@ int Run()
         std::string const compare = TabText(view, Tab::Compare);
         Check(Has(compare, "A is the reference project") && Has(compare, "Compare runs"),
             "Compare identifies the two runs and waits for an explicit request: " + compare);
+        {
+            std::filesystem::path const untrained = std::filesystem::temp_directory_path() / "ppokit_dashboard_untrained";
+            std::filesystem::remove_all(untrained);
+            std::filesystem::create_directories(untrained);
+            std::ofstream(untrained / "project.json") << R"({"schema": "ppokit.project/1", "name": "untrained", "program": {
+                "executable": "ppokit-run", "train": ["train", "--project", "{project}"]},
+                "libraries": {"environment": "reach_environment", "network": "ppokit_graph_network"}})";
+            ImGuiIO& io = ImGui::GetIO();
+            ImVec2 field(-1.F, -1.F);
+            for (float y = 4.F; y < io.DisplaySize.y && field.x < 0.F; y += 8.F)
+            {
+                io.AddMousePosEvent(60.F, y);
+                Frame(view);
+                if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) field = ImVec2(60.F, y);
+            }
+            for (bool const down : {true, false})
+            {
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                Frame(view);
+            }
+            io.AddMousePosEvent(-1.F, -1.F);
+            io.AddInputCharactersUTF8(untrained.u8string().c_str());
+            Frame(view);
+            for (bool const down : {true, false})
+            {
+                io.AddKeyEvent(ImGuiKey_Enter, down);
+                Frame(view);
+            }
+            std::string const answer = TabText(view, Tab::Compare);
+            Check(Has(answer, "This project has no training yet.") && !Has(answer, "journal"),
+                "a project that was never trained is said so: " + answer);
+            std::filesystem::remove_all(untrained);
+        }
         std::string const settings = TabText(view, Tab::Settings);
         Check(Has(settings, "Read only: as at the start of this run.") && Has(settings, "Discount factor (gamma)"),
             "Settings: the run's hyper-parameters, read only: " + settings);
