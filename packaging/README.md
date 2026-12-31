@@ -17,6 +17,9 @@ them in a release of `ppostudio-production`, then replaces the results of the au
 fails, nothing is published. It needs the secret `PPOSTUDIO_PRODUCTION_TOKEN`: a fine-grained
 token with *Contents: read and write* on `ppostudio-production` alone. When it expires, the first job says so.
 
+Before that, a pull request that changes the packaging tries the eight Release archives, and *Run workflow* tries the sixteen. Neither
+publishes.
+
 *Settings > Releases > Enable release immutability* of `ppostudio-production`, turned on before the tag, locks the files of each new
 release: nobody can replace them, and `gh release verify-asset v<version> <file> --repo benoitfragit/ppostudio-production` proves that
 a file is the published one. The publication checks the SHA-256 of what GitHub holds first, since nothing can be corrected afterwards.
