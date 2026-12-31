@@ -212,6 +212,19 @@ int RunLogged(TrialProgram const& program, std::vector<std::string> const& argum
 }
 
 /**
+ * @brief Refuses a program of a run that the system ended (editor::EndedByItself): that says
+ *        nothing of the settings the run tries.
+ * @param what What the program did, for the message ("training", "evaluation").
+ * @throws std::runtime_error naming it and its exit code.
+ */
+void RequireEndedByItself(int exitCode, char const* what)
+{
+    if (editor::EndedByItself(exitCode)) return;
+    throw std::runtime_error(std::string("its ") + what + " was ended by the system (exit code " + std::to_string(exitCode)
+        + ": a signal, such as a kill for lack of memory, or a crash)");
+}
+
+/**
  * @brief Trains one run on its copy for the common budget, then evaluates its last policy on
  *        the suite (seeds disjoint from training: the suite's own), and records the figures.
  * @details For a training that ended with exit code 0, "updates" is the update it reached
@@ -219,6 +232,8 @@ int RunLogged(TrialProgram const& program, std::vector<std::string> const& argum
  * evaluated there and marked "curriculum_completed"; one that ended before it otherwise (a
  * time limit) is not evaluated, and Summarize counts it as failed.
  * @param base The project in the base snapshot of the sweep (StagedSnapshot, ProjectIn).
+ * @throws std::runtime_error when the run could not be carried out (its copy, a program ended by
+ *         the system): it leaves no result, so --resume plays it again.
  */
 void Execute(TrialProgram const& program, fs::path const& base, TrialRules const& spec, SweepRun const& run)
 {
@@ -232,6 +247,7 @@ void Execute(TrialProgram const& program, fs::path const& base, TrialRules const
     if (!spec.RanksSpeed()) arguments.insert(arguments.end(), {"--evaluate-every", NoTrainingCampaign});
     AddRewardWeights(run, arguments);
     int const trained = RunLogged(program, arguments, run.folder, run.Log());
+    RequireEndedByItself(trained, "training");
     double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     Json result{{"run", run.name}, {"settings", run.settings->name}, {"weights", run.weights->name},
         {"seed", run.seed}, {"request", RunRequest(spec, run)}, {"train_exit", trained}, {"train_seconds", seconds}};
@@ -259,9 +275,12 @@ void Execute(TrialProgram const& program, fs::path const& base, TrialRules const
         result["transitions_per_second"] = seconds > 0.0 ? static_cast<double>(steps) / seconds : 0.0;
     }
     bool const complete = trained == 0 && !StoppedBeforeTheBudget(result, spec.updates);
-    int const evaluated = !complete
-        ? -1
-        : RunLogged(program, EvaluationArguments(program, copy, spec.suite), run.folder, run.Log());
+    int evaluated = -1;
+    if (complete)
+    {
+        evaluated = RunLogged(program, EvaluationArguments(program, copy, spec.suite), run.folder, run.Log());
+        RequireEndedByItself(evaluated, "evaluation");
+    }
     result["eval_exit"] = evaluated;
     fs::path const report = copied.Checkpoints() / ("evaluation_" + spec.suite + ".json");
     if (complete && fs::exists(report))
@@ -272,19 +291,6 @@ void Execute(TrialProgram const& program, fs::path const& base, TrialRules const
         result["passed"] = evaluation.value("passed", false);
     }
     WriteJson(run.Result(), result, "result of a run");
-}
-
-/**
- * @brief Refuses a program of a run that the system ended (editor::EndedByItself): that says
- *        nothing of the settings the run tries.
- * @param what What the program did, for the message ("training", "evaluation").
- * @throws std::runtime_error naming it and its exit code.
- */
-void RequireEndedByItself(int exitCode, char const* what)
-{
-    if (editor::EndedByItself(exitCode)) return;
-    throw std::runtime_error(std::string("its ") + what + " was ended by the system (exit code " + std::to_string(exitCode)
-        + ": a signal, such as a kill for lack of memory, or a crash)");
 }
 
 /**

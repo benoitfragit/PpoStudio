@@ -6,7 +6,6 @@
 #include "trial_messages.hpp"
 #include "ppokit/distributed/folder_transfer.hpp"
 #include "ppokit/distributed/program_messages.hpp"
-#include "ppokit/editor/program_failure.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -96,7 +95,6 @@ private:
             try
             {
                 editor::TuneSeedScore const score = ExecuteTrial(program_, project_, trial.order, trial.folder);
-                RequireTrained(trial);
                 distributed::FolderSender sender(trial.folder, known_);
                 Send({TrialMessageKind::Done, number, ScoreContents(score)});
                 while (std::optional<Bytes> part = sender.Next()) Send({TrialMessageKind::Folder, number, std::move(*part)});
@@ -112,15 +110,6 @@ private:
             fs::remove_all(trial.folder, ignored);
             trial.done = true;
         });
-    }
-
-    /** @brief A run of a sweep that this computer killed, for lack of memory, says nothing of its settings: another may do it. */
-    static void RequireTrained(Trial const& trial)
-    {
-        if (trial.order.kind != TrialKind::Sweep) return;
-        Json const result = ReadJson(trial.folder / "result.json");
-        int const trained = result.value("train_exit", 0);
-        if (trained != 0 && !editor::EndedByItself(trained)) throw std::runtime_error("its training was ended by the system (exit code " + std::to_string(trained) + ")");
     }
 
     void Send(TrialMessage const& message)

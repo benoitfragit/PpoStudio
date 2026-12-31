@@ -825,7 +825,7 @@ constexpr int GatesNotPassed = 3;
  *        or its training failed by itself (a divergence, at the first update included).
  * @details One stopped early (a time limit, a request to stop) had another budget. One refused
  *          at its start opened no journal, so its result has no "transitions".
- * @param result Its result.json; a run whose copy could not be made has none.
+ * @param result Its result.json; a run that could not be carried out (its copy, a kill) has none.
  * @param updates Budget of the runs.
  */
 bool TriedItsSettings(Json const& result, std::uint64_t updates)

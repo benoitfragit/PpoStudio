@@ -719,6 +719,39 @@ void SweepWithoutAnyScoreFails(fs::path const& root, fs::path const& project)
     Check(some.code == 0 && !Contains(some.output, "no run was evaluated"), "sweep: one evaluated run is a ranking: " + some.output);
 }
 
+/**
+ * @brief A run whose training or evaluation the system ends (as a kill for lack of memory would)
+ *        is no result of its settings: it is said failed, keeps no result, and --resume plays it
+ *        again.
+ */
+void SweepPlaysKilledRunsAgain(fs::path const& root)
+{
+    // The environments of the training of seed 2, then those of the first seed of the suite.
+    for (auto const& [program, killed] : {std::pair<std::string, int>{"training", 3}, {"evaluation", 101}})
+    {
+        fs::path const project = MakeProject(root / ("killed-" + program), 100.0);
+        WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+        Json suite = ReadJson(project / "eval" / "smoke.json");
+        suite.erase("during_training");
+        WriteJson(project / "eval" / "smoke.json", suite);
+        WriteText(project / "kill-seed.fixture", std::to_string(killed));
+        fs::path const spec = root / ("killed-" + program + ".json");
+        WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1, 2}}, {"suite", "smoke"}, {"rank_by", "mean_return"}});
+        std::string const sweep = "sweep --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"";
+        Outcome const ended = Run(sweep);
+        fs::path const output = root / ("killed-" + program + ".sweep");
+        Check(ended.code == 1 && Contains(ended.output, "  failed base__base__seed2: its " + program + " was ended by the system")
+                && !fs::exists(output / "base__base__seed2" / "result.json"),
+            "sweep: a run whose " + program + " was killed has no result: " + ended.output);
+        fs::remove(output / "base" / "kill-seed.fixture");
+        Outcome const resumed = Run(sweep + " --resume");
+        Json const row = ReadJson(output / "summary.json").at("configurations").at(0);
+        Check(resumed.code == 0 && Contains(resumed.output, program == "training" ? "1 to run" : "2 to run")
+                && row.at("evaluated") == 2 && row.at("failed") == 0,
+            "sweep: --resume plays it again: " + resumed.output);
+    }
+}
+
 /** @brief Two files of eval/ that name their suite alike are refused by name: their reports would be one file. */
 void SuitesHaveTheirOwnNames(fs::path const& root, fs::path const& source)
 {
@@ -806,6 +839,7 @@ void SweepAndRewards(fs::path const& root)
     SweepSpecsAreChecked(root, project);
     SweepResumeAnswersTheSpec(root, project);
     SweepWithoutAnyScoreFails(root, project);
+    SweepPlaysKilledRunsAgain(root);
     SuitesHaveTheirOwnNames(root, project);
 }
 
