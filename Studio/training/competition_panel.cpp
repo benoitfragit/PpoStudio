@@ -21,6 +21,9 @@
 namespace ppokit::studio {
 namespace fs = std::filesystem;
 namespace {
+/** @brief The most a plan accepts (runtime::ParseCompetition). */
+constexpr int MostPoliciesKept = 64;
+
 // Only probe native modules on opening the popup, and release them before a possible rebuild.
 bool OffersMatches(schema::Project const& project, std::vector<fs::path> const& programs)
 {
@@ -177,7 +180,8 @@ bool CompetitionPanel::DrawSettings(schema::Project const& project)
             dirty_ |= ImGui::InputInt("Snapshot every (updates)", &plan_.every);
             HelpMark("How often a saved version joins the opponents.");
             ImGui::SetNextItemWidth(width);
-            dirty_ |= ImGui::SliderInt("Policies kept", &plan_.keep, 1, 64);
+            dirty_ |= ImGui::InputInt("Policies kept", &plan_.keep);
+            plan_.keep = std::clamp(plan_.keep, 1, MostPoliciesKept);
             HelpMark("Maximum number of frozen versions available to play against.");
             ImGui::SetNextItemWidth(width);
             dirty_ |= ImGui::InputDouble("Script share (0 to 1)", &plan_.scripted, 0, 0, "%.3f");

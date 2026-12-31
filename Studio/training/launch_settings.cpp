@@ -25,6 +25,8 @@ constexpr int MinimumStopSeconds = 1;
 constexpr int MaximumStopSeconds = 300;
 /** @brief Width of the fields of the panel, in font sizes. */
 constexpr float ValueFieldInEms = 15.F;
+/** @brief The same for a field whose text is longer. */
+constexpr float WidestFieldInEms = 24.F;
 /** @brief Bounds of an explicit number of collection threads, and the width of its field. */
 constexpr int MinimumCollectionThreads = 1;
 constexpr int MaximumCollectionThreads = 256;
@@ -82,6 +84,10 @@ void DrawPolicy(schema::Project const& project, schema::ProjectCommand command, 
     }
     catch (std::exception const& error) { defaultLabel = error.what(); }
     Field(label, "BEST is the best agent an evaluation kept, LATEST the last one trained.");
+    // The default says which agent it is: read whole.
+    float const em = ImGui::GetFontSize();
+    float const whole = ImGui::CalcTextSize(defaultLabel.c_str()).x + ImGui::GetFrameHeight() + 2.F * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetNextItemWidth(std::clamp(whole, em * ValueFieldInEms, em * WidestFieldInEms));
     ImGui::PushID(label);
     if (ImGui::BeginCombo("##policy", choice.role.empty() ? defaultLabel.c_str() : choice.role.c_str()))
     {

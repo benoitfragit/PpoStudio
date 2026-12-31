@@ -333,6 +333,39 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     io.DisplaySize = previousSize;
 }
 
+/** @brief What Play does by default is the longest choice of the panel: it is read whole. */
+void DefaultPolicyIsReadWhole(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.settings.SetAdvancedShown(true);
+    Frame(host);
+    Click(host, host.buttonCenter);
+    Frame(host);
+    ImGuiWindow const* const popup = LaunchSettingsHost::Popup();
+    Check(popup != nullptr, "launch settings open");
+    if (popup == nullptr) return;
+    ImGuiIO& io = ImGui::GetIO();
+    ImGuiID const field = ImHashStr("##policy", 0, ImHashStr("Play with", 0, popup->ID));
+    auto const over = [&](float x, float y) {
+        io.AddMousePosEvent(x, y);
+        Frame(host);
+        return ImGui::GetCurrentContext()->HoveredId == field;
+    };
+    float const middle = popup->Pos.x + popup->Size.x * 0.7F;
+    float y = popup->Pos.y;
+    while (y < popup->Pos.y + popup->Size.y && !over(middle, y)) y += 6.F;
+    float left = middle;
+    float right = middle;
+    while (over(left - 2.F, y)) left -= 2.F;
+    while (over(right + 2.F, y)) right += 2.F;
+    float const needed = ImGui::CalcTextSize("Project default (BEST, else LATEST)").x + ImGui::GetFrameHeight()
+        + ImGui::GetStyle().FramePadding.x;
+    Check(right - left >= needed, "its field is " + std::to_string(right - left) + " wide for " + std::to_string(needed));
+    Click(host, ImVec2(io.DisplaySize.x - 2.F, io.DisplaySize.y - 2.F));
+    Frame(host);
+}
+
 /** @brief The folder where ppokit-run keeps the other computers, for this program and those it starts. */
 void UseComputersFolder(std::filesystem::path const& folder)
 {
@@ -4989,6 +5022,7 @@ int Run()
     }
     LaunchChoices();
     LaunchSettingsPanel(folder);
+    DefaultPolicyIsReadWhole(folder);
     CommandsForSeveralComputers(root / "several_computers", root / "computers");
     SupervisedProject(root / "supervised");
     WatchedEnvironment(root / "watched_environment");

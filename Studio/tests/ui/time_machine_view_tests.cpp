@@ -255,6 +255,21 @@ void SelfPlayOptions(fs::path const& root)
     Check(Has(open, "Snapshot every") && Has(open, "Policies kept") && Has(open, "Script share")
             && Has(open, "Script name") && Has(open, "Save self-play settings") && !Has(open, "Duel"),
         "Advanced holds the settings and save action for all games: " + open);
+    // Numbers are typed here as on the pages.
+    ImGui::ActivateItemByID(ImHashStr("Policies kept", 0, ImHashStr("launch")));
+    CompetitionFrame(project, existingPlan, true);
+    ImGui::GetIO().AddInputCharactersUTF8("480");
+    CompetitionFrame(project, existingPlan, true);
+    for (bool const down : {true, false})
+    {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+        CompetitionFrame(project, existingPlan, true);
+    }
+    std::string const typed = CompetitionFrame(project, existingPlan, true);
+    Check(Has(typed, "64") && Has(typed, "Unsaved self-play settings"), "the number of policies is typed, within its bounds: " + typed);
+    ImGui::ActivateItemByID(ImHashStr("Reload settings", 0, ImHashStr("launch")));
+    CompetitionFrame(project, existingPlan, true);
+    Check(!Has(CompetitionFrame(project, existingPlan, true), "Unsaved self-play"), "Reload takes it back");
     Arguments removed{"train", "--resume"};
     existingPlan.Apply(schema::ProjectCommand::Train, removed);
     Check(removed == Arguments{"train", "--resume"},
