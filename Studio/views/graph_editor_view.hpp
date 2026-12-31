@@ -467,6 +467,16 @@ private:
     bool Apply(std::string description, Operation&& operation);
 
     std::vector<std::string> InputPortsOf(editor::EditorNode const& node) const;
+    /** @brief An input of a block that waits for a wire. */
+    struct InputToWire final
+    {
+        std::string node;
+        std::string port;
+    };
+    /** @brief The input left free before a wired one (in1 free, in2 wired) when that is what the validation refuses. */
+    std::optional<InputToWire> FreeInput() const;
+    /** @brief The block the problem is about; empty when it is about none. */
+    std::string ProblemBlock() const;
     /** @brief The component of a "component:<name>@<version>" node, or null when no library provides it. */
     component::ComponentRef const* FindComponent(std::string const& type) const;
     /** @brief Reopens the libraries when the document's list changed (not every frame). */

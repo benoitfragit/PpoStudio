@@ -1538,6 +1538,38 @@ void Saves(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::filesystem::remove_all(folder);
 }
 
+/**
+ * @brief The inputs of a Concat stay in order: the one whose wire was removed is free again at its own
+ *        row, above those still wired, and the problem says which input to wire.
+ */
+void KeepsTheInputsInOrder(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string const own = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 60});
+    document.SetParameter(Network::Actor, own, "from", "observation.own");
+    std::string const lidar = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 260});
+    document.SetParameter(Network::Actor, lidar, "from", "observation.lidar");
+    std::string const joined = document.AddNode(Network::Actor, schema::BlockType::Concat, {330, 60});
+    document.Connect(Network::Actor, own, joined, "in1");
+    document.Connect(Network::Actor, lidar, joined, "in2");
+    document.Connect(Network::Actor, joined, document.AddNode(Network::Actor, schema::BlockType::GaussianHead, {620, 60}), "");
+    studio::GraphEditorView view(task, std::move(document), {});
+    Settle(imgui, view);
+    view.SelectWire(0);
+    view.RemoveSelection();
+    Settle(imgui, view);
+    std::string const text = imgui.FrameText(view);
+    Check(text.find("in1") < text.find("in2") && text.find("in2") != std::string::npos,
+        "the free input keeps its row, above the one still wired: " + text);
+    Check(view.ValidationText() == "Connect in1 of concat_1." && text.find("Show") != std::string::npos,
+        "the problem names the input to wire, and Show goes to it: " + view.ValidationText());
+    view.ShowProblem();
+    Settle(imgui, view);
+    Check(view.ShownPanel() == studio::GraphEditorView::Panel::None, "an input to wire opens no panel");
+    view.RemoveSelection();
+    Check(NodeCount(view) == 3 && WireCount(view) == 0, "Show selected the block with the free input");
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1597,6 +1629,7 @@ int main()
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);
         Saves(imgui, blue);
+        KeepsTheInputsInOrder(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

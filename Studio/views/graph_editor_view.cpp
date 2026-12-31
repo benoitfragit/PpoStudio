@@ -111,6 +111,14 @@ float NodeSize(ImNodesStyle const& style, ImNodesStyleVar variable) noexcept
     return 0.F;
 }
 
+/** @brief Number of an input such as "in2" (a Concat, an Add); 0 for any other port. */
+std::size_t PortNumber(std::string const& port)
+{
+    bool const numbered = port.size() > 2 && port.size() <= 8 && port.rfind("in", 0) == 0
+        && port.find_first_not_of("0123456789", 2) == std::string::npos;
+    return numbered ? std::stoul(port.substr(2)) : 0;
+}
+
 /**
  * @brief Whether the pointer is over the canvas just drawn. ImNodes::IsEditorHovered cannot tell:
  *        after EndNodeEditor it looks at the window around the canvas, which imnodes draws in a child.
@@ -2436,6 +2444,42 @@ void GraphEditorView::DrawShare(editor::EditorNode const& node)
                "weighted by value_coefficient.");
 }
 
+std::optional<GraphEditorView::InputToWire> GraphEditorView::FreeInput() const
+{
+    if (!validation_.network || !validation_.edge)
+    {
+        return std::nullopt;
+    }
+    editor::NetworkDocument const& network = document_.At(*validation_.network);
+    if (*validation_.edge >= network.edges.size())
+    {
+        return std::nullopt;
+    }
+    editor::EditorEdge const& wire = network.edges[*validation_.edge];
+    auto const named = [&network](std::string const& name) {
+        return std::find_if(network.nodes.begin(), network.nodes.end(),
+            [&name](editor::EditorNode const& node) { return node.name == name; });
+    };
+    auto const target = named(wire.target);
+    if (target == network.nodes.end() || named(wire.source) == network.nodes.end())
+    {
+        return std::nullopt;
+    }
+    std::optional<schema::BlockType> const type = schema::BlockTypeFromName(target->type);
+    if (!type || !schema::HasNumberedPorts(*type))
+    {
+        return std::nullopt;
+    }
+    std::string const free = document_.NextNumberedPort(*validation_.network, wire.target);
+    return PortNumber(free) < PortNumber(wire.port) ? std::optional<InputToWire>({wire.target, free}) : std::nullopt;
+}
+
+std::string GraphEditorView::ProblemBlock() const
+{
+    std::optional<InputToWire> const input = FreeInput();
+    return input ? input->node : validation_.node;
+}
+
 std::string GraphEditorView::ValidationText() const
 {
     if (validation_.valid)
@@ -2445,6 +2489,11 @@ std::string GraphEditorView::ValidationText() const
     if (validation_.teamCritic && !validation_.field.empty())
     {
         return "Team critic, " + validation_.field + ": " + validation_.detail + ".";
+    }
+    if (std::optional<InputToWire> const input = FreeInput())
+    {
+        std::string const network = *validation_.network == Network::Critic ? "Critic" : "Actor";
+        return (*validation_.network == network_ ? "Connect " : network + ": connect ") + input->port + " of " + input->node + ".";
     }
     if (!validation_.network || validation_.node.empty() || validation_.detail.empty())
     {
@@ -2486,7 +2535,7 @@ void GraphEditorView::DrawStatus()
     {
         std::string const problem = ValidationText();
         StatusLine(editor::Health::Watch, problem.c_str(), unsaved.empty() ? nullptr : unsaved.c_str());
-        if (validation_.teamCritic || (validation_.network && !validation_.node.empty()))
+        if (validation_.teamCritic || (validation_.network && !ProblemBlock().empty()))
         {
             ImGui::SameLine();
             if (ImGui::TextLink("Show"))
@@ -2554,17 +2603,18 @@ void GraphEditorView::ShowProblem()
         if (ShownPanel() != Panel::Team) ToggleTeamPanel();
         return;
     }
-    if (validation_.valid || !validation_.network || validation_.node.empty())
+    std::string const block = ProblemBlock();
+    if (validation_.valid || !validation_.network || block.empty())
     {
         return;
     }
     // The block among the others: what it should be wired to is in view too.
     ShowNetwork(*validation_.network);
-    SelectNode(validation_.node);
+    SelectNode(block);
     FitCanvas();
     auto const& nodes = document_.At(network_).nodes;
     auto const node = std::find_if(nodes.begin(), nodes.end(),
-        [this](editor::EditorNode const& candidate) { return candidate.name == validation_.node; });
+        [&block](editor::EditorNode const& candidate) { return candidate.name == block; });
     if (node == nodes.end() || validation_.field.empty())
     {
         return;
@@ -2768,25 +2818,25 @@ std::vector<std::string> GraphEditorView::InputPortsOf(editor::EditorNode const&
         bool const separateKeys = FlagParameter(node, "keys");
         return schema::BlockInputPorts(*type, 0, separateKeys);
     }
-    // Every wired port (even with gaps, which the validation reports), then one free port
-    // so that a new input can be dropped on it.
+    // Every wired port (even with gaps, which the validation reports), and one free port so that a
+    // new input can be dropped on it: at its own row, or the wires under the hand would not be the ones seen.
     std::vector<std::pair<std::size_t, std::string>> wired;
     for (editor::EditorEdge const& edge : document_.At(network_).edges)
     {
-        bool const numbered = edge.target == node.name && edge.port.size() > 2 && edge.port.rfind("in", 0) == 0
-            && edge.port.find_first_not_of("0123456789", 2) == std::string::npos && edge.port.size() <= 8;
-        if (numbered)
+        std::size_t const number = edge.target == node.name ? PortNumber(edge.port) : 0;
+        if (number != 0)
         {
-            wired.emplace_back(std::stoul(edge.port.substr(2)), edge.port);
+            wired.emplace_back(number, edge.port);
         }
     }
+    std::string const free = document_.NextNumberedPort(network_, node.name);
+    wired.emplace_back(PortNumber(free), free);
     std::sort(wired.begin(), wired.end());
     std::vector<std::string> ports;
     for (auto const& [number, port] : wired)
     {
         ports.push_back(port);
     }
-    ports.push_back(document_.NextNumberedPort(network_, node.name));
     return ports;
 }
 
