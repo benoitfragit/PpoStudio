@@ -121,8 +121,8 @@ public:
     /**
      * @brief Writes the suites that changed and removes the files of the suites that are gone.
      * @return False, with the reason in `error`: a suite is invalid, two share a name or the files
-     *         ChangedOnDisk (nothing is written then), or a file cannot be written or removed (the
-     *         next Save goes on).
+     *         ChangedOnDisk (nothing is written then), or a file cannot be written or removed (what
+     *         the page shows stays unsaved, and the next Save goes on).
      */
     bool Save(std::string& error);
     /**

@@ -36,6 +36,7 @@ std::map<std::string, std::string> Files(fs::path const& folder)
     std::map<std::string, std::string> files;
     for (fs::directory_entry const& entry : fs::directory_iterator(folder))
     {
+        if (!entry.is_regular_file()) continue;
         std::ifstream in(entry.path(), std::ios::binary);
         files[entry.path().filename().u8string()] = std::string(std::istreambuf_iterator<char>(in), {});
     }
@@ -116,6 +117,46 @@ void ANameChangedOnThePageRenamesItsFile(fs::path const& folder)
     Check(removed && Files(folder).size() == 3, "a suite removed on the page takes its file with it: " + error);
 }
 
+/** @brief A save that fails halfway leaves part of the page in the files: it is not saved, even once its changes are undone. */
+void ASaveThatFailsHalfwaySavesNothing(fs::path const& folder)
+{
+    Project(folder);
+    EvaluationDocument document(folder, {});
+    std::string error;
+    // A folder takes the name of the second file: nothing can be written there.
+    fs::create_directories(folder / "game_check.json" / "in the way");
+    document.Suite(0).gates.at(0).threshold = 0.5;
+    document.Suite(1).name = "game_check";
+    bool const complete = document.Save(error);
+    Check(!complete && document.Dirty() && Files(folder).at("confirmation.json").find("0.5") != std::string::npos,
+        "the first file is written, not the second one: " + error);
+    document.Suite(0).gates.at(0).threshold = 0.95;
+    document.Suite(1).name = "game_validation";
+    Check(document.Dirty(), "the first file still has what was undone on the page");
+    bool const saved = document.Save(error);
+    Check(saved && !document.Dirty() && Files(folder).at("confirmation.json").find("0.95") != std::string::npos
+            && Files(folder).at("validation.json") == ByHand("game_validation"),
+        "the next save writes it back: " + error);
+
+    // "a" takes the file of "b", whose new file cannot be written. With both names back, each suite is in its file again.
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    std::ofstream(folder / "a.json", std::ios::binary) << ByHand("a");
+    std::ofstream(folder / "b.json", std::ios::binary) << ByHand("b");
+    document = EvaluationDocument(folder, {});
+    fs::create_directories(folder / "c.json" / "in the way");
+    document.Suite(0).gates.at(0).threshold = 0.5;
+    document.Suite(0).name = "b";
+    document.Suite(1).name = "c";
+    bool const renamed = document.Save(error);
+    document.Suite(0).name = "a";
+    document.Suite(1).name = "b";
+    bool const back = document.Save(error);
+    Check(!renamed && back && Files(folder).at("a.json").find("0.5") != std::string::npos
+            && Files(folder).at("b.json").find("0.95") != std::string::npos,
+        "the suite whose file was taken is written again: " + error + Files(folder).at("b.json"));
+}
+
 /** @brief A former file that cannot be removed still names a suite, which ppokit-run would read twice: the save says it. */
 void AFileThatStaysIsReported(fs::path const& folder)
 {
@@ -129,6 +170,9 @@ void AFileThatStaysIsReported(fs::path const& folder)
         bool const complete = document.Save(error);
         Check(!complete && error.find("validation.json") != std::string::npos && document.Dirty(),
             "a file held by another program is named: " + error);
+        document.Suite(1).name = "game_validation";
+        Check(document.Dirty(), "with its former name back, the file of the new one is there too");
+        document.Suite(1).name = "game_check";
     }
     bool const saved = document.Save(error);
     Check(saved && Names(Files(folder)) == "confirmation.json game_check.json " && !document.Dirty(),
@@ -146,6 +190,7 @@ int main()
     fs::path const folder = fs::temp_directory_path() / "ppokit_evaluation_document";
     AChangeStaysInItsFile(folder);
     ANameChangedOnThePageRenamesItsFile(folder);
+    ASaveThatFailsHalfwaySavesNothing(folder);
     AFileThatStaysIsReported(folder);
     fs::remove_all(folder);
     if (failures != 0)

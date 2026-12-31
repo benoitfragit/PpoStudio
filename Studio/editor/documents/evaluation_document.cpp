@@ -423,7 +423,13 @@ bool EvaluationDocument::Save(std::string& error)
                 artifacts::WriteFileAtomically(
                     folder_ / files[index], [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{},
                     "evaluation suite");
+                // The suite that had this file before, renamed on the page, is no longer there.
+                for (EditableSuite& former : suites_)
+                    if (SameFile(folder_ / former.onDisk.file, folder_ / files[index])) former.onDisk = {};
                 suite.onDisk = {files[index], suite.name, text};
+                // Part of the page is in the files: none of it is saved until all of it is.
+                saved_.assign(1, {});
+                dirty_ = true;
             }
             written.push_back(files[index]);
         }
