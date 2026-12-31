@@ -23,6 +23,10 @@
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/editor/program_failure.hpp"
 
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
 namespace run_tests {
 
 void CliNumbersAreStrict()
@@ -517,6 +521,16 @@ void ExportHeader(fs::path const& root)
     Check(kept.code == 1 && Contains(kept.output, "hand.h, which it did not write: move it, or choose another --output")
             && Snapshot(own) == mine,
         "export: a header that the user wrote is kept as well, and nothing is written: " + kept.output);
+    fs::create_directories(own / "folder.h");
+    Outcome const folder = Run("export" + at + " --output \"" + (own / "folder.h").string() + "\"");
+    Check(folder.code == 1 && Contains(folder.output, "folder.h is not one: choose another --output"),
+        "export: an output that is no file is named: " + folder.output);
+#if !defined(_WIN32)
+    Check(mkfifo((own / "pipe.h").c_str(), 0600) == 0, "export: a pipe is made");
+    Outcome const pipe = Run("export" + at + " --output \"" + (own / "pipe.h").string() + "\"");
+    Check(pipe.code == 1 && Contains(pipe.output, "pipe.h is not one: choose another --output"),
+        "export: a pipe is not waited for: " + pipe.output);
+#endif
     // An empty file holds nothing to keep.
     std::ofstream(own / "empty.h", std::ios::binary).flush();
     std::ofstream(own / "empty_test.c", std::ios::binary).flush();
