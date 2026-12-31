@@ -9,6 +9,7 @@
 #include "ppokit/component/library.hpp"
 #include "ppokit/view/frames.hpp"
 #include "ppokit/view/replay.hpp"
+#include "ppokit/view/sdk.hpp"
 #include "ppokit/view/view_library.hpp"
 
 #include <chrono>
@@ -300,6 +301,21 @@ void EndToEnd()
     Check(message.find("has no view 'radar' (views: dots)") != std::string::npos, "an unknown view is named");
 }
 
+/** @brief A view whose constructor throws something that is not a std::exception. */
+struct ThrowsANumber final
+{
+    explicit ThrowsANumber(std::string const&) { throw 7; }
+};
+
+/** @brief Whatever a view throws when it opens is a refusal with a reason, not the end of the viewer. */
+void ViewThatCannotOpen()
+{
+    char reason[64] = "";
+    Check(view::detail::CreateView<ThrowsANumber>("{}", reason, sizeof(reason)) == nullptr
+            && std::string(reason) == "unknown exception",
+        std::string("a view that throws a number is refused with a reason: ") + reason);
+}
+
 } // namespace
 
 int main()
@@ -311,6 +327,7 @@ int main()
         ReplayFile();
         ReplayPlayback();
         EndToEnd();
+        ViewThatCannotOpen();
     }
     catch (std::exception const& error)
     {

@@ -184,6 +184,13 @@ void* CreateView(char const* config, char* error, std::size_t errorSize) noexcep
             std::snprintf(error, errorSize, "%s", failure.what());
         }
     }
+    catch (...)
+    {
+        if (error != nullptr && errorSize > 0)
+        {
+            std::snprintf(error, errorSize, "%s", "unknown exception");
+        }
+    }
     return nullptr;
 }
 
