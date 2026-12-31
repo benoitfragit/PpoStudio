@@ -7,6 +7,7 @@
  *        results and settings, the rules as sentences, the campaigns of a journal (latest
  *        first, the missed condition in plain words, the BEST marked) and "Evaluate now".
  */
+#include "page_text.hpp"
 #include "evaluation_view.hpp"
 #include "competition_panel.hpp"
 #include "segments.hpp"
@@ -58,8 +59,7 @@ std::string Frame(EvaluationView& view, ppokit::runtime::RunLog const* journal, 
     ImGui::Begin("evaluation", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::LogToBuffer(2);
     evaluateAsked = view.Draw(journal, whyNot.empty(), whyNot) || evaluateAsked;
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;

@@ -5,6 +5,7 @@
  * @brief Copying a teacher in the window, headless on a copy of the cart example: nothing to copy yet, a file of
  *        demonstrations that appears, one that cannot be read, and the score of the copy beside its teacher.
  */
+#include "page_text.hpp"
 #include "project_window.hpp"
 #include "studio_theme.hpp"
 
@@ -44,11 +45,7 @@ void Frame(studio::ProjectWindow& window, std::string* text = nullptr)
     ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
     if (text) ImGui::LogToBuffer(2);
     window.Draw();
-    if (text)
-    {
-        *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
-    }
+    if (text) *text = EndLog();
     ImGui::End();
     ImGui::Render();
 }

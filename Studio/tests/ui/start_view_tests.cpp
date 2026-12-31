@@ -6,6 +6,7 @@
  *        writes the task that was typed; "From a template" offers the templates of ppokit-new as cards, and
  *        Create writes, through the studio, exactly the files tools::WriteNewProject writes for that template.
  */
+#include "page_text.hpp"
 #include "file_dialogs.hpp"
 #include "form_panel.hpp"
 #include "studio_app.hpp"
@@ -73,11 +74,7 @@ void Frame(studio::StudioApp& app, std::string* renderedText = nullptr)
         ImGui::LogToBuffer(2);
     }
     app.Draw();
-    if (renderedText != nullptr)
-    {
-        *renderedText = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
-    }
+    if (renderedText != nullptr) *renderedText = EndLog();
     ImGui::End();
     ImGui::Render();
 }

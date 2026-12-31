@@ -6,6 +6,7 @@
  *        (tests/support/computers_program.cpp): alone, a computer added by its code, its switch, its details, its removal,
  *        and what is asked of a project that cannot be shared yet.
  */
+#include "page_text.hpp"
 #include "computers_panel.hpp"
 #include "form_panel.hpp"
 #include "launch_settings.hpp"
@@ -61,8 +62,7 @@ struct Host final
         ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
         ImGui::LogToBuffer(4);
         settings.Draw(project, {}, true, {}, [this] { agreed += panel.Draw(context) ? 1 : 0; });
-        std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
+        std::string const text = EndLog();
         ImGui::End();
         ImGui::Render();
         return text;

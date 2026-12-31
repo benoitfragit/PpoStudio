@@ -6,6 +6,7 @@
  *        before a search, while it runs and after it (a winner, the current settings best,
  *        a search stopped before its end), its two buttons, and the page without the section.
  */
+#include "page_text.hpp"
 #include "train_settings_view.hpp"
 
 #include <imgui.h>
@@ -126,8 +127,7 @@ std::string Frame(Page& page)
     {
         page.asked = action;
     }
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;
@@ -327,8 +327,7 @@ void Section(fs::path const& folder)
         ImGui::Begin("plain", nullptr, ImGuiWindowFlags_NoDecoration);
         ImGui::LogToBuffer(2);
         plain.Draw();
-        std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
+        std::string const text = EndLog();
         ImGui::End();
         ImGui::Render();
         Check(!Has(text, "Find good settings") && plain.Tune() == nullptr, "without ShowTune the page is as it was");

@@ -9,6 +9,7 @@
  *        read as text; a run ended short of its test, and the command that records a missing
  *        evaluation X-ray.
  */
+#include "page_text.hpp"
 #include "training_dashboard_view.hpp"
 #include "plot_curve.hpp"
 #include "segments.hpp"
@@ -74,11 +75,7 @@ void Frame(studio::TrainingDashboardView& view, std::string* text = nullptr, stu
     }
     view.DrawHeader();
     view.Draw(page);
-    if (text != nullptr)
-    {
-        *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
-    }
+    if (text != nullptr) *text = EndLog();
     ImGui::End();
     ImGui::Render();
 }

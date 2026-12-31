@@ -6,6 +6,7 @@
  */
 #pragma once
 
+#include "../page_text.hpp"
 #include "studio_app.hpp"
 #include "form_panel.hpp"
 #include "launch_settings.hpp"
@@ -82,13 +83,7 @@ inline void Frame(View& view, std::string* renderedText = nullptr)
     ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
     if (renderedText) ImGui::LogToBuffer(2);
     view.Draw();
-    if (renderedText)
-    {
-        *renderedText = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        // ImGui ends its lines as the system does: the checks read them the same everywhere.
-        renderedText->erase(std::remove(renderedText->begin(), renderedText->end(), '\r'), renderedText->end());
-        ImGui::LogFinish();
-    }
+    if (renderedText) *renderedText = EndLog();
     ImGui::End();
     ImGui::Render();
 }
@@ -262,8 +257,7 @@ inline std::string AppFrame(studio::StudioApp& app)
     ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::LogToBuffer(4);
     app.Draw();
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;

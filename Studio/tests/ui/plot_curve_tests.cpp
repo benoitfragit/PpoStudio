@@ -5,6 +5,7 @@
  * @brief The curves of the pages, run headless with the theme of the studio: the last label of the axis is whole, the
  *        pointer reads the update and the values under it, a level is named in the plot, and the axis follows a shorter run.
  */
+#include "page_text.hpp"
 #include "plot_curve.hpp"
 #include "studio_theme.hpp"
 
@@ -61,8 +62,7 @@ std::string Frame(std::function<void()> const& content, float width)
     ImGui::Begin("page", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::LogToBuffer(4);
     content();
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;

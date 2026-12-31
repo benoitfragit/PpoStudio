@@ -6,6 +6,7 @@
  *        a status line in plain words, settings that say "default" or offer Reset, the link
  *        to the advanced settings, and a sentence with blanks that wraps in a narrow column.
  */
+#include "page_text.hpp"
 #include "card.hpp"
 #include "form_panel.hpp"
 #include "segments.hpp"
@@ -75,8 +76,7 @@ std::string Frame(std::function<void()> const& content, float width = 1000.F)
     ImGui::Begin("view", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::LogToBuffer(4);
     content();
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;

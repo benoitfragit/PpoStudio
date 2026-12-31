@@ -95,33 +95,11 @@ void Sections(studio::ProjectWindow& window)
         "the evaluation suites of eval/ are open, unchanged");
 }
 
-/**
- * @brief Position in `text` of the first line that is exactly `line`, or the end of the text
- *        when there is none. ImGui ends the lines of its log as the platform does ("\r\n" on
- *        Windows): the carriage return is not part of the line.
- */
+/** @brief Position in `text` of the first line that is exactly `line`, or the end of the text when there is none. */
 std::size_t PositionOfLine(std::string const& text, std::string const& line)
 {
-    std::size_t start = 0;
-    while (start <= text.size())
-    {
-        std::size_t end = text.find('\n', start);
-        if (end == std::string::npos)
-        {
-            end = text.size();
-        }
-        std::size_t length = end - start;
-        if (length > 0 && text[end - 1] == '\r')
-        {
-            --length;
-        }
-        if (text.compare(start, length, line) == 0)
-        {
-            return start;
-        }
-        start = end + 1;
-    }
-    return text.size();
+    std::size_t const found = ("\n" + text + "\n").find("\n" + line + "\n");
+    return std::min(found, text.size());
 }
 
 /**

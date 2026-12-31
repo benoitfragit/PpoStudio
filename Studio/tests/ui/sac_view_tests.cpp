@@ -6,6 +6,7 @@
  *        of an action map and its undo, and what the Training page says and repairs once SAC is chosen.
  * @details The last part needs parsers that know SAC: without them the test returns 77 (skipped).
  */
+#include "page_text.hpp"
 #include "project_window.hpp"
 #include "studio_theme.hpp"
 
@@ -46,11 +47,7 @@ void Frame(studio::ProjectWindow& window, std::string* text = nullptr)
     ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
     if (text) ImGui::LogToBuffer(2);
     window.Draw();
-    if (text)
-    {
-        *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
-    }
+    if (text) *text = EndLog();
     ImGui::End();
     ImGui::Render();
 }

@@ -6,6 +6,7 @@
  *        only where the owner of the file allows an edit; a click that reaches the owner
  *        with the right value.
  */
+#include "page_text.hpp"
 #include "settings_form.hpp"
 
 #include <imgui.h>
@@ -77,8 +78,7 @@ std::string Frame(FormHost const& host)
     ImGui::Begin("form", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::LogToBuffer(4);
     host.Draw();
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;

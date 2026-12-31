@@ -5,6 +5,7 @@
  * @brief The self-play part of the launch settings, run headless: its folded settings say when they are not saved, they are
  *        saved before they count, and a project without matches has nothing of it.
  */
+#include "page_text.hpp"
 #include "competition_panel.hpp"
 
 #include "ppokit/schema/project.hpp"
@@ -61,8 +62,7 @@ std::string Text(studio::CompetitionPanel& panel, schema::Project const& project
         ImGui::Begin("launch", nullptr, ImGuiWindowFlags_NoDecoration);
         ImGui::LogToBuffer(4);
         panel.Draw(project);
-        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
+        text = EndLog();
         ImGui::End();
         ImGui::Render();
     }

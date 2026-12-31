@@ -5,6 +5,7 @@
  * @brief The PPO settings editor, run headless: every group drawn, with and without
  *        warnings, a save that keeps the other sections, a revert, a new file and an invalid one.
  */
+#include "page_text.hpp"
 #include "page_header.hpp"
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
@@ -49,11 +50,7 @@ void Frame(ppokit::studio::TrainSettingsView& view, std::string* rendered = null
     ImGui::Begin("settings", nullptr, ImGuiWindowFlags_NoDecoration);
     if (rendered) ImGui::LogToBuffer(2);
     view.Draw();
-    if (rendered)
-    {
-        *rendered = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
-    }
+    if (rendered) *rendered = EndLog();
     ImGui::End();
     ImGui::Render();
 }

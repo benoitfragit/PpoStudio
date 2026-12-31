@@ -8,6 +8,7 @@
  *        without replay), and what its controls ask for (Build timeline, Play on every
  *        snapshot, Flip A/B on two), and "Try another input" on a recording of Pong.
  */
+#include "page_text.hpp"
 #include "time_machine_view.hpp"
 #include "competition_panel.hpp"
 #include "studio_theme.hpp"
@@ -166,8 +167,7 @@ std::string Frame(Page& page)
     {
         page.asked = std::move(action);
     }
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;
@@ -206,8 +206,7 @@ std::string CompetitionFrame(schema::Project const& project, studio::Competition
     panel.SetShown(advanced);
     ImGui::LogToBuffer(0);
     panel.Draw(project);
-    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-    ImGui::LogFinish();
+    std::string const text = EndLog();
     ImGui::End();
     ImGui::Render();
     return text;

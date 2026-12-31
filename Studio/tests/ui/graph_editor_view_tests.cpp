@@ -7,6 +7,7 @@
  *        both networks, keyboard undo/redo and saving, and types in the number fields of
  *        the inspector (convolution counts, layers and width, mask fill, log-std bounds).
  */
+#include "page_text.hpp"
 #include "graph_editor_view.hpp"
 #include "studio_theme.hpp"
 
@@ -122,8 +123,7 @@ public:
         ImGui::Begin("PPOKit studio", nullptr, ImGuiWindowFlags_NoDecoration);
         ImGui::LogToBuffer(4);
         view.Draw();
-        std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
+        std::string const text = EndLog();
         ImGui::End();
         ImGui::Render();
         AcceptTextures(*ImGui::GetDrawData());

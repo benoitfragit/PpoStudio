@@ -7,6 +7,7 @@
  *        and keeps the changes of the user; a folder in use or not writable is explained; a
  *        folder of the same name that is not the demo is left byte for byte.
  */
+#include "page_text.hpp"
 #include "export_panel.hpp"
 #include "pong_demo.hpp"
 #include "ppokit/editor/export_session.hpp"
@@ -59,11 +60,7 @@ void Frame(studio::StudioApp& app, std::string* text = nullptr)
     ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
     if (text) ImGui::LogToBuffer(2);
     app.Draw();
-    if (text)
-    {
-        *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
-    }
+    if (text) *text = EndLog();
     ImGui::End();
     ImGui::Render();
 }
@@ -253,8 +250,7 @@ void NothingToExport(fs::path const& folder)
             ImGui::NewFrame();
             ImGui::LogToBuffer(3);
             panel.Draw(nullptr, lastOnnx);
-            text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-            ImGui::LogFinish();
+            text = EndLog();
             ImGui::Render();
         };
         auto const press = [&](ImGuiID id) {

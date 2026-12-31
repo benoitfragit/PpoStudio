@@ -5,6 +5,7 @@
  * @brief The Console page, run headless: its actions are there only when they have something to do, a search
  *        without result offers the way back, and nothing moves while a program writes.
  */
+#include "page_text.hpp"
 #include "console_view.hpp"
 #include "segments.hpp"
 #include "studio_theme.hpp"
@@ -55,8 +56,7 @@ struct Page final
             log.Clear();
             cleared = true;
         }
-        text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-        ImGui::LogFinish();
+        text = EndLog();
         ImGui::End();
         ImGui::Render();
     }
