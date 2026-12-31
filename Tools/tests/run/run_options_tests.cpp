@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/run_options_tests.cpp
+ * @file
  * @brief The help of ppokit-run names the options that it reads, and no other (Tools/run/run_options.hpp).
  */
 #include "run_options.hpp"

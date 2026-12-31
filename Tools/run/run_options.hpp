@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/run_options.hpp
+ * @file
  * @brief The command line of the commands of ppokit-run that open a project: each option is one row of run_options.cpp.
  */
 #pragma once

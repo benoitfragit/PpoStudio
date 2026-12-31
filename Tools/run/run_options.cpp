@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/run_options.cpp
+ * @file
  * @brief The options of ppokit-run, one row for each, and the refusals of a command line.
  */
 #include "run_options.hpp"
