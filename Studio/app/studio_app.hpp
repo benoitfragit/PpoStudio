@@ -66,6 +66,11 @@ public:
 
     /** @brief The window asks to close: true when it may (nothing unsaved), else a question is shown. */
     bool RequestQuit();
+    /**
+     * @brief Whether the close that was asked waits for a frame: the page takes the value being typed, then the question is asked.
+     *        A minimised window must come back for it.
+     */
+    bool QuitWaitsForWindow() const noexcept { return quitAfterField_ || pending_ == Pending::Quit; }
     /** @brief Whether the user confirmed quitting (after RequestQuit). */
     bool QuitConfirmed() const noexcept { return quitConfirmed_; }
 

@@ -109,7 +109,8 @@ bool StudioApp::StartDemo()
 bool StudioApp::RequestQuit()
 {
     // The value being typed may be the only change: the page takes it first, while it draws the next frame.
-    if (project_ && LeaveField())
+    // A close asked again before that frame waits for it too: the field is left already.
+    if (project_ && (quitAfterField_ || LeaveField()))
     {
         quitAfterField_ = true;
         return false;

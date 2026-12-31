@@ -109,6 +109,11 @@ void FrameLoop(ppokit::studio::StudioApp& app)
         if (WindowShouldClose())
         {
             app.RequestQuit();
+            // Closed from the task bar: the window comes back for the question, not for a training that stops.
+            if (IsWindowMinimized() && app.QuitWaitsForWindow())
+            {
+                RestoreWindow();
+            }
         }
         if (IsWindowMinimized())
         {

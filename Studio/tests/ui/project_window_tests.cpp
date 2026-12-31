@@ -3197,6 +3197,7 @@ void MinimisedWindow(std::filesystem::path const& folder, std::vector<std::files
     window.Launching().updates = 1000000;
     Check(window.Launch(schema::ProjectCommand::Train), "a long training starts: " + window.Status());
     Check(!app.RequestQuit(), "closing the window waits for the training to save");
+    Check(!app.QuitWaitsForWindow(), "and needs no window for that");
     Check(followUntil([&] { return app.QuitConfirmed(); }) && ConsoleHas(window, "Stopped on request"),
         "once the training has stopped, the studio closes without a frame: " + ConsoleText(window));
 }
@@ -4730,12 +4731,9 @@ void Press(View& view, ImGuiKey key, bool control = false)
     Frame(view);
 }
 
-/** @brief Closing the window while a value is being typed: the value counts, so the question is asked, and Save writes it. */
-void ClosingTakesTheValueBeingTyped(std::filesystem::path const& into)
+/** @brief Types 47 as the width of a block of the network, and leaves the cursor in the field. */
+void TypeAWidth(studio::StudioApp& app)
 {
-    std::filesystem::path const folder = CopyReach(into);
-    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
-    app.OpenProject(folder);
     app.Project()->Show(studio::ProjectWindow::Section::Network);
     Frame(app);
     Frame(app);
@@ -4761,6 +4759,15 @@ void ClosingTakesTheValueBeingTyped(std::filesystem::path const& into)
         ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(digit));
         Frame(app);
     }
+}
+
+/** @brief Closing the window while a value is being typed: the value counts, so the question is asked, and Save writes it. */
+void ClosingTakesTheValueBeingTyped(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
+    app.OpenProject(folder);
+    TypeAWidth(app);
     app.RequestQuit();
     Frame(app);
     Frame(app);
@@ -4771,6 +4778,40 @@ void ClosingTakesTheValueBeingTyped(std::filesystem::path const& into)
     AppClick(app, LeaveButton("Save", {"Cancel", "Discard"}));
     Check(app.QuitConfirmed() && ReadOrderedJson(folder / "network.json").dump().find("\"width\":47") != std::string::npos,
         "and Save writes it: " + ReadText(folder / "network.json"));
+}
+
+/** @brief Closing a minimised window, from the task bar: it comes back for what the user must see, and no value being typed is lost. */
+void ClosingAMinimisedWindow(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
+    app.OpenProject(folder);
+    TypeAWidth(app);
+    for (char const* const close : {"first", "second"})
+    {
+        // No frame since the value was typed: its page has not taken it.
+        bool const quits = app.RequestQuit();
+        Check(!quits && app.QuitWaitsForWindow(), std::string("the window comes back for a value being typed, at the ") + close + " close");
+        if (quits) return;
+        app.Follow();
+    }
+    Frame(app);
+    Frame(app);
+    std::string asked = AppFrame(app);
+    Check(app.Project()->Unsaved() && asked.find("[ Discard ]") != std::string::npos, "then asks what to do with it: " + asked);
+    AppClick(app, LeaveButton("Cancel", {}));
+    Check(!app.QuitWaitsForWindow(), "after Cancel, no close waits any more");
+
+    Check(!app.RequestQuit() && app.QuitWaitsForWindow(), "the window comes back for the question about a change made before");
+    AppFrame(app);
+    AppFrame(app);
+    AppClick(app, LeaveButton("Discard", {"Cancel"}));
+    Check(app.QuitConfirmed(), "which is answered as usual");
+
+    studio::StudioApp unchanged(into / "recent.json", {RunnerProgram()});
+    unchanged.OpenProject(folder);
+    Frame(unchanged);
+    Check(unchanged.RequestQuit() && !unchanged.QuitWaitsForWindow(), "with nothing to ask, it closes at once and does not come back");
 }
 
 /** @brief Ctrl+S on the Curriculum page saves as its Save button does, also while a field has the cursor. */
@@ -5082,6 +5123,7 @@ int Run()
     BrokenNetworkIsNeverSavedByALaunch(root / "broken_network");
     LeavingAsksAboutTheNetwork(root / "leaving");
     ClosingTakesTheValueBeingTyped(root / "closing_while_typing");
+    ClosingAMinimisedWindow(root / "closing_minimised");
     ControlSSavesTheCurriculum(root / "control_s");
     EscapeCancelsAndEnterAnswers(root / "escape_and_enter");
     TypingMovesNothing(root / "typing_moves_nothing");
