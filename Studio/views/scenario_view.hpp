@@ -251,6 +251,9 @@ private:
     nlohmann::ordered_json externalCurriculum_;
     nlohmann::ordered_json savedExternalCurriculum_;
     bool externalDirty_ = false;
+    /** @brief Height of the status lines of the Environment and of the Curriculum while nothing was changed. */
+    float scenarioStatusHeight_ = 0.F;
+    float curriculumStatusHeight_ = 0.F;
     nlohmann::ordered_json externalProgress_;
     std::string externalCurriculumError_;
     /** @brief The plan ppokit-run reads from the curriculum file, or why it would refuse it. */

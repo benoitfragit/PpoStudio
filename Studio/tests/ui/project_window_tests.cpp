@@ -4762,6 +4762,23 @@ void EscapeCancelsAndEnterAnswers(std::filesystem::path const& into)
     Check(app.QuitConfirmed() && ReadText(folder / "network.json").find("mlp_") != std::string::npos, "Enter saves and leaves, as Save does");
 }
 
+/** @brief The first change of a value moves nothing on the Curriculum page: the field under the cursor stays there. */
+void TypingMovesNothing(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    Frame(window);
+    ImVec2 const before = FirstTextField(window);
+    Check(before.x > 0.F, "the page has a field to type in");
+    Check(window.Scenario().SetExternalScalar("/stages/0/promotion/window", std::uint64_t{40}) && window.Unsaved(), "a value is changed");
+    Frame(window);
+    ImVec2 const after = FirstTextField(window);
+    Check(std::fabs(after.y - before.y) < 1.F && std::fabs(after.x - before.x) < 1.F,
+        "the fields stay where they were: " + std::to_string(before.y) + " then " + std::to_string(after.y));
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -4859,6 +4876,7 @@ int Run()
     ClosingTakesTheValueBeingTyped(root / "closing_while_typing");
     ControlSSavesTheCurriculum(root / "control_s");
     EscapeCancelsAndEnterAnswers(root / "escape_and_enter");
+    TypingMovesNothing(root / "typing_moves_nothing");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

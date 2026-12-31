@@ -304,6 +304,17 @@ bool OpenStageParameters(Json const& entry)
     auto const flags = ImGuiTreeNodeFlags_NoAutoOpenOnLog | (nested ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
     return ImGui::CollapsingHeader((name + "###stage-parameters").c_str(), flags);
 }
+/**
+ * @brief Keeps the room of the status lines drawn since `top` once the page has changes: a change takes
+ *        some of them away, and the field being typed in would move under the hand.
+ * @param room Their height while nothing was changed.
+ */
+void KeepRoom(float top, bool changed, float& room)
+{
+    float const height = ImGui::GetCursorPosY() - top;
+    if (!changed) room = height;
+    else if (height < room) ImGui::SetCursorPosY(top + room);
+}
 } // namespace
 
 ScenarioView::ScenarioView(schema::Project const& project, std::vector<std::filesystem::path> const& programs)
@@ -820,6 +831,7 @@ void ScenarioView::DrawEnvironmentSettings()
         }
         return;
     }
+    float const top = ImGui::GetCursorPosY();
     if (!status_.empty())
     {
         // What the environment answered to the last Save: its refusal must be read.
@@ -832,6 +844,7 @@ void ScenarioView::DrawEnvironmentSettings()
             StatusLine(editor::Health::Good, status_.c_str());
         }
     }
+    KeepRoom(top, dirty_, scenarioStatusHeight_);
     if (provider_ == nullptr)
     {
         ImGui::TextColored(MutedText, "Read only");
@@ -1476,6 +1489,7 @@ void ScenarioView::DrawCommonCurriculum()
 {
     auto const source = project_.root / project_.externalCurriculum;
     auto progress = editor::ReadCurriculumProgress(externalProgress_);
+    float const top = ImGui::GetCursorPosY();
     if (RestartsAtNextTrain())
     {
         // The status is the one of the curriculum as it was. One line says what is true now:
@@ -1503,6 +1517,7 @@ void ScenarioView::DrawCommonCurriculum()
     if (!draftProblem_.empty() && status_.empty())
         StatusLine(editor::Health::Watch, draftProblem_.c_str());
     DrawCurriculumSaveStatus();
+    KeepRoom(top, externalDirty_, curriculumStatusHeight_);
     // A file that does not read is said once, by the first line of the page (CurriculumProblem):
     // why, where, and what to do.
     bool const reads = externalCurriculumError_.empty();
