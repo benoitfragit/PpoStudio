@@ -194,9 +194,10 @@ CurriculumRow LayOutCurriculumRow(float room, float figuresWidth, float spacing,
  * @param checkpoint The checkpoint on disk, if there is one.
  * @param start What the launch settings ask of it.
  * @param curriculumCompleted The next Train would continue a curriculum whose stages are all passed.
+ * @param training Whether a training goes on: it writes this checkpoint.
  */
 OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start,
-    bool curriculumCompleted = false);
+    bool curriculumCompleted = false, bool training = false);
 
 /** @brief The last evaluation of the run: "passed" or "failed", its suite and its update. */
 OverviewFigure EvaluationFigure(runtime::RunLog const& log);

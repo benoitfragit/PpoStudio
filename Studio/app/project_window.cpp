@@ -4318,6 +4318,8 @@ void ProjectWindow::DrawTaskRewards()
     SectionHeader("It is rewarded for", editor::CountText(channels, "channel").c_str());
     // A program of its own reads its weights where it wants.
     bool const editable = TrainsWithRunner();
+    // Ctrl+S leaves the field, and a weight is written when its field is left.
+    (void)SavePressed();
     std::string changed;
     bool activated = false;
     bool deactivated = false;

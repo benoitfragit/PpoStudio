@@ -643,13 +643,14 @@ CurriculumRow LayOutCurriculumRow(float room, float figuresWidth, float spacing,
 }
 
 OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start,
-    bool curriculumCompleted)
+    bool curriculumCompleted, bool training)
 {
     if (!checkpoint || !checkpoint->update)
     {
         return {NoFigure, "No checkpoint: Train starts a new training."};
     }
-    char const* const note = start == editor::TrainStart::Fresh ? "Train starts from scratch."
+    char const* const note = training ? "Last save of this training"
+        : start == editor::TrainStart::Fresh ? "Train starts from scratch."
         : curriculumCompleted ? "Curriculum completed" : "Train resumes here";
     return {std::to_string(*checkpoint->update), note};
 }

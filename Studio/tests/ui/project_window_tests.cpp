@@ -1380,6 +1380,8 @@ void OverviewFigures()
     Check(studio::LatestFigure(checkpoint, editor::TrainStart::Default, true).note == "Curriculum completed"
             && studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, true).note.find("from scratch") != std::string::npos,
         "a completed curriculum leaves nothing to resume: LATEST does not promise it");
+    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, false, true).note == "Last save of this training",
+        "while it trains, LATEST says nothing about the next Train");
 
     // Last evaluation.
     runtime::RunLog log;
