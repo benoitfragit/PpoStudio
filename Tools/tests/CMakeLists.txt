@@ -71,6 +71,12 @@ if (PPOSTUDIO_BUILD_DISTRIBUTED)
         endforeach()
     endif()
 endif()
+# The options of ppokit-run against its help.
+add_executable(PPOKitRunOptionsTests run/run_options_tests.cpp "${_run}/run_options.cpp")
+target_include_directories(PPOKitRunOptionsTests PRIVATE "${_run}")
+target_compile_definitions(PPOKitRunOptionsTests PRIVATE PPOSTUDIO_DISTRIBUTED=$<BOOL:${PPOSTUDIO_BUILD_DISTRIBUTED}>)
+target_link_libraries(PPOKitRunOptionsTests PRIVATE ppokit_engine)
+add_test(NAME PPOKitRunOptionsTests COMMAND PPOKitRunOptionsTests)
 # The copy of a project, with the folders beside it that it reads.
 add_executable(PPOKitProjectCopyTests run/project_copy_tests.cpp "${_run}/project_copy.cpp")
 target_include_directories(PPOKitProjectCopyTests PRIVATE "${_run}")
