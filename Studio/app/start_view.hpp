@@ -97,10 +97,14 @@ public:
         ImVec2 openProject{-1.F, -1.F};
         /** @brief Centre of the path field "Open project" shows where there is no folder picker. */
         ImVec2 projectPath{-1.F, -1.F};
+        /** @brief Right edge of the Open button beside that field. */
+        float openPathRight = -1.F;
         /** @brief Centre of the "New project" tile. */
         ImVec2 newProject{-1.F, -1.F};
         /** @brief Centre of each template card, in tools::ProjectTemplates() order; empty while the form is closed. */
         std::vector<ImVec2> cards;
+        /** @brief Centre of the Folder field of the form. */
+        ImVec2 location{-1.F, -1.F};
         /** @brief Centre of the Create button of the form. */
         ImVec2 create{-1.F, -1.F};
     };
@@ -134,6 +138,8 @@ private:
     bool creating_ = false;
     /** @brief The form just opened: the name is typed first. */
     bool focusName_ = false;
+    /** @brief The path field just opened: it takes the keyboard. */
+    bool focusPath_ = false;
     /** @brief "Use a curriculum" of the project being created; off by default. */
     bool enableCurriculum_ = false;
     /** @brief Position in tools::ProjectTemplates() of the card selected in the form. */

@@ -315,12 +315,76 @@ void TildeIsTheHomeFolder(fs::path const& root)
         studio::StudioApp app(root / "recent-home.txt", {});
         Frame(app);
         Click(app, app.Start().LastHotspots().openProject);
-        Click(app, app.Start().LastHotspots().projectPath);
         TypeAndEnter(app, "~/games/rally");
         Check(app.Project() != nullptr && app.Project()->Project().root == home / "games" / "rally",
             "Open finds the project whose folder is typed ~/games/rally");
     }
     fs::current_path(before);
+}
+
+/** @brief The part of the window named after `name`: a child, whatever its parent. */
+ImGuiWindow const* Part(char const* name)
+{
+    for (ImGuiWindow const* const window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::string(window->Name).find(std::string("/") + name) != std::string::npos
+            && std::string(window->Name).rfind('/') == std::string(window->Name).find(std::string("/") + name)) return window;
+    return nullptr;
+}
+
+/** @brief Without a folder picker "Open project" shows a field: ready to type in, whole, and with its error under it. */
+void OpenByItsPath(fs::path const& root)
+{
+    if (studio::NativeDialogsAvailable()) return;
+    fs::path const list = root / "recent-path.txt";
+    std::ofstream recent(list);
+    for (char const* const name : {"one", "two", "three", "four"})
+    {
+        tools::WriteNewProject(name, root / "recent", false, "reach");
+        recent << (root / "recent" / name).u8string() << '\n';
+    }
+    recent.close();
+    ImGuiIO& io = ImGui::GetIO();
+    studio::StudioApp app(list, {});
+    Frame(app);
+    // A window too low for the list: its scroll bar is beside the content, not over it.
+    io.DisplaySize = ImVec2(1366.F, 480.F);
+    Frame(app);
+    Click(app, app.Start().LastHotspots().openProject);
+    Frame(app);
+    ImGuiWindow const* const column = Part("start-column");
+    ImGuiWindow const* const panel = Part("open-path");
+    Check(column != nullptr && panel != nullptr && column->ScrollbarY, "the field is there, in a column that scrolls");
+    if (column == nullptr || panel == nullptr) return;
+    Check(panel->Pos.x + panel->Size.x <= column->InnerRect.Max.x + 0.5F, "the scroll bar covers nothing");
+    float const centred = column->ContentRegionRect.GetWidth();
+    Check(app.Start().LastHotspots().openPathRight <= panel->WorkRect.Max.x + 0.5F,
+        "the Open button is whole: " + std::to_string(app.Start().LastHotspots().openPathRight) + " in " + std::to_string(panel->WorkRect.Max.x));
+    io.DisplaySize = ImVec2(WindowWidth, WindowHeight);
+    Frame(app);
+    Frame(app);
+    Check(!column->ScrollbarY && column->ContentRegionRect.GetWidth() == centred, "and shifts nothing when it goes");
+    float const before = app.Start().LastHotspots().projectPath.y;
+    Check(io.WantTextInput, "the keyboard is in the field");
+    TypeAndEnter(app, (root / "nowhere").u8string());
+    std::string text;
+    Frame(app, &text);
+    Check(app.Project() == nullptr && Has(text, "nowhere") && app.Start().LastHotspots().projectPath.y == before,
+        "an error is under the field, which does not move: " + std::to_string(before) + " then "
+            + std::to_string(app.Start().LastHotspots().projectPath.y) + " " + text);
+}
+
+/** @brief Enter creates the project from the Folder field as from the Name field. */
+void EnterInTheFolderCreates(fs::path const& root)
+{
+    studio::StudioApp app(root / "recent-enter.txt", {});
+    Frame(app);
+    Click(app, app.Start().LastHotspots().newProject);
+    Click(app, app.Start().LastHotspots().cards[0]);
+    app.Start().FillCreateForm("kayak", root / "enter");
+    Frame(app);
+    Click(app, app.Start().LastHotspots().location);
+    TypeAndEnter(app, "");
+    Check(app.Project() != nullptr && fs::exists(root / "enter" / "kayak" / "project.json"), "Enter in Folder creates the project");
 }
 
 /** @brief The curriculum box of the form reaches the generator. */
@@ -367,6 +431,8 @@ int Run()
     }
     NameIsShownAndChecked(root);
     TildeIsTheHomeFolder(root);
+    OpenByItsPath(root);
+    EnterInTheFolderCreates(root);
     CurriculumIsPassedOn(root);
     fs::remove_all(root, removed);
 

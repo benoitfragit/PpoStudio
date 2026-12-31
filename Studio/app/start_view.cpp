@@ -110,8 +110,10 @@ void StartView::Draw()
     float const free = ImGui::GetContentRegionAvail().y - EstimatedHeight();
     ImGui::Dummy(ImVec2(0.F, std::max(ImGui::GetFontSize(), free * 0.38F)));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.F, (ImGui::GetContentRegionAvail().x - width) * 0.5F));
-    // A column of its own, so that centered text is centered in the column, not in the window.
-    ImGui::BeginChild("start-column", ImVec2(width, 0.F), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+    // A column of its own, so that centered text is centered in the column, not in the window. Its scroll bar is beside it.
+    ImGui::SetNextWindowContentSize(ImVec2(width, 0.F));
+    ImGui::BeginChild("start-column", ImVec2(std::min(width + ImGui::GetStyle().ScrollbarSize, ImGui::GetContentRegionAvail().x), 0.F),
+        ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     ImGui::PushItemWidth(width);
     // The form takes the place of the logo and of the tiles: it then fits a small screen.
     if (!creating_)
@@ -120,16 +122,17 @@ void StartView::Draw()
         DrawDemo(width);
         DrawActions(width);
     }
+    if (typingPath_)
+    {
+        DrawOpenByPath(width);
+    }
+    // Under the field it is about, which stays where it is.
     if (!error_.empty())
     {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
         ImGui::TextColored(HealthColor(editor::Health::Problem), "%s", error_.c_str());
         ImGui::PopTextWrapPos();
-    }
-    if (typingPath_)
-    {
-        DrawOpenByPath(width);
     }
     if (creating_)
     {
@@ -223,6 +226,7 @@ void StartView::OpenFolder()
     if (!NativeDialogsAvailable())
     {
         typingPath_ = !typingPath_;
+        focusPath_ = typingPath_;
         return;
     }
     std::filesystem::path const start = recent_.empty() ? std::filesystem::path() : recent_.front().parent_path();
@@ -236,14 +240,15 @@ void StartView::DrawOpenByPath(float width)
 {
     ImGui::Spacing();
     BeginPanel("open-path", ImVec2(width, ImGui::GetFrameHeightWithSpacing() + 2.F * ImGui::GetStyle().WindowPadding.y));
-    ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 5.F);
+    ImGui::SetNextItemWidth(-IconLabelButtonWidth("Open") - ImGui::GetStyle().ItemSpacing.x);
+    if (std::exchange(focusPath_, false)) ImGui::SetKeyboardFocusHere();
     bool const entered = ImGui::InputTextWithHint("##project-path", "project folder (the one with project.json)",
         pathBuffer_.data(), pathBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
     hotspots_.projectPath = LastItemCenter();
     ImGui::SameLine();
-    if ((IconLabelButton("Open", StudioIcon::Open, "Open the project in this folder.", pathBuffer_[0] != '\0', true)
-            || entered)
-        && pathBuffer_[0] != '\0')
+    bool const open = IconLabelButton("Open", StudioIcon::Open, "Open the project in this folder.", pathBuffer_[0] != '\0', true);
+    hotspots_.openPathRight = ImGui::GetItemRectMax().x;
+    if ((open || entered) && pathBuffer_[0] != '\0')
     {
         choice_ = StartChoice{StartChoice::Kind::Open, editor::TypedPath(pathBuffer_.data()), {}};
     }
@@ -428,7 +433,8 @@ void StartView::DrawCreateFields()
     ImGui::SameLine(labels);
     bool const browse = NativeDialogsAvailable();
     ImGui::SetNextItemWidth(browse ? -ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x * 2.F : -1.F);
-    ImGui::InputText("##location", locationBuffer_.data(), locationBuffer_.size());
+    bool const located = ImGui::InputText("##location", locationBuffer_.data(), locationBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    hotspots_.location = LastItemCenter();
     if (browse)
     {
         ImGui::SameLine();
@@ -443,7 +449,7 @@ void StartView::DrawCreateFields()
     }
     ImGui::Checkbox("Use a curriculum", &enableCurriculum_);
     HelpMark("Train in stages, from easy to hard. It can be changed later in Environment > Curriculum.");
-    if (entered)
+    if (entered || located)
     {
         RequestCreate();
     }
