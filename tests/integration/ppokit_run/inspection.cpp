@@ -688,6 +688,17 @@ void CheckPongShift(fs::path const& project, ppokit::view::Xray const& xray)
     Outcome const offlineResult = Run(offlineCommand + " --upper 1");
     Check(offlineResult.code == 0 && offlineResult.output == result.output,
         "shift: offline analysis opens no observer library: " + offlineResult.output);
+    // Neither enters a decision: a recording outlives a change of training.json.
+    auto training = ReadJson(offline / "training.json");
+    training["ppo"]["gamma"] = 0.5;
+    training["ppo"]["lambda"] = 0.25;
+    WriteJson(offline / "training.json", training);
+    Outcome const discounted = Run(offlineCommand + " --upper 1");
+    Outcome const audited = Run("xray-audit --project \"" + offline.string() + "\" --policy \""
+        + (folder / "policy.ppokit").string() + "\" --xray-file \"" + source.string() + "\"");
+    Check(xray.header.gamma != 0.5 && xray.header.lambda != 0.25 && discounted.code == 0
+            && discounted.output == result.output && audited.code == 0,
+        "shift, audit: a recording is read after a change of gamma and lambda: " + discounted.output + audited.output);
 }
 
 /** @brief Audit every decision of a recorded Pong evaluation with the original policy. */

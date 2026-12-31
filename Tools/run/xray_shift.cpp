@@ -124,6 +124,9 @@ void CheckActorHeader(XrayProbe const& probe, view::XrayHeader const& header)
     auto expected = probe.Header();
     expected.verified = true;
     expected.hasValue = header.hasValue;
+    // They come from the training.json of the day and enter no decision.
+    expected.gamma = header.gamma;
+    expected.lambda = header.lambda;
     if (view::XrayHeaderToJson(expected) != view::XrayHeaderToJson(header))
     {
         throw std::invalid_argument("X-ray header mismatch with the loaded policy, update or task contract");
