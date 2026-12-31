@@ -8,7 +8,7 @@
  *        learner that save and reload them.
  *
  * Every feature is off by default: the bit identity of the historical behaviour is checked
- * against kept models (tests/ppotrial_compat.py), not here.
+ * against kept models by a check of its own, not here.
  */
 #include "ppokit/core/observation_normalizer.hpp"
 #include "ppokit/core/ppo_parameters.hpp"
