@@ -684,6 +684,9 @@ void SweepSpecsAreChecked(fs::path const& root, fs::path const& project)
         {{{"weights", {{{"name", "w"}, {"rewards", {{"Progres", 2.0}}}}}}}, "'Progres' is not a reward channel"},
         {{{"weights", {{{"name", "w"}, {"rewards", {{"Progress", "2"}}}}}}}, "its weight is not a number"},
         {{{"seeds", {1, 2, 1}}}, "\"seeds\" lists 1 twice"},
+        {{{"schema", 1}}, "checked.json: expected \"schema\": \"ppokit.sweep/1\""},
+        {{{"output", 3}}, "checked.json: \"output\" is a text"},
+        {{{"rank_by", {"mean_return"}}}, "checked.json: \"rank_by\" is a text"},
         {{{"settings", Json::array({entry("a"), entry("a__b")})}, {"weights", Json::array({entry("b__c"), entry("c")})}},
             "a / b__c and a__b / c would share the folder a__b__c__seed1"}};
     for (auto const& [change, reason] : refused)

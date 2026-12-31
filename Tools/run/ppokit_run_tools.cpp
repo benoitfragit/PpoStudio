@@ -748,10 +748,18 @@ void RequireOwnFolders(SweepSpec const& spec, fs::path const& source)
     }
 }
 
+/** @brief The text `key` of a spec, or `absent` without it. @throws std::runtime_error when it is no text. */
+std::string TextOf(Json const& root, char const* key, std::string const& absent, fs::path const& source)
+{
+    if (!root.contains(key)) return absent;
+    if (!root.at(key).is_string()) throw std::runtime_error(source.string() + ": \"" + key + "\" is a text");
+    return root.at(key).get<std::string>();
+}
+
 SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
 {
     Json const root = ReadJson(path);
-    if (!root.is_object() || root.value("schema", "") != "ppokit.sweep/1")
+    if (!root.is_object() || root.value("schema", Json()) != "ppokit.sweep/1")
     {
         throw std::runtime_error(path.string() + ": expected \"schema\": \"ppokit.sweep/1\"");
     }
@@ -768,7 +776,7 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     SweepSpec spec;
     // Beside the spec unless it says otherwise: the project folder itself is never written.
     fs::path const folder = fs::absolute(path).parent_path();
-    spec.output = folder / root.value("output", path.stem().string() + ".sweep");
+    spec.output = folder / TextOf(root, "output", path.stem().string() + ".sweep", path);
     // Its checkpoints folder is the exception: no copy of the project holds it, and `tune` writes there too.
     fs::path const checkpoints = schema::LoadProject(project).Checkpoints();
     bool const besideRuns = Within(spec.output, checkpoints) && !Within(checkpoints, spec.output)
@@ -810,7 +818,7 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
         throw std::runtime_error(path.string() + ": \"suite\" names the eval/ suite that ranks the runs");
     }
     spec.suite = root.at("suite").get<std::string>();
-    spec.rankBy = root.value("rank_by", std::string());
+    spec.rankBy = TextOf(root, "rank_by", {}, path);
     if (root.contains("threads"))
     {
         spec.threads = Count(root.at("threads").dump(), "threads", false);
