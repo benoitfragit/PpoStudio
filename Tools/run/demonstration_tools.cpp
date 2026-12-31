@@ -8,6 +8,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/tools/project_build.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -149,7 +150,7 @@ int CheckDemonstrations(schema::Project const& project)
     if (demonstrations::DemonstrationFiles(project.root).empty())
     {
         std::cout << "No demonstration yet. Record the teacher of the project, or a trained agent:\n"
-                     "  ppokit-run demonstrate --project " << project.root.string()
+                     "  ppokit-run demonstrate --project " << QuotedPath(project.root)
                   << "\nor write .csv files in " << (project.root / demonstrations::FolderName).string()
                   << ", one line per decision, with this first line:\n" << demonstrations::HeaderLine(task) << '\n';
         return 1;

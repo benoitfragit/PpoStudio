@@ -134,6 +134,9 @@ void CopiesATeacher(fs::path const& root)
     Outcome const nothing = Run("train --updates 1 --fresh" + at);
     Check(nothing.code == 1 && Contains(nothing.output, "no demonstration to learn from") && !fs::exists(project / "checkpoints" / "metrics.jsonl"),
         "nothing to copy is said before anything is written: " + nothing.output);
+    Outcome const unrecorded = Run("demonstrations" + at);
+    Check(unrecorded.code == 1 && Contains(unrecorded.output, "ppokit-run demonstrate --project \""),
+        "the line to copy that records some is right for a folder with spaces: " + unrecorded.output);
     Outcome const recorded = Run("demonstrate --episodes 10" + at);
     Check(recorded.code == 0 && Contains(recorded.output, "Recorded 10 episodes"), "the teacher is recorded: " + recorded.output);
     Outcome const checked = Run("demonstrations" + at);
