@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -57,21 +58,24 @@ private:
     std::size_t elsewhere_ = 0;
 };
 
-/** @brief `--computers` of an evaluation: serve-episodes on each computer of a session. */
+/**
+ * @brief `--computers` of an evaluation: serve-episodes on each computer of a session.
+ * @details The first campaign that can be shared waits for the computers added, sends them the project and starts their programs:
+ * nobody is asked anything for those that this computer plays alone.
+ */
 class EvaluationComputers final : public CampaignHelpers
 {
 public:
-    /** @brief Waits for the computers added, sends them the project and starts their programs. */
-    EvaluationComputers(std::filesystem::path const& project, distributed::ProgressListener const& listener);
+    EvaluationComputers(std::filesystem::path project, distributed::ProgressListener listener);
 
     CampaignResult Play(Campaign const& campaign, CampaignFiles const& files, CampaignPlayers const& players,
-        std::size_t threads, PlayControl& control) override
-    {
-        return campaigns_.Play(campaign, files, players, threads, control);
-    }
+        std::size_t threads, PlayControl& control) override;
 
 private:
-    ComputersSession session_;
+    std::filesystem::path project_;
+    distributed::ProgressListener listener_;
+    /** @brief Null before a campaign can be shared. */
+    std::unique_ptr<ComputersSession> session_;
     /** @brief After the session: its programs end first. */
     SharedCampaigns campaigns_;
 };

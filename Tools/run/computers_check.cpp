@@ -299,6 +299,8 @@ private:
         document.erase("during_training");
         document.erase("best");
         fs::path const written = alone_.Checkpoints() / ("evaluation_" + std::string(SuiteName) + ".json");
+        // What the command says of a suite that nobody else can play.
+        std::string stays;
         auto const evaluate = [&](bool shared) {
             fs::remove(written);
             Arguments arguments{"eval", "--project", alone_.root.u8string(), "--suite", SuiteName, "--model", "LATEST"};
@@ -306,7 +308,13 @@ private:
             Outcome const outcome = Program(arguments);
             // Exit code 1: the policy, hardly trained, does not pass the suite.
             if (!fs::exists(written)) throw std::runtime_error(WhyFailed(outcome));
-            if (shared) RequireHelp(outcome);
+            if (shared)
+            {
+                auto const said = std::find_if(outcome.lines.begin(), outcome.lines.end(),
+                    [](std::string const& line) { return line.rfind("This computer alone plays the suite", 0) == 0; });
+                if (said != outcome.lines.end()) stays = *said;
+                else RequireHelp(outcome);
+            }
             return std::make_pair(outcome.seconds, Content(written));
         };
         std::pair<double, std::string> alone;
@@ -321,7 +329,10 @@ private:
         // Without a shared training, this is the first time that the other computer is asked: not timed.
         if (!refused_.empty()) (void)evaluate(true);
         auto const shared = evaluate(true);
-        Compare("Evaluation, " + std::to_string(count) + " seeds", alone.first, shared.first, alone.second == shared.second, "reports");
+        std::string const what = "Evaluation, " + std::to_string(count) + " seeds";
+        bool const same = alone.second == shared.second;
+        if (stays.empty()) Compare(what, alone.first, shared.first, same, "reports");
+        else report_.Conclude(same ? Verdict::Good : Verdict::Problem, what + ": " + (same ? "the same " : "OTHER ") + "reports. " + stays);
     }
 
     /** @brief The first suite of the project whose episodes can be shared, or the first one. */

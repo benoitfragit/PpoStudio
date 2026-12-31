@@ -59,6 +59,7 @@ def main():
                      "A computer that comes back: "):
             check(any(part in line for line in verdicts), f"{part} is no success:\n{output}")
         check("PROBLEM" not in text and "NOT TRIED" not in text, text)
+        check("This computer alone plays the suite" in text, "Pong is not evaluated by others, and the report says so:\n" + text)
         for secret in (code, code.replace("-", ""), "127.0.0.1", str(root)):
             check(secret not in text, f"the report holds {secret}")
 

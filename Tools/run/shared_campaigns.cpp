@@ -402,12 +402,12 @@ CampaignResult SharedCampaigns::Play(Campaign const& campaign, CampaignFiles con
     std::size_t threads, PlayControl& control)
 {
     elsewhere_ = 0;
-    if (programs_.empty()) return PlayCampaign(campaign, players, threads, control);
     if (std::string const alone = WhyOneThread(campaign, players); !alone.empty())
     {
         if (say_) say_("This computer alone plays the suite '" + campaign.suite.name + "': " + alone + ".");
         return PlayCampaign(campaign, players, threads, control);
     }
+    if (programs_.empty()) return PlayCampaign(campaign, players, threads, control);
     CampaignOrder order;
     order.number = ++campaigns_;
     order.suite = eval::SuiteToJson(campaign.suite);
@@ -426,9 +426,20 @@ CampaignResult SharedCampaigns::Play(Campaign const& campaign, CampaignFiles con
     return AssembleCampaign(campaign, std::move(played));
 }
 
-EvaluationComputers::EvaluationComputers(std::filesystem::path const& project, distributed::ProgressListener const& listener)
-    : session_(project, listener), campaigns_(StartPrograms(session_, listener), listener.say)
+EvaluationComputers::EvaluationComputers(std::filesystem::path project, distributed::ProgressListener listener)
+    : project_(std::move(project)), listener_(std::move(listener)), campaigns_({}, listener_.say)
 {
+}
+
+CampaignResult EvaluationComputers::Play(Campaign const& campaign, CampaignFiles const& files, CampaignPlayers const& players,
+    std::size_t threads, PlayControl& control)
+{
+    if (!session_ && WhyOneThread(campaign, players).empty())
+    {
+        session_ = std::make_unique<ComputersSession>(project_, listener_);
+        campaigns_ = SharedCampaigns(StartPrograms(*session_, listener_), listener_.say);
+    }
+    return campaigns_.Play(campaign, files, players, threads, control);
 }
 
 } // namespace ppokit::tools

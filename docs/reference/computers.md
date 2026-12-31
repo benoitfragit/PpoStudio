@@ -103,7 +103,7 @@ Training needs `"random": "per_environment"` in `training.json`, so that the res
 
 At its start a training measures the computers for about a second, all playing together as they will, then shares the environments so that the last one ends early; one that
 would only slow the others down gets none. A game that does not declare `parallelInstances` plays on one thread of each computer, and the command
-says so: if its environments share something, the result depends on who plays them. Its evaluations stay on this computer. A network with a
+says so: if its environments share something, the result depends on who plays them. Its evaluations stay on this computer: nobody is asked. A network with a
 component that is not declared thread safe plays the same way.
 
 A computer that goes away, or that says nothing for 60 seconds, is left out: the collection in progress is thrown away and the training goes on

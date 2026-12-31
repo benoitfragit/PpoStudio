@@ -90,8 +90,15 @@ def evaluations(shared, folder):
 
     shared.run("eval", "--project", project, "--suite", "together")
     expected_together = (checkpoints / "evaluation_together.json").read_bytes()
-    report, _ = evaluate("--suite", "together", report="evaluation_together.json", shared_with=both, alone=True)
+    report, text = evaluate("--suite", "together", report="evaluation_together.json", alone=True)
     check(report == expected_together, "a suite of one environment stays here")
+    check(not any(name in text for name in both), "nobody is looked for when no suite can be shared:\n" + text)
+    # Its three seeds are not all won by a policy that hardly learned.
+    (project / "eval/qualification.json").unlink()
+    text = shared.run("eval", "--project", project, "--computers")
+    check((checkpoints / "evaluation_many.json").read_bytes() == expected and (checkpoints / "evaluation_together.json").read_bytes() == expected_together,
+          "every suite, shared or not, gives the report of one computer")
+    check(all(text.count(name + " helps with 2 threads.") == 1 for name in both), "the suites that can be shared are, by the same computers:\n" + text)
 
     # A computer that goes away in the middle: its seeds are played by the others.
     write_suite(project, "long", 60000)
