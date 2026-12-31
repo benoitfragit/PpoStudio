@@ -2919,6 +2919,15 @@ editor::ProgramFailure ProjectWindow::Failure(std::string const& what, int code)
     return failure;
 }
 
+std::string ProjectWindow::ScoreOfPlay() const
+{
+    if (running_ != schema::ProjectCommand::Inference || viewerForRun_) return {};
+    std::vector<std::string> const lines = ConsoleSince("");
+    auto const score = std::find_if(lines.rbegin(), lines.rend(),
+        [](std::string const& line) { return line.rfind("mean return over ", 0) == 0; });
+    return score == lines.rend() ? std::string() : ": " + *score;
+}
+
 void ProjectWindow::ReportEnd(std::string const& what, int code)
 {
     bool const training = running_ == schema::ProjectCommand::Train && !tuneRunning_;
@@ -2946,7 +2955,8 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
     }
     else if (code == 0)
     {
-        Report(userStopped_ ? what + " stopped, as you asked." : training ? TrainingEndText(what, false) : what + " finished.",
+        Report(userStopped_ ? what + " stopped, as you asked."
+                : training ? TrainingEndText(what, false) : what + " finished" + ScoreOfPlay() + ".",
             false);
     }
     else if (userStopped_ && tuneRunning_)

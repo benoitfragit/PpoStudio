@@ -448,6 +448,8 @@ private:
      *        with the cause in plain words (Failure).
      */
     void ReportEnd(std::string const& what, int code);
+    /** @brief ": mean return over 5 episodes: 3.2" after a Play that opened no player: there was nothing else to see. */
+    std::string ScoreOfPlay() const;
     /**
      * @brief Why the program that just ended failed: what ppokit-run wrote last, said for a
      *        beginner with what to do (editor/program_failure.hpp), else its exit code.

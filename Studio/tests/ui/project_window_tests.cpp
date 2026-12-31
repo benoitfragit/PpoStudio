@@ -3636,6 +3636,12 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
         WaitForProgram(elsewhere);
     }
 
+    // A game that draws nothing leaves its score: there was nothing else to see.
+    Check(window.Launch(Command::Inference), "Play starts: " + window.Status());
+    WaitForProgram(window);
+    Check(!window.StatusIsError() && window.Status().rfind("Play finished: mean return over ", 0) == 0 && window.Status().back() == '.',
+        "Play without a player ends with the score: " + window.Status());
+
     // A file the user chose that is not there.
     window.Launching().inference.role = "CUSTOM";
     std::snprintf(window.Launching().inference.customFile.data(), window.Launching().inference.customFile.size(), "elsewhere.ppokit");
