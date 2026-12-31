@@ -329,6 +329,16 @@ int main()
     metric(other, "approx_kl", .09, 1);
     metric(other, "clip_fraction", .5, 1);
     expect(other, "Learning rate may be too high");
+    // Its policy stops exploring: the lead of a run without rehearsals, though the rehearsed stage still explores.
+    other = rehearsed(80, 1);
+    other.evaluations.clear();
+    metric(other, "entropy", 1, 1);
+    for (auto& row : other.updates)
+        if (row.stage == "wide" && row.update > 70) row.ppo[0].second = .001;
+    expect(other);
+    for (auto& row : other.updates)
+        if (row.stage == "wide" && row.update > 70) row.rewards.episodeReturnMean = 1;
+    expect(other, "Entropy collapse");
     // Without a lead it was screened all the same, and says on what.
     other = rehearsed(80, 1);
     other.evaluations.clear();

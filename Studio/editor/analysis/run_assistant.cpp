@@ -365,9 +365,10 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
                 + Show(minClip) + ". Test: lower only the actor rate in paired restarts. Look for lower KL "
                   "and recovery on held-out seeds. Check advantage outliers if neither improves.");
     }
-    bool collapse = !IsSacJournal(log) && std::any_of(questions.begin(), questions.end(), [](auto const& q) {
+    // Rehearsals leave that question without an answer: what follows reads the updates of the stage alone.
+    bool collapse = !IsSacJournal(log) && (learned || std::any_of(questions.begin(), questions.end(), [](auto const& q) {
         return q.technical == "entropy" && q.health == Health::Watch;
-    });
+    }));
     // MAPPO journals zero for categorical-only policies. Differential entropy has no zero floor.
     for (std::size_t i = 0; collapse && i < Span; ++i)
         if (Sample(first[i].ppo, "action_std_mean").value_or(0) != 0) collapse = false;
