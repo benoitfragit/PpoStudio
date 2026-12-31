@@ -1893,6 +1893,7 @@ struct TrainingRun final
     void WriteJournal(MadeUpdate& made);
     void Print(MadeUpdate const& made) const;
     void PublishIfDue(std::vector<std::string> const& due, bool stop, bool last);
+    bool TellCurriculum(eval::EvaluationReport const& report, CampaignOutcome& outcome);
     CampaignOutcome RunDueCampaigns(std::vector<std::string> due, bool resumed);
     std::optional<int> PlayCampaigns(std::vector<std::string> const& due, bool resumed);
     std::optional<int> FinishCampaigns(std::vector<std::string> const& pending);
@@ -2131,6 +2132,27 @@ std::optional<int> TrainingRun::MakeUpdate()
     return std::nullopt;
 }
 
+/** @brief Gives the result of a campaign to the curriculum. @return Whether it promoted: another stage is learned from now on. */
+bool TrainingRun::TellCurriculum(eval::EvaluationReport const& report, CampaignOutcome& outcome)
+{
+    std::vector<std::pair<std::string, double>> metrics;
+    for (std::string const& name : eval::BuiltInMetrics()) metrics.emplace_back(name, report.Metric(name));
+    for (eval::NamedValue const& aggregate : report.aggregates)
+        metrics.emplace_back(aggregate.name, aggregate.value);
+    std::size_t const active = curriculum->ActiveStage();
+    runtime::CurriculumDecision const decision = curriculum->RecordEvaluation(report.suite, metrics, report.Passed());
+    std::cout << "curriculum: " << decision.reason << std::endl;
+    // The environments take the active stage before the state is published: after
+    // a promotion, the new stage's schedule at this update; after the completion, the
+    // final stage, which a rehearsal block may have left.
+    if (decision.changed || curriculum->ActiveStage() != active)
+    {
+        environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+        outcome.trainingStageChanged = true;
+    }
+    return decision.changed;
+}
+
 /**
  * @brief Evaluate the just-published generation with its own actor, environment state and weights,
  *        and report each result to the common curriculum engine.
@@ -2191,26 +2213,7 @@ CampaignOutcome TrainingRun::RunDueCampaigns(std::vector<std::string> due, bool 
         PrintCampaign(report, updates, promoted);
         // Every due suite observes the original evaluation context. The training state,
         // however, must include each completed campaign even if Stop interrupts a later one.
-        bool curriculumChanged = false;
-        if (curriculum)
-        {
-            std::vector<std::pair<std::string, double>> metrics;
-            for (std::string const& name : eval::BuiltInMetrics()) metrics.emplace_back(name, report.Metric(name));
-            for (eval::NamedValue const& aggregate : report.aggregates)
-                metrics.emplace_back(aggregate.name, aggregate.value);
-            std::size_t const active = curriculum->ActiveStage();
-            runtime::CurriculumDecision const decision = curriculum->RecordEvaluation(report.suite, metrics, report.Passed());
-            std::cout << "curriculum: " << decision.reason << std::endl;
-            curriculumChanged = decision.changed;
-            // The environments take the active stage before the state below is published: after
-            // a promotion, the new stage's schedule at this update; after the completion, the
-            // final stage, which a rehearsal block may have left.
-            if (decision.changed || curriculum->ActiveStage() != active)
-            {
-                environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-                outcome.trainingStageChanged = true;
-            }
-        }
+        bool const curriculumChanged = curriculum && TellCurriculum(report, outcome);
         // Once a campaign promotes, the others of this update are not played (below).
         if (curriculumChanged) due.clear();
         else due.erase(waiting);
