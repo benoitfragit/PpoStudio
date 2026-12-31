@@ -5,6 +5,8 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/runtime/team_diagnostics.hpp"
+
 #include <algorithm>
 #include <initializer_list>
 #include <string>

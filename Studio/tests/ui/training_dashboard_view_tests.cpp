@@ -17,6 +17,7 @@
 
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
+#include "ppokit/runtime/team_diagnostics.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/runtime/weight_request.hpp"
 #include "ppokit/schema/project.hpp"

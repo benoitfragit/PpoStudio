@@ -22,9 +22,9 @@
 #pragma once
 
 #include "ppokit/core/ppo_settings.hpp"
-#include "ppokit/runtime/hosted_trainer.hpp"
 #include "ppokit/runtime/probe_record.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
+#include "ppokit/runtime/team_ppo_settings.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
 #include <cstdint>
@@ -37,6 +37,8 @@
 #include <vector>
 
 namespace ppokit::runtime {
+
+struct TeamReport; // team_diagnostics.hpp
 
 /** @brief Named value of a PPO statistic or a hyper-parameter, in stable order. */
 using NamedValues = std::vector<std::pair<std::string, double>>;

@@ -26,6 +26,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/runtime/run_log.hpp"
+#include "ppokit/runtime/team_diagnostics.hpp"
 
 namespace run_tests {
 
