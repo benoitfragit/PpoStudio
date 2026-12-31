@@ -539,8 +539,8 @@ std::optional<HealthCard> ClipCard(runtime::RunLog const& log)
     if (*recent > HighClipFraction)
     {
         card.health = Health::Watch;
-        card.message = "Many samples hit the clip range: the policy outruns its data. Lower the actor learning "
-                       "rate or the epochs.";
+        card.message = "Many samples hit the clip range: the policy outruns its data. Lower the learning rate or "
+                       "the epochs.";
     }
     else
     {

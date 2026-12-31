@@ -103,7 +103,10 @@ void ProblemRun()
     Check(Card(cards, "Critic fit")->health == editor::Health::Problem,
         "a negative explained variance is a problem");
     Check(Card(cards, "Policy change")->health == editor::Health::Problem, "a KL above twice the target is a problem");
-    Check(Card(cards, "Clipped samples")->health == editor::Health::Watch, "heavy clipping is worth a look");
+    Check(Card(cards, "Clipped samples")->health == editor::Health::Watch
+            && Card(cards, "Clipped samples")->message
+                == "Many samples hit the clip range: the policy outruns its data. Lower the learning rate or the epochs.",
+        "heavy clipping is worth a look, and names the settings as the Training page does");
     Check(Card(cards, "Skipped actor steps")->health == editor::Health::Watch, "skipped actor steps are worth a look");
     Check(editor::OverallHealth(cards) == editor::Health::Problem, "the worst card decides overall");
 }
