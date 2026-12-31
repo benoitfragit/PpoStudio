@@ -482,6 +482,60 @@ void SignalEndsASharedEvaluation(fs::path const& root)
 }
 
 /**
+ * @brief An evaluation that records a replay catches a signal, to remove its unfinished files: it then ends as one that catches
+ *        none. The files of a killed one go with the next evaluation of the project, but never while their program records.
+ */
+void SignalEndsARecordingWithoutLeftovers(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "signal-recording", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const trained = Run("train --updates 1 --fresh" + at);
+    WriteSuite(project, "campaign", ">= 0", 1000, {}, false);
+    SetCampaignLength(project, true);
+    auto const unfinished = [&project] {
+        std::vector<std::string> names;
+        for (fs::directory_entry const& entry : fs::directory_iterator(project / "checkpoints"))
+            if (entry.path().filename().string().rfind(".stage-", 0) == 0) names.push_back(entry.path().filename().string());
+        std::sort(names.begin(), names.end());
+        return names;
+    };
+    std::vector<std::string> const recording{"eval", "--suite", "campaign", "--replay", "--xray", "--project", project.string()};
+    std::vector<std::string> const files{".stage-evaluation_campaign.ppkr", ".stage-evaluation_campaign.xray"};
+    auto const interrupt = [&](int signal) {
+        fs::remove(project / "held.txt");
+        fs::remove(project / "release.txt");
+        return SignalDuringCampaign(project, recording, signal);
+    };
+    for (int const signal : {SIGINT, SIGTERM})
+    {
+        Outcome const stopped = interrupt(signal);
+        Check(trained.code == 0 && stopped.code == -signal && unfinished().empty(),
+            "a recording ended by signal " + std::to_string(signal) + " leaves no file, exit " + std::to_string(stopped.code) + ": " + stopped.output);
+    }
+
+    WriteSuite(project, "short", ">= 0", 1000, {}, false);
+    Outcome const killed = interrupt(SIGKILL);
+    Check(killed.code == -SIGKILL && unfinished() == files, "a killed recording leaves its files: " + killed.output);
+    Outcome const next = Run("eval --suite short" + at);
+    Check(next.code == 0 && unfinished().empty(), "which go with the next evaluation, of any suite: " + next.output);
+
+    // The files of a program that still records are its own.
+    fs::remove(project / "held.txt");
+    fs::remove(project / "release.txt");
+    fs::path const hold = project / "hold-evaluation.fixture";
+    fs::path const output = root / "signal-recording.txt";
+    WriteText(hold, "");
+    pid_t const child = StartRunner(recording, output);
+    bool const records = child > 0 && WaitForFile(project / "held.txt");
+    fs::remove(hold);
+    Outcome const beside = Run("eval --suite short" + at);
+    Check(records && beside.code == 0 && unfinished() == files, "an evaluation leaves the files of a program that records: " + beside.output);
+    kill(child, SIGTERM);
+    WriteText(project / "release.txt", "");
+    Check(FinishRunner(child, output).code == -SIGTERM && unfinished().empty(), "and that program removes them");
+}
+
+/**
  * @brief A campaign interrupted after its update was saved is played by the next training,
  *        once, even when no update is left to train; so is the promotion it decides.
  */

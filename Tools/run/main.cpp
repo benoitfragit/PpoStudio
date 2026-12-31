@@ -102,7 +102,8 @@
  * its next update boundary (or at the next step of an evaluation campaign) with a save, as a
  * Studio Stop; a second Ctrl+C kills it. A stopped run exits 0, except a run of
  * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends. An eval has
- * nothing to save: the signal ends it, with `--computers` once what the others were sent is removed.
+ * nothing to save: the signal ends it, with `--replay` once the unfinished recording is removed, and with `--computers` once
+ * what the others were sent is.
  */
 #include "actors.hpp"
 #include "campaign.hpp"
@@ -318,10 +319,8 @@ struct Options final
 /** @brief timeline: episodes of each snapshot's campaign recorded in its replay, when --episodes does not say. */
 constexpr std::uint64_t DefaultTimelineEpisodes = 1;
 
-#if PPOSTUDIO_DISTRIBUTED
-/** @brief What an evaluation shared with other computers prints on standard error when the first stop signal arrives. */
+/** @brief What an evaluation that has something to remove prints on standard error when the first stop signal arrives. */
 constexpr char EvaluationStopNotice[] = "Stopping the evaluation (Ctrl+C again to kill)...\n";
-#endif
 
 /** @brief Exit code of a training that never passed its --until-passed suite, or an evaluation that failed. */
 constexpr int NotPassedExitCode = 3;
@@ -3206,16 +3205,26 @@ std::unique_ptr<view::ReplayWriter> OpenReplayAt(RunSetup const& setup, fs::path
         setup.environment->Info().agentCapacity);
 }
 
+/** @brief What the names of a StagedRecording start with. */
+constexpr char StagedRecordingPrefix[] = ".stage-";
+
+/** @brief What a program locks (runtime::WriterLock) while it records the evaluation of `suite` or writes its report. */
+fs::path LockedReport(schema::Project const& project, std::string const& suite)
+{
+    return project.Checkpoints() / ".evaluation" / suite / "report";
+}
+
 /**
  * @brief The replay of a campaign and its X-ray while they are recorded: beside the former ones, under names of their own.
  * @details A recording that does not reach its end (a stop, a failure) removes them, and leaves the former ones whole.
- * What a killed one leaves is written over by the next recording: the lock of the report lets one record at a time.
+ * What a killed one leaves goes with the next evaluation (RemoveAbandonedRecordings).
  */
 class StagedRecording final
 {
 public:
     /** @param replay Where a complete recording goes. */
-    explicit StagedRecording(fs::path replay) : published_(std::move(replay)), staged_(published_.parent_path() / ".stage-")
+    explicit StagedRecording(fs::path replay)
+        : published_(std::move(replay)), staged_(published_.parent_path() / StagedRecordingPrefix)
     {
         staged_ += published_.filename();
     }
@@ -3255,6 +3264,42 @@ private:
     fs::path published_;
     fs::path staged_;
 };
+
+/**
+ * @brief Removes what killed programs left of their recordings (StagedRecording) in the checkpoints of the project.
+ * @details A program that records holds the lock of its suite (LockedReport): the files of one that still runs stay.
+ */
+void RemoveAbandonedRecordings(schema::Project const& project)
+{
+    try
+    {
+        // .stage-evaluation_SUITE.ppkr, and the other names of ReportPath: the suite follows the first '_'.
+        std::map<std::string, std::vector<fs::path>> left;
+        for (fs::directory_entry const& entry : fs::directory_iterator(project.Checkpoints()))
+        {
+            std::string const name = entry.path().stem().u8string();
+            std::size_t const kind = name.find('_');
+            if (name.rfind(StagedRecordingPrefix, 0) == 0 && kind != std::string::npos && entry.is_regular_file())
+                left[name.substr(kind + 1)].push_back(entry.path());
+        }
+        for (auto const& [suite, files] : left)
+        {
+            try
+            {
+                runtime::WriterLock const nobodyRecords({LockedReport(project, suite)});
+                std::error_code ignored;
+                for (fs::path const& file : files) fs::remove(file, ignored);
+            }
+            catch (runtime::WriterLockHeld const&)
+            {
+            }
+        }
+    }
+    catch (std::exception const&)
+    {
+        // They only take space: a folder that cannot be read stops no evaluation.
+    }
+}
 
 /**
  * @brief The recorder of a campaign's world frames at `file`, when eval was asked for one (--replay).
@@ -3380,13 +3425,14 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         return opened;
     };
     std::unique_ptr<tools::Opponent> const opponent = openOpponent();
+    RemoveAbandonedRecordings(setup.project);
+    // Caught so that a stop also removes the unfinished replay, and the copy of the project that was sent.
+    std::optional<tools::StopSignals> stopSignals;
+    if (options.replay || options.computers) stopSignals.emplace(EvaluationStopNotice);
     std::unique_ptr<CampaignHelpers> helpers;
 #if PPOSTUDIO_DISTRIBUTED
-    // Caught so that a stop also removes the copy of the project that was sent.
-    std::optional<tools::StopSignals> stopSignals;
     if (options.computers)
     {
-        stopSignals.emplace(EvaluationStopNotice);
         helpers = std::make_unique<EvaluationComputers>(setup.project.root,
             distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; },
                 [control] { return tools::StopGate<ipc::Worker>(control).Stopping(); }});
@@ -3406,7 +3452,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         nlohmann::json context = nlohmann::json::object();
         // A second recording must not replace the frames before this one's hashes are published.
         std::optional<runtime::WriterLock> reportLock;
-        auto const output = setup.project.Checkpoints() / ".evaluation" / suite.name / "report";
+        fs::path const output = LockedReport(setup.project, suite.name);
         if (options.replay) reportLock.emplace(std::vector<fs::path>{output});
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
         // Declared before the writers of its files: they are closed when it removes them.
@@ -4366,7 +4412,7 @@ int main(int argc, char** argv)
         catch (RunStopped const&)
         {
             std::cout << "Stopped on request at a simulation step." << std::endl;
-            // With --computers a signal is caught, to remove what was sent: 0 would say that the suite passed.
+            // With --replay or --computers a signal is caught, to remove what is of no use: 0 would say that the suite passed.
             if (options.command == "eval" && StopSignals::Last() != 0) EndAsSignal(StopSignals::Last());
         }
         catch (environment::GameWindowClosed const&)

@@ -240,6 +240,7 @@ int main()
         SecondSignalEndsTheRun(root);
         SignalStopsACampaignAndIsNoSuccess(root);
         SignalEndsASharedEvaluation(root);
+        SignalEndsARecordingWithoutLeftovers(root);
         InterruptedCampaignIsPlayedByTheResume(root);
         StoppedUpdateKeepsItsCampaign(root);
         StoppedCollectionLeavesItsCampaign(root);

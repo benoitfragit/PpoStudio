@@ -238,6 +238,7 @@ void SecondSignalEndsTheRun(fs::path const& root);
 void SignalEndsABenchWithoutLeftovers(fs::path const& root);
 void SignalStopsACampaignAndIsNoSuccess(fs::path const& root);
 void SignalEndsASharedEvaluation(fs::path const& root);
+void SignalEndsARecordingWithoutLeftovers(fs::path const& root);
 void InterruptedCampaignIsPlayedByTheResume(fs::path const& root);
 void StoppedUpdateKeepsItsCampaign(fs::path const& root);
 void StoppedCollectionLeavesItsCampaign(fs::path const& root);
