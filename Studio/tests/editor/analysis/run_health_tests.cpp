@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -142,6 +143,89 @@ void NoiseIsNotAWarning()
     editor::HealthCard const* const many = Card(skippingCards, "Skipped actor steps");
     Check(many != nullptr && many->health == editor::Health::Watch && many->message.find("42 %") != std::string::npos,
         "skipping 20 of 48 actor steps is worth a look, with its share: " + (many ? many->message : std::string()));
+}
+
+/** @brief Share of 1,000 runs said to rise: a game won with a chance that goes from `from` to `to` in 30 updates. */
+double SaidRising(double from, double to, int episodes)
+{
+    std::mt19937_64 random(7);
+    int rising = 0;
+    for (int run = 0; run < 1000; ++run)
+    {
+        auto const log = Journal(30, [&](std::size_t update, runtime::UpdateRecord& record) {
+            double const chance = from + (to - from) * static_cast<double>(update - 1) / 29.0;
+            int won = 0;
+            // The engine alone draws the same numbers with every standard library.
+            for (int episode = 0; episode < episodes; ++episode) won += std::ldexp(static_cast<double>(random() >> 11), -53) < chance;
+            record.rewards.episodes = static_cast<std::size_t>(episodes);
+            record.rewards.episodeReturnMean = 2.0 * won / episodes - 1.0;
+        });
+        rising += editor::RunHealth(log).front().trend == editor::Trend::Up;
+    }
+    return rising / 1000.0;
+}
+
+/** @brief A return that only varies is not said to rise, nor is a run told to go on for that; a real rise still is. */
+void NoiseIsNotARise()
+{
+    for (double const chance : {0.5, 0.9})
+        for (int const episodes : {1, 4, 40})
+        {
+            double const share = SaidRising(chance, chance, episodes);
+            Check(share < 0.1, "a game always won " + std::to_string(chance) + " of the time, " + std::to_string(episodes)
+                    + " episodes per update, is said to rise too often: " + std::to_string(share));
+        }
+    Check(SaidRising(0.3, 0.7, 50) > 0.9 && SaidRising(0.1, 0.9, 10) > 0.9, "a game that is learned is still said to rise: "
+            + std::to_string(SaidRising(0.3, 0.7, 50)) + ", " + std::to_string(SaidRising(0.1, 0.9, 10)));
+
+    // The update means swing between 2 and 10: 0.8 more over the last updates says nothing.
+    auto spread = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodes = 40;
+        record.rewards.episodeReturnMean = (update % 2 == 0 ? 10.0 : 2.0) + (update > 25 ? 0.8 : 0.0);
+    });
+    std::vector<editor::HealthCard> const cards = editor::RunHealth(spread);
+    Check(cards.front().trend == editor::Trend::Flat && cards.front().health == editor::Health::Good
+            && cards.front().message.find("no clear rise") != std::string::npos,
+        "a rise within the spread of the update means is no rise: " + cards.front().message);
+    std::string const said = editor::SummariseRun(cards).sentence;
+    Check(said == "The return varies, with no clear trend, and the learning is healthy.",
+        "nor is it a plateau, and the summary says what the card says: " + said);
+    spread.evaluations.resize(1);
+    spread.evaluations.front().update = 30;
+    spread.evaluations.front().suite = "validation";
+    spread.evaluations.front().gates = {{"success.rate", ">=", 0.95, 0.4, false}};
+    std::string const ended = editor::SummariseEndedRun(cards, spread, false).sentence;
+    Check(ended == "'validation' at 40 % of 95 %, and the return has no clear rise: train longer, or check that the rewards "
+                   "pay for the goal.",
+        "a run that ended there is not told that it was rising: " + ended);
+    std::string const completed = editor::SummariseEndedRun(cards, spread, false, true).sentence;
+    Check(completed == "'validation' at 40 % of 95 %, and the return has no clear rise: check that the rewards pay for the goal.",
+        "a completed curriculum trains nothing more, however long: " + completed);
+
+    // One episode per update is enough when every one of them pays more.
+    auto const few = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodes = 1;
+        record.rewards.episodeReturnMean = (update > 20 ? 10.0 : 2.0) + static_cast<double>(update % 2);
+    });
+    Check(editor::RunHealth(few).front().trend == editor::Trend::Up, "a clear rise of a few long episodes is a rise");
+}
+
+/** @brief The card and the question about exploration do not say the contrary of each other on the same returns. */
+void OneVerdictOnTheReturn()
+{
+    for (double const gain : {0.8, 80.0})
+    {
+        auto const log = Journal(30, [&](std::size_t update, runtime::UpdateRecord& record) {
+            record.rewards.episodes = 40;
+            record.rewards.episodeReturnMean = (update % 2 == 0 ? 10.0 : 2.0) + (update > 25 ? gain : 0.0);
+            record.ppo = {{"entropy", update > 25 ? 1.0 : 2.0}};
+        });
+        bool const rises = editor::RunHealth(log).front().trend == editor::Trend::Up;
+        editor::LearningQuestion const question = editor::LearningQuestions(log).front();
+        Check(rises == (gain > 1.0) && rises == (question.health == editor::Health::Good)
+                && rises == (question.verdict == "Lower entropy, while the observed episode return rises."),
+            "a return " + std::to_string(gain) + " higher: " + editor::RunHealth(log).front().message + " / " + question.verdict);
+    }
 }
 
 void EdgeCases()
@@ -532,17 +616,22 @@ void ExplorationEvidence()
     changed.weightChanges.push_back({1, {1.0, 1.0}, {1.0, 0.5}});
     expect(changed, editor::Health::Unknown, "an episode spanning a weight change at the first anchor can mix regimes");
 
-    auto weighted = aligned;
-    for (auto& update : weighted.updates)
-    {
-        update.rewards.episodeReturnMean = 0.0;
-        if (update.update >= 11)
+    // Four recent updates at -1, one at 1 that ended most of the episodes.
+    auto const weighted = [&](std::size_t few, std::size_t many) {
+        auto log = aligned;
+        for (auto& update : log.updates)
         {
-            update.rewards.episodes = update.update == 15 ? 12 : 2;
-            update.rewards.episodeReturnMean = update.update == 15 ? 1.0 : -1.0;
+            update.rewards.episodeReturnMean = 0.0;
+            if (update.update >= 11)
+            {
+                update.rewards.episodes = update.update == 15 ? many : few;
+                update.rewards.episodeReturnMean = update.update == 15 ? 1.0 : -1.0;
+            }
         }
-    }
-    expect(weighted, editor::Health::Good, "episode-weighted returns rise even when the average update return falls");
+        return log;
+    };
+    expect(weighted(1, 100), editor::Health::Good, "episode-weighted returns rise even when the average update return falls");
+    expect(weighted(2, 12), editor::Health::Watch, "a weighted mean of 0.2 between -1 and 1 is no clear rise");
 }
 
 void Durations()
@@ -796,6 +885,8 @@ int main()
     HealthyRun();
     ProblemRun();
     NoiseIsNotAWarning();
+    NoiseIsNotARise();
+    OneVerdictOnTheReturn();
     EdgeCases();
     Summaries();
     ReturnsOfAnotherScaleAreNoTrend();

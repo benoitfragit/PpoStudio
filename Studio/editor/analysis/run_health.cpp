@@ -52,6 +52,13 @@ constexpr char NotANumber[] = "not a number";
 constexpr std::size_t MinimumTrendEpisodes = 3 * HealthWindow;
 /** @brief Standard errors a fall of the return must exceed to be a fall rather than noise. */
 constexpr double SignificantFall = 2.0;
+/**
+ * @brief The same for a rise.
+ * @details A return that only varies then rises by chance less than one time out of ten (one out of two without
+ *          this test), however many episodes an update ends. Two standard errors would halve that, but hide two out
+ *          of three of the slow rises of a short run: 30 to 70 % of games won in 30 updates of 10 episodes.
+ */
+constexpr double SignificantRise = 1.5;
 /** @brief Share of the actor steps of the recent updates the KL guard may skip before it is worth a look. */
 constexpr double MeaningfulSkipShare = 0.1;
 
@@ -246,6 +253,12 @@ double WindowSquaredError(std::vector<double> const& values, std::size_t fromEnd
     return variance / static_cast<double>(size);
 }
 
+/** @brief Whether a change is more than `errors` standard errors, given its squared standard error. */
+bool IsClear(double change, double squaredError, double errors)
+{
+    return change > errors * std::sqrt(squaredError);
+}
+
 /**
  * @brief Whether a fall of the return is real: each window counts MinimumTrendEpisodes, and
  *        the drop exceeds SignificantFall standard errors of the update means.
@@ -258,9 +271,16 @@ bool SignificantReturnFall(std::vector<double> const& returns, std::vector<doubl
         return false;
     }
     double const drop = *WindowMean(returns, TrendDistance, HealthWindow) - *WindowMean(returns, 0, HealthWindow);
-    double const error = std::sqrt(WindowSquaredError(returns, 0, HealthWindow)
-        + WindowSquaredError(returns, TrendDistance, HealthWindow));
-    return drop > SignificantFall * error;
+    return IsClear(drop, WindowSquaredError(returns, 0, HealthWindow) + WindowSquaredError(returns, TrendDistance, HealthWindow),
+        SignificantFall);
+}
+
+/** @brief Whether a rise of the return is real: more than the spread of the update means explains. */
+bool SignificantReturnRise(std::vector<double> const& returns)
+{
+    double const gain = *WindowMean(returns, 0, HealthWindow) - *WindowMean(returns, TrendDistance, HealthWindow);
+    return IsClear(gain, WindowSquaredError(returns, 0, HealthWindow) + WindowSquaredError(returns, TrendDistance, HealthWindow),
+        SignificantRise);
 }
 
 /** @brief A missing measurement in an older journal is not a young run. */
@@ -310,13 +330,15 @@ HealthCard ReturnCard(runtime::RunLog const& log)
             return card;
         }
     }
-    if (card.trend == Trend::Down && !clearFall)
+    bool const dip = card.trend == Trend::Down && !clearFall;
+    if (dip || (card.trend == Trend::Up && !SignificantReturnRise(returns)))
     {
-        // Few episodes per update, or a dip within the spread of the update means: not a fall.
+        // Few episodes per update, or a change within the spread of the update means: neither a fall nor a rise.
         card.trend = Trend::Flat;
+        card.withinNoise = true;
         card.health = Health::Good;
-        card.message = "Varies from update to update, with no clear fall over the last " + TrendSpan()
-            + ": too few episodes per update, or a dip within the noise.";
+        card.message = std::string("Varies from update to update, with no clear ") + (dip ? "fall" : "rise") + " over the last "
+            + TrendSpan() + ": too few episodes per update, or a " + (dip ? "dip" : "rise") + " within the noise.";
         return card;
     }
     switch (card.trend)
@@ -959,7 +981,25 @@ struct ExplorationWindow final
 {
     double entropy = 0.0;
     std::optional<double> episodeReturn;
+    /** @brief Squared standard error of episodeReturn, from the spread of the update means. */
+    double returnError = 0.0;
 };
+
+/** @brief That error for the updates [begin, end), each one weighing its episodes; 0 for fewer than two. */
+double PooledSquaredError(runtime::RunLog const& log, std::size_t begin, std::size_t end, double pooled, double episodes)
+{
+    double squares = 0.0;
+    double updates = 0.0;
+    for (auto index = begin; index < end; ++index)
+    {
+        auto const& rewards = log.updates[index].rewards;
+        if (rewards.episodes == 0) continue;
+        double const share = static_cast<double>(rewards.episodes) / episodes;
+        squares += share * share * (rewards.episodeReturnMean - pooled) * (rewards.episodeReturnMean - pooled);
+        ++updates;
+    }
+    return updates < 2.0 ? 0.0 : squares * updates / (updates - 1.0);
+}
 
 /** @brief Compare complete, consecutive raw update windows, not two independently filtered lists. */
 std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const& log, std::size_t fromEnd)
@@ -1002,6 +1042,7 @@ std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const&
     if (episodes >= static_cast<double>(MinimumTrendEpisodes) && std::isfinite(totalReturn))
     {
         window.episodeReturn = totalReturn / episodes;
+        window.returnError = PooledSquaredError(log, begin, end, *window.episodeReturn, episodes);
     }
     return window;
 }
@@ -1078,7 +1119,8 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
             question.health = Health::Unknown;
             question.verdict = "Lower entropy, but not enough comparable episode returns in the same update windows.";
         }
-        else if (CompareMeans(*recent->episodeReturn, *earlier->episodeReturn) == Trend::Up)
+        else if (CompareMeans(*recent->episodeReturn, *earlier->episodeReturn) == Trend::Up
+            && IsClear(*recent->episodeReturn - *earlier->episodeReturn, recent->returnError + earlier->returnError, SignificantRise))
         {
             question.health = nearZero ? Health::Unknown : Health::Good;
             question.verdict = "Lower entropy, while the observed episode return rises.";
@@ -1433,6 +1475,10 @@ RunSummary SummariseRun(std::vector<HealthCard> const& cards)
     {
         summary.sentence = "The return keeps rising and the learning is healthy. Nothing to change.";
     }
+    else if (first.withinNoise)
+    {
+        summary.sentence = "The return varies, with no clear trend, and the learning is healthy.";
+    }
     else
     {
         summary.sentence = first.stage.empty() ? "The return is stable and the learning is healthy: a plateau."
@@ -1617,8 +1663,10 @@ RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunL
     else
     {
         // Without a lead the assistant only sends back to the evaluations: the next thing to check is said here.
-        summary.sentence = shortfall + ", and the return no longer rises: "
-            + (assistantHasLeads ? "the Learning assistant gives possible reasons." : "check that the rewards pay for the goal.");
+        bool const unclear = cards.front().withinNoise;
+        summary.sentence = shortfall + (unclear ? ", and the return has no clear rise: " : ", and the return no longer rises: ")
+            + (assistantHasLeads ? "the Learning assistant gives possible reasons."
+                    : std::string(unclear && !curriculumCompleted ? "train longer, or " : "") + "check that the rewards pay for the goal.");
     }
     summary.health = summary.health == Health::Problem ? Health::Problem : Health::Watch;
     summary.headline = "Goal not reached.";

@@ -281,6 +281,13 @@ int main()
     other = narrow;
     for (auto& row : other.updates) row.rewards.episodeReturnMean = static_cast<double>(row.update);
     expect(other);
+    // Returns that only vary do not hide the plateau, whichever side the last updates fall on.
+    for (double const shift : {-.8, .8})
+    {
+        for (auto& row : other.updates)
+            row.rewards.episodeReturnMean = (row.update % 2 ? 2 : 10) + (row.update > 35 ? shift : 0);
+        expect(other, "Narrow action distribution");
+    }
 
     // Teams journal the deviation itself; it decides, whatever the entropy.
     other = narrow;

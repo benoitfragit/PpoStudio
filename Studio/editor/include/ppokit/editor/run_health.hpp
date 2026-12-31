@@ -61,6 +61,8 @@ struct HealthCard final
      *        a run without curriculum, which no sentence then mentions.
      */
     std::string stage;
+    /** @brief On the episode return: it moved, but no more than it does from update to update (trend is then Flat). */
+    bool withinNoise = false;
 };
 
 /** @brief Updates averaged for the latest value, and distance of the trend comparison. */
@@ -70,6 +72,7 @@ inline constexpr std::size_t TrendDistance = 10;
 /**
  * @brief The cards of a run, in display order; quantities the run does not journal have no
  *        card, and the stability card is there only for a run that diverges.
+ * @details The return rises or falls only when it moves by more than the noise of the update means.
  */
 std::vector<HealthCard> RunHealth(runtime::RunLog const& log);
 
@@ -126,7 +129,8 @@ std::string GoalShortfall(runtime::RunLog const& log, std::string const& suite =
  * @details What the checks found follows the goal in the sentence ("... Worth a look: critic
  * fit."); a run whose checks are green says what to do: train longer while the return was
  * rising, else read the reasons the Learning assistant gives when it gives some, and check
- * the rewards when it gives none (the assistant then only sends back to the evaluations).
+ * the rewards when it gives none (the assistant then only sends back to the evaluations),
+ * or train longer when the return varies too much to tell.
  * @param cards The cards of RunHealth.
  * @param log The journal the cards were read from.
  * @param assistantHasLeads Whether LearningAssistant found something for this journal.
