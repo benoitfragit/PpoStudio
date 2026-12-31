@@ -5,6 +5,7 @@
  * @brief The PPO settings editor, run headless: every group drawn, with and without
  *        warnings, a save that keeps the other sections, a revert, a new file and an invalid one.
  */
+#include "page_header.hpp"
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
 
@@ -54,30 +55,6 @@ void Frame(ppokit::studio::TrainSettingsView& view, std::string* rendered = null
     }
     ImGui::End();
     ImGui::Render();
-}
-
-// Gamma is the only explicit main setting. Its Reset is the first text link,
-// before the advanced settings link. The header's Reset to defaults is a button.
-std::optional<ImRect> GammaResetBounds()
-{
-    ImU32 const link = ImGui::GetColorU32(ImGuiCol_TextLink);
-    std::optional<ImRect> bounds;
-    for (ImDrawList const* list : ImGui::GetDrawData()->CmdLists)
-    {
-        for (ImDrawVert const& vertex : list->VtxBuffer)
-        {
-            if (vertex.col == link)
-            {
-                if (!bounds) bounds.emplace(vertex.pos, vertex.pos);
-                bounds->Add(vertex.pos);
-            }
-            else if (bounds)
-            {
-                return bounds;
-            }
-        }
-    }
-    return bounds;
 }
 
 /** @brief The text of the frame drawn with the pointer at `point`: its tooltip included. */
@@ -169,6 +146,104 @@ ImVec2 NumberFrom(ppokit::studio::TrainSettingsView& view, float top)
     return ImVec2(-1.F, -1.F);
 }
 
+/** @brief The number under the one at `field`. */
+ImVec2 NextNumber(ppokit::studio::TrainSettingsView& view, ImVec2 field)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    do
+    {
+        field.y += 1.F;
+        io.AddMousePosEvent(field.x, field.y);
+        Frame(view);
+    } while (field.y < io.DisplaySize.y && ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput);
+    return NumberFrom(view, field.y);
+}
+
+/** @brief Whether the pointer meets something to click or to type in at `point`. */
+bool Meets(ppokit::studio::TrainSettingsView& view, ImVec2 point)
+{
+    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+    Frame(view);
+    return ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput || ImGui::GetCurrentContext()->HoveredId != 0;
+}
+
+/** @brief The left and the right end of the field at `field`, its signs included. */
+ImVec2 Ends(ppokit::studio::TrainSettingsView& view, ImVec2 field)
+{
+    ImVec2 ends(field.x, field.x);
+    while (Meets(view, ImVec2(ends.x - 1.F, field.y))) ends.x -= 1.F;
+    while (Meets(view, ImVec2(ends.y + 1.F, field.y))) ends.y += 1.F;
+    return ends;
+}
+
+/** @brief The icon that takes gamma back to its default, at the end of its row: none when it is there. */
+std::optional<ImRect> GammaReset(ppokit::studio::TrainSettingsView& view)
+{
+    ImVec2 const gamma = NextNumber(view, NumberFrom(view, 4.F));
+    float const y = gamma.y + 4.F;
+    std::optional<ImRect> bounds;
+    for (float x = Ends(view, gamma).y + 2.F; x < ImGui::GetIO().DisplaySize.x; x += 1.F)
+    {
+        if (!Meets(view, ImVec2(x, y)))
+        {
+            if (bounds) break;
+            continue;
+        }
+        if (!bounds) bounds.emplace(ImVec2(x, y), ImVec2(x, y));
+        bounds->Add(ImVec2(x, y));
+    }
+    if (bounds && Hover(view, bounds->GetCenter()).find("Back to 0.99") == std::string::npos) bounds.reset();
+    return bounds;
+}
+
+/** @brief The fields of the main settings have the same ends, and a remark about them moves none. */
+void OneColumnOfFields(std::filesystem::path const& folder)
+{
+    std::filesystem::path const path = folder / "column.json";
+    WriteFile(path, R"({ "schema": "ppokit.train/1" })");
+    ppokit::studio::TrainSettingsView view(path);
+    ImVec2 field = NumberFrom(view, 4.F);
+    ImVec2 const first = field;
+    ImVec2 const ends = Ends(view, first);
+    for (char const* name : {"gamma", "data per update", "exploration", "parallel environments"})
+    {
+        field = NextNumber(view, field);
+        ImVec2 const other = Ends(view, field);
+        Check(other.x == ends.x && other.y == ends.y, std::string("the field of ") + name + " has the ends of the first one: "
+                + std::to_string(other.x) + ".." + std::to_string(other.y) + ", " + std::to_string(ends.x) + ".." + std::to_string(ends.y));
+    }
+    view.Document().Set(PpoParameter::Minibatch, 8192);
+    std::string page;
+    Frame(view);
+    Frame(view, &page);
+    Check(page.find("(!)") != std::string::npos || page.find("8192") != std::string::npos, "a remark is made: " + page);
+    ImVec2 const same = NumberFrom(view, 4.F);
+    Check(same.x == first.x && same.y == first.y, "and the fields stay where they were");
+}
+
+/** @brief Save and Revert are there for a change alone; "Reset to defaults" is in the menu of the page. */
+void ActionsWhenNeeded(std::filesystem::path const& folder)
+{
+    std::filesystem::path const path = folder / "actions.json";
+    WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 } })");
+    ppokit::studio::TrainSettingsView view(path);
+    std::string page;
+    auto const draw = [&] {
+        Frame(view);
+        Frame(view, &page);
+    };
+    draw();
+    Check(page.find("Save") == std::string::npos && page.find("Revert") == std::string::npos && page.find("Reset to defaults") == std::string::npos,
+        "nothing to save: no button says so: " + page);
+    view.Document().Set(PpoParameter::Gamma, 0.9);
+    draw();
+    Check(page.find("Save") != std::string::npos && page.find("Revert") != std::string::npos && page.find("Unsaved") == std::string::npos,
+        "a change brings both: " + page);
+    Click(view, ppokit::studio::ViewActionCenter(1));
+    draw();
+    Check(!view.Dirty() && ReadFile(path).find("0.9") != std::string::npos && page.find("Revert") == std::string::npos, "saved, they are gone: " + page);
+}
+
 /** @brief Ctrl+Z gives back the value a field had before it was typed in, and one field or one button at a time. */
 void OneChangePerGesture(std::filesystem::path const& folder)
 {
@@ -180,7 +255,7 @@ void OneChangePerGesture(std::filesystem::path const& folder)
     double const rate = value(PpoParameter::ActorLearningRate);
     double const steps = value(PpoParameter::RolloutSteps);
     ImVec2 const first = NumberFrom(view, 4.F);
-    ImVec2 const second = NumberFrom(view, first.y + 32.F);
+    ImVec2 const second = NextNumber(view, NextNumber(view, first));
     auto const type = [&](ImVec2 field, char const* text) {
         Click(view, field);
         for (char const* key = text; *key != '\0'; ++key)
@@ -207,7 +282,7 @@ void OneChangePerGesture(std::filesystem::path const& folder)
     view.Document().Undo();
     Check(value(PpoParameter::ActorLearningRate) == rate && !view.Document().CanUndo(),
         "then of the first, as it was before the first key: " + std::to_string(value(PpoParameter::ActorLearningRate)));
-    // "/2", the first button after the field: each click is a change. It is lower than the field by its padding.
+    // "-", the first button after the number: each click is a change.
     ImVec2 half(first.x, first.y + 6.F);
     do
     {
@@ -299,6 +374,13 @@ void StaysInPlaceWhenLocked(std::filesystem::path const& folder)
     Frame(view, &text);
     Check(text.find("Read only while a program runs.") != std::string::npos && height() == before,
         "the page stays in place: " + std::to_string(before) + " then " + std::to_string(height()));
+    view.SetEditingAllowed(true);
+    view.Document().Set(PpoParameter::Gamma, 0.9);
+    std::optional<ImRect> const back = GammaReset(view);
+    Check(back && Meets(view, back->GetCenter()), "a changed value can go back to its default");
+    view.SetEditingAllowed(false);
+    Frame(view);
+    Check(back && !Meets(view, back->GetCenter()), "not while the page is read only");
 }
 
 /** @brief A setting has one name, on this page, in the settings of a run and with the other algorithms. */
@@ -324,8 +406,6 @@ void OneNamePerSetting()
 int Run()
 {
     ImGui::CreateContext();
-    // Give links a unique color in the draw data, distinct from buttons and slider grabs.
-    ImGui::GetStyle().Colors[ImGuiCol_TextLink] = ImVec4(1.F, 0.F, 1.F, 1.F);
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(1200.F, 900.F);
     io.DeltaTime = 1.F / 60.F;
@@ -347,6 +427,8 @@ int Run()
     OneNamePerSetting();
     SavedWhileTyping(folder);
     OneChangePerGesture(folder);
+    OneColumnOfFields(folder);
+    ActionsWhenNeeded(folder);
     StaysInPlaceWhenLocked(folder);
     {
         ppokit::studio::TrainSettingsView view(path);
@@ -386,8 +468,8 @@ int Run()
         Frame(view, &panel);
         Check(panel.find("Parallel environments") != std::string::npos, "the panel offers the number of environments");
 
-        // One column: a line that says how the values fit, the five main settings, the others behind a link.
-        Check(panel.find("These values work together.") != std::string::npos, "values that fit are said to work together");
+        // One column: the five main settings, the others behind a line. Nothing says that all is well.
+        Check(panel.find("work together") == std::string::npos, "values that fit need no remark: " + panel);
         for (char const* main : {"Learning rate", "Horizon (gamma)", "Data per update", "Exploration"})
         {
             Check(panel.find(main) != std::string::npos, std::string("a main setting is shown: ") + main);
@@ -397,9 +479,11 @@ int Run()
             "the advanced settings are folded and counted: " + panel);
         Check(panel.find("Clip") == std::string::npos && panel.find("Probe the network blocks") == std::string::npos,
             "hidden, an advanced setting is not drawn");
-        Check(panel.find("this PC has ") != std::string::npos, "the environments are compared with the threads of the machine");
-        // "default" for a value the file does not set; the default and Reset once it sets it.
-        Check(panel.find("default 0.99") == std::string::npos, "a setting at its default does not repeat the default value");
+        bool compared = false;
+        for (float y = 60.F; y < 300.F && !compared; y += 8.F) compared = Hover(view, ImVec2(40.F, y)).find("This PC has ") != std::string::npos;
+        Check(compared, "the environments are compared with the threads of the machine");
+        // Nothing for a value the file does not set; the way back to the default once it sets it.
+        Check(panel.find("default") == std::string::npos && !GammaReset(view), "a setting at its default says nothing about it: " + panel);
         float const originalWidth = io.DisplaySize.x;
         // An unsaved seed distinguishes a single Reset from reverting the whole document.
         view.Document().Set(PpoParameter::Seed, 11);
@@ -413,18 +497,12 @@ int Run()
             Frame(view, &panel);
             Check(view.Document().IsSet(PpoParameter::Gamma) && view.Document().Values()[PpoParameter::Gamma] == 0.995,
                 "gamma is explicitly set before the click" + atWidth);
-            // The header also says "Reset to defaults". Look only in the gamma row.
-            auto const gamma = panel.find("Horizon (gamma)");
-            auto const next = panel.find("Data per update", gamma);
-            Check(next != std::string::npos && panel.find("default 0.99", gamma) < next
-                    && panel.find("Reset", gamma) < next,
-                "resizing preserves the changed setting and its default" + atWidth);
-            auto const reset = GammaResetBounds();
+            auto const reset = GammaReset(view);
             Check(reset && ImRect(ImVec2(0.F, 0.F), io.DisplaySize).Contains(*reset),
-                "the rendered gamma Reset bounds lie inside the display" + atWidth);
+                "the way back to the default of gamma is inside the display" + atWidth);
             if (!reset) continue;
             // Narrow, the row is stacked: its name is above its value.
-            bool const stacked = windowWidth < 700.F;
+            bool const stacked = windowWidth < 400.F;
             if (!stacked)
             {
                 Check(Hover(view, ImVec2(40.F, reset->GetCenter().y)).find("about 200 steps") != std::string::npos,
@@ -434,11 +512,8 @@ int Run()
             Frame(view, &panel);
             Check(!view.Document().IsSet(PpoParameter::Gamma) && view.Document().Values()[PpoParameter::Gamma] == 0.99
                     && view.Document().Values()[PpoParameter::Seed] == 11.0,
-                "clicking Reset restores gamma alone" + atWidth);
-            auto const restored = panel.find("Horizon (gamma)");
-            auto const end = panel.find("Data per update", restored);
-            Check(end != std::string::npos && panel.find("Reset", restored) >= end,
-                "the restored horizon has no Reset" + atWidth);
+                "a click on it restores gamma alone" + atWidth);
+            Check(!GammaReset(view), "the restored horizon no longer offers it" + atWidth);
         }
         io.DisplaySize.x = originalWidth;
         view.Document().Set(PpoParameter::Seed, 7);
@@ -456,10 +531,10 @@ int Run()
         view.Document().Undo();
         view.SetAdvancedShown(false);
         view.Document().Set(PpoParameter::Environments, 4);
-        // Behind the "?" of the line that says the values work together, right after its text.
+        // Behind the "?" of the title of the settings, right after its text.
         bool shared = false;
-        for (float y = 40.F; y < 110.F && !shared; y += 8.F)
-            for (float x = 170.F; x < 300.F && !shared; x += 8.F)
+        for (float y = 20.F; y < 110.F && !shared; y += 8.F)
+            for (float x = 90.F; x < 300.F && !shared; x += 8.F)
                 shared = Hover(view, ImVec2(x, y)).find("4 environments step together: each collects 512 of the 2048 steps")
                     != std::string::npos;
         Check(shared, "the share of each environment is said while editing");

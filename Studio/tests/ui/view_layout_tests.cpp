@@ -9,6 +9,7 @@
 #include "card.hpp"
 #include "form_panel.hpp"
 #include "segments.hpp"
+#include "step_field.hpp"
 #include "studio_icons.hpp"
 #include "stepper.hpp"
 #include "studio_theme.hpp"
@@ -102,17 +103,15 @@ void DimmedButtonsHaveAnOutline()
     Check(button(true, true) == 0, "one that can be pressed is a plain block");
 }
 
-/** @brief Frames after which a tooltip that waits a little is there. */
-constexpr int PatientFrames = 30;
-
-/** @brief The text of the last of `frames` frames drawn with the pointer at `point`: its tooltip included. */
-std::string Hover(std::function<void()> const& content, ImVec2 point, int frames = 2)
+/** @brief The text of the frame drawn with the pointer at `point`, long enough for a tooltip that waits a little. */
+std::string Hover(std::function<void()> const& content, ImVec2 point, float width = 1000.F)
 {
+    constexpr int LongerThanTheDelay = 40;
     ImGui::GetIO().AddMousePosEvent(point.x, point.y);
-    std::string text;
-    for (int frame = 0; frame < frames; ++frame) text = Frame(content);
+    for (int frame = 0; frame < LongerThanTheDelay; ++frame) Frame(content, width);
+    std::string const text = Frame(content, width);
     ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
-    Frame(content);
+    Frame(content, width);
     return text;
 }
 
@@ -247,11 +246,11 @@ void AStateKeepsItsLine()
     std::string const text = Frame(draw);
     Check(under.y == rest && Has(text, refusal), "a long state takes the line of a short one: " + text);
     Check(middle.x * 2.F < 230.F, "it ends where it was told to");
-    Check(Occurrences(Hover(draw, middle, PatientFrames), refusal) == 2, "and it is whole in its tooltip");
+    Check(Occurrences(Hover(draw, middle), refusal) == 2, "and it is whole in its tooltip");
     sentence = "Far";
     detail = refusal;
     Frame(draw);
-    Check(under.y == rest && Occurrences(Hover(draw, middle, PatientFrames), refusal) == 2, "so is its detail");
+    Check(under.y == rest && Occurrences(Hover(draw, middle), refusal) == 2, "so is its detail");
 }
 
 /** @brief A list whose values are wider than a field gives them their room, and keeps the names in their column. */
@@ -278,7 +277,7 @@ void WideValuesHaveTheirRoom()
         "a list of ranges has a wider one, that starts at the same place");
 }
 
-void SettingsSayDefaultOrOfferReset()
+void ChangedSettingsGoBackToTheirDefault()
 {
     double learningRate = 1e-3;
     double const defaultRate = 3e-4;
@@ -296,7 +295,7 @@ void SettingsSayDefaultOrOfferReset()
         ImGui::InputDouble("##learning-rate", &learningRate);
         bool const changed = learningRate != defaultRate;
         if (studio::SettingState(changed ? studio::SettingMark::Changed : studio::SettingMark::Default,
-                changed ? "default 0.0003" : nullptr))
+                changed ? "0.0003" : nullptr))
         {
             learningRate = defaultRate;
         }
@@ -311,12 +310,12 @@ void SettingsSayDefaultOrOfferReset()
     Check(Has(changed, "Main settings") && Has(changed, "five of them"), "a section shows its title and its subtitle");
     Check(Has(changed, "Learning rate") && !Has(changed, "Size of each learning step."), "a setting shows its name alone");
     Check(Has(Hover(draw, help), "Size of each learning step."), "the \"?\" beside its name explains it");
-    Check(Has(changed, "default 0.0003") && Has(changed, "Reset"), "a changed setting shows its default and offers Reset");
+    Check(!Has(changed, "0.0003") && Has(Hover(draw, reset), "Back to 0.0003"), "a changed setting has an icon that says its default");
     Check(Has(changed, "steps") && Has(changed, "this PC has 16 threads"), "a setting shows its unit and its comparison");
     Click(draw, reset);
-    Check(learningRate == defaultRate, "Reset puts the default value back");
+    Check(learningRate == defaultRate, "it puts the default value back");
     std::string const atDefault = Frame(draw);
-    Check(Has(atDefault, "default") && !Has(atDefault, "Reset"), "a setting at its default says so and offers no Reset");
+    Check(!Has(atDefault, "default") && !Has(Hover(draw, reset), "Back to"), "a setting at its default says nothing about it");
 }
 
 void SettingsFitAfterResize()
@@ -337,7 +336,7 @@ void SettingsFitAfterResize()
         ImGui::Button("0.001");
         valueTop = ImGui::GetItemRectMin().y;
         if (studio::SettingState(changed ? studio::SettingMark::Changed : studio::SettingMark::Default,
-                changed ? "default 0.0003" : nullptr))
+                changed ? "0.0003" : nullptr))
         {
             changed = false;
         }
@@ -351,7 +350,7 @@ void SettingsFitAfterResize()
         rows = ImGui::TableGetRowIndex() + 1;
         studio::EndSettings();
     };
-    for (float width : {1050.F, 480.F, 320.F, 1050.F})
+    for (float width : {1050.F, 380.F, 320.F, 1050.F})
     {
         changed = true;
         std::string const text = Frame(draw, width);
@@ -364,9 +363,73 @@ void SettingsFitAfterResize()
             Check(labelSpace > width * 0.8F && valueTop >= labelBottom, "narrow settings give the label its own line");
         }
         Check(rows == 2 && Has(text, "steps"), "each setting keeps one row and its unit");
-        Check(Has(text, "Reset") && resetFits, "Reset stays inside the window");
-        Click(draw, reset, width);
-        Check(!changed && !Has(Frame(draw, width), "Reset"), "Reset responds and disappears at the default");
+        Check(resetFits && Has(Hover(draw, reset, width), "Back to 0.0003"), "the way back to the default stays inside the window");
+        ImVec2 const icon = reset;
+        Click(draw, icon, width);
+        Check(!changed && !Has(Hover(draw, icon, width), "Back to"), "it responds and disappears at the default");
+    }
+}
+
+/** @brief What one step of each kind gives, up then down again. */
+void NumbersMoveByOneStep()
+{
+    using studio::NumberStep;
+    struct Case { double value; studio::NumberRange range; double up; double down; };
+    Case const cases[] = {
+        {4., {1., 64., NumberStep::One, true}, 5., 3.},
+        {64., {1., 64., NumberStep::One, true}, 64., 63.},
+        {512., {1., 1e6, NumberStep::Factor, true}, 1024., 256.},
+        {1., {1., 1e6, NumberStep::Factor, true}, 2., 1.},
+        {0.0003, {0., 1., NumberStep::Factor}, 0.0006, 0.00015},
+        {0.99, {0., 0.9999, NumberStep::Horizon}, 0.995, 0.98},
+        {0.2, {0., 1., NumberStep::Digit}, 0.3, 0.1},
+        {0.1, {0., 1., NumberStep::Digit}, 0.2, 0.09},
+        {0., {0., 1., NumberStep::Digit}, 0.01, 0.},
+    };
+    for (Case const& tried : cases)
+    {
+        double const up = studio::SteppedNumber(tried.value, tried.range, true);
+        double const down = studio::SteppedNumber(tried.value, tried.range, false);
+        Check(std::abs(up - tried.up) < 1e-12 && std::abs(down - tried.down) < 1e-12,
+            std::to_string(tried.value) + " goes to " + std::to_string(up) + " and to " + std::to_string(down));
+    }
+    Check(studio::SteppedNumber(4., {1., 64., NumberStep::One, true}, true, true) == 14., "Ctrl makes ten steps at once");
+}
+
+/** @brief The fields of a list have the same ends, whatever they hold and whatever follows them. */
+void FieldsShareOneWidth()
+{
+    double rate = 3e-4;
+    double steps = 2048.;
+    int choice = 0;
+    char const* const choices[] = {"one", "another"};
+    std::vector<ImVec2> ends;
+    auto const draw = [&]() {
+        ends.clear();
+        auto const keep = [&] { ends.push_back(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().x)); };
+        if (!studio::BeginSettings("fields")) return;
+        studio::SettingLabel("A choice", nullptr);
+        ImGui::Combo("##choice", &choice, choices, 2);
+        keep();
+        studio::SettingState(studio::SettingMark::None);
+        studio::SettingLabel("A rate with a longer name", "Its explanation.");
+        studio::StepField("##rate", rate, {0., 1., studio::NumberStep::Factor});
+        keep();
+        studio::SettingState(studio::SettingMark::Changed, "0.001");
+        studio::SettingLabel("Data", nullptr);
+        studio::StepField("##steps", steps, {1., 1e6, studio::NumberStep::Factor, true});
+        keep();
+        studio::SettingUnit("steps");
+        studio::SettingState(studio::SettingMark::None, "a note");
+        studio::EndSettings();
+    };
+    for (float const width : {1000.F, 320.F})
+    {
+        Frame(draw, width);
+        Frame(draw, width);
+        for (ImVec2 const& end : ends)
+            Check(end.x == ends.front().x && end.y == ends.front().y, "a field goes from " + std::to_string(end.x) + " to " + std::to_string(end.y)
+                    + ", the first from " + std::to_string(ends.front().x) + " to " + std::to_string(ends.front().y));
     }
 }
 
@@ -863,8 +926,10 @@ int Run()
     StatusLineSaysTheStateInPlainWords();
     AStateKeepsItsLine();
     WideValuesHaveTheirRoom();
-    SettingsSayDefaultOrOfferReset();
+    ChangedSettingsGoBackToTheirDefault();
     SettingsFitAfterResize();
+    NumbersMoveByOneStep();
+    FieldsShareOneWidth();
     AdvancedSettingsFoldAndUnfold();
     SentenceWithBlanksWraps();
     SentenceHoldsBoxesButtonsAndLinks();

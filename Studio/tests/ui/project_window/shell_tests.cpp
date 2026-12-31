@@ -903,8 +903,8 @@ void EscapeLeavesTheFieldFirst(std::filesystem::path const& folder)
     Frame(host);
     Click(host, host.buttonCenter);
     Frame(host);
-    ImVec2 const field = FirstTextField(host);
-    Check(field.x > 0.F, "the launch settings have a field");
+    ImVec2 const field = LastTextField(host);
+    Check(field.x > 0.F, "the launch settings have a field for the history");
     Retype(host, field, "25");
     Check(host.settings.historyEvery == 25, "a number is typed");
     Press(host, ImGuiKey_Escape);

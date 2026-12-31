@@ -109,10 +109,10 @@ void OutdatedEnvironment(std::filesystem::path const& folder)
         Frame(window, &page);
         return page.find(studio::ProjectWindow::OutdatedSummary) != std::string::npos;
     };
-    Check(!window.EnvironmentOutdated() && !said() && page.find("These values work together.") != std::string::npos,
+    Check(!window.EnvironmentOutdated() && !said() && page.find("Main settings") != std::string::npos,
         "nothing to build at first: " + page);
     Check(window.ChangeActionMap({"push"}, "none") && window.EnvironmentOutdated() && said(), "the page says to build it again: " + page);
-    Check(page.find("Copy the command") != std::string::npos && page.find("These values work together.") == std::string::npos,
+    Check(page.find("Copy the command") != std::string::npos && page.find("work together") == std::string::npos,
         "with the command, and without saying that all is well: " + page);
     bool command = false;
     for (auto const& issue : window.Issues()) command = command || issue.command == "cmake --build build --config Release";

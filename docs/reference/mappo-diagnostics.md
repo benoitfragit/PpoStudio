@@ -9,8 +9,8 @@ is off by default. It never projects, balances or applies a gradient.
 ## Try it on Starteam
 
 Build [Starteam](../../examples/starteam/README.md) in a working copy. Open the fresh project in Studio.
-In **Launch settings**, set **Length** to **More updates** and enter **8**.
-Expand the advanced settings and turn on **MAPPO diagnostics**. Set **Every N updates** to 2. Give the two slots identities `A,B` and, for
+In **Launch settings**, set **Length** to **8** updates **more**.
+Open **Advanced settings** and check **Record** beside **MAPPO diagnostics**. Set **every** to 2 updates. Give the two slots identities `A,B` and, for
 this experiment, comparison groups `first,second` in **Roles**. Start training. In **Training > Progress > Probes**,
 compare two samples with the list of the card **Agents of the team**. Unfold **Actions of each agent** for the
 direction decisions.

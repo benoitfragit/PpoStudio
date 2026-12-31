@@ -204,6 +204,15 @@ struct LaunchSettingsHost
         }
         return popup;
     }
+
+    /** @brief The scope of the items of one of its lists ("launch", "advanced"), for FindItem. */
+    static ImGuiID Rows(char const* list)
+    {
+        ImGuiWindow const* const popup = Popup();
+        for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+            if (popup != nullptr && window->Active && window->ParentWindow == popup) return ImHashStr(list, 0, window->ID);
+        return 0;
+    }
 };
 
 /** @brief The text of the frame drawn with the pointer on the menu entry of `section`: its tooltip included. */
@@ -417,6 +426,23 @@ inline ImVec2 FirstTextField(View& view)
 {
     ImGuiIO& io = ImGui::GetIO();
     for (float y = 60.F; y < io.DisplaySize.y; y += 6.F)
+    {
+        for (float x = 200.F; x < io.DisplaySize.x; x += 20.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view);
+            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) return ImVec2(x, y);
+        }
+    }
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief The last text field of the page, found the same way from the bottom. */
+template<typename View>
+inline ImVec2 LastTextField(View& view)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = io.DisplaySize.y - 6.F; y > 0.F; y -= 6.F)
     {
         for (float x = 200.F; x < io.DisplaySize.x; x += 20.F)
         {

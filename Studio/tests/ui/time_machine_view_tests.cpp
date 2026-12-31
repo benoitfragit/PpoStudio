@@ -259,8 +259,8 @@ void SelfPlayOptions(fs::path const& root)
         "unfolded, the settings are there for all games, with nothing to save: " + open);
     // Numbers are typed here as on the pages.
     auto const typePolicies = [&](char const* number) {
-        ImGuiID const field = ImHashStr("##kept", 0, ImHashStr("launch"));
-        ImGui::ActivateItemByID(ImHashStr("", 0, field));
+        ImGuiID const table = ImHashStr("self-play-settings", 0, ImHashStr("launch"));
+        ImGui::ActivateItemByID(ImHashStr("##number", 0, ImHashStr("Policies kept", 0, table)));
         CompetitionFrame(project, existingPlan, true);
         ImGui::GetIO().AddInputCharactersUTF8(number);
         CompetitionFrame(project, existingPlan, true);
@@ -282,15 +282,16 @@ void SelfPlayOptions(fs::path const& root)
     Check(removed == Arguments{"train", "--resume"},
         "opening the panel does not reinstate a plan removed externally from project.json");
 
-    auto const activate = [&](char const* label) {
-        ImGui::ActivateItemByID(ImHashStr(label, 0, ImHashStr("launch")));
+    ImGuiID const rows = ImHashStr("self-play", 0, window);
+    auto const activate = [&](char const* label, ImGuiID scope) {
+        ImGui::ActivateItemByID(ImHashStr(label, 0, scope));
         return CompetitionFrame(project, existingPlan, true);
     };
-    activate("Train against frozen opponents");
+    activate("Train against frozen opponents", rows);
     auto arguments = project.program.train->arguments;
     existingPlan.Apply(schema::ProjectCommand::Train, arguments);
     Check(arguments == Arguments{"train"}, "unchecking self-play explicitly removes the plan");
-    activate("Train against frozen opponents");
+    activate("Train against frozen opponents", rows);
     existingPlan.Apply(schema::ProjectCommand::Train, arguments);
     Check(arguments == project.program.train->arguments, "checking self-play explicitly adds the selected plan");
     WriteText(project.root / "matches.json", runtime::CompetitionText({}) + "\n");
@@ -299,7 +300,7 @@ void SelfPlayOptions(fs::path const& root)
         "a file edited externally cannot be overwritten without reloading");
     if (fs::path const home = editor::DefaultProjectsFolder().parent_path(); !home.empty())
     {
-        activate("##opponent");
+        activate("##opponent", rows);
         ImGui::GetIO().AddInputCharactersUTF8("~/rival.ppokit");
         CompetitionFrame(project, existingPlan, true);
         Arguments evaluate{"eval"};

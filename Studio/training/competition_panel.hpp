@@ -11,6 +11,7 @@ class CompetitionPanel final
 {
 public:
     void Draw(schema::Project const& project, std::vector<std::filesystem::path> const& programs = {});
+    /** @brief Whether the game has matches: nothing is drawn without them. */
     bool Visible() const noexcept { return offered_.value_or(false); }
     /** @brief Unfolds the settings of the opponents. */
     void SetShown(bool shown) noexcept { shown_ = shown; }
@@ -23,10 +24,11 @@ private:
     void Save(schema::Project const& project);
     void Results(schema::Project const& project);
     void ReadResults(schema::Project const& project);
-    /** @brief The settings of the opponents, folded: their line says when they are not saved. */
-    void DrawPlan(schema::Project const& project);
+    void DrawChoice();
     void DrawOpponent(schema::Project const& project);
     void DrawScores(schema::Project const& project);
+    /** @brief The plan of the opponents, folded: how often one joins them, how many, the share of the script. Its line says when it is not saved. */
+    void DrawSettings(schema::Project const& project);
     std::optional<bool> offered_;
     bool enabled_ = false, explicitChoice_ = false;
     std::filesystem::path file_;

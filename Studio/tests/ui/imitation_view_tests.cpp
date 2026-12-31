@@ -95,7 +95,7 @@ void FromNothingToTrain(std::filesystem::path const& folder)
     Frame(window, &page);
     Check(Contains(page, "record a teacher first") && Contains(page, "Record the teacher") && Contains(page, "Demonstrations"),
         "nothing to copy: one sentence and its button: " + page);
-    Check(!Contains(page, "These values work together."), "and nothing says that all is well");
+    Check(!Contains(page, "work together"), "and nothing says that all is well");
     Check(!Contains(page, "Find good settings"), "the search of PPO settings is not offered");
 
     std::string lines = "episode,observation.cart.position,observation.cart.speed,action.push.push,comment\n";
@@ -103,7 +103,7 @@ void FromNothingToTrain(std::filesystem::path const& folder)
     std::filesystem::create_directories(folder / "demonstrations");
     std::ofstream(folder / "demonstrations" / "mine.csv", std::ios::binary) << lines;
     page = PageLater(window);
-    Check(Contains(page, "10 episodes, 10 decisions. 8 to learn from, 2 kept aside"), "a file of the user is found: " + page);
+    Check(Contains(page, "mine.csv: 10 episodes, 10 decisions") && Contains(page, "To learn from\n    8") && Contains(page, "Kept aside\n    2"), "a file of the user is found: " + page);
     Check(Contains(page, "mine.csv") && !Contains(page, "record a teacher first"), "named, and nothing is left to do");
 
     std::ofstream(folder / "demonstrations" / "mine.csv", std::ios::binary) << "episode,observation.cart.position\n1,0.5\n";

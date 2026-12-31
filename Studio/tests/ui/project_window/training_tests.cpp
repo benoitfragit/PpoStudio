@@ -74,9 +74,10 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     Check(popup != nullptr, "launch settings open as a popup");
     if (popup)
     {
-        Check(popup->Size.x <= io.DisplaySize.x * 0.9F + 1.F
-                && popup->Size.y <= io.DisplaySize.y * 0.8F + 1.F,
+        Check(popup->Size.x <= io.DisplaySize.x * 0.9F + 1.F && popup->Pos.x >= 0.F && popup->Rect().Max.x <= io.DisplaySize.x
+                && popup->Rect().Max.y <= io.DisplaySize.y,
             "launch settings fit the small viewport");
+        Check(popup->Pos.y >= host.buttonCenter.y + ImGui::GetFrameHeight() * 0.5F, "under their button: it can still be seen");
     }
     std::string panel;
     Frame(host, &panel);
@@ -139,25 +140,20 @@ void DefaultPolicyIsReadWhole(std::filesystem::path const& folder)
     Check(popup != nullptr, "launch settings open");
     if (popup == nullptr) return;
     ImGuiIO& io = ImGui::GetIO();
-    ImGuiWindow const* choices = nullptr;
-    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
-        if (window->Active && window->ParentWindow == popup) choices = window;
-    Check(choices != nullptr, "the choices are in the panel");
-    if (choices == nullptr) return;
-    ImGuiID const field = ImHashStr("##policy", 0, ImHashStr("Play with", 0, choices->ID));
+    ImGuiID const field = ImHashStr("##policy", 0, ImHashStr("Play with", 0, LaunchSettingsHost::Rows("advanced")));
     auto const over = [&](float x, float y) {
         io.AddMousePosEvent(x, y);
         Frame(host);
         return ImGui::GetCurrentContext()->HoveredId == field;
     };
-    float const middle = popup->Pos.x + popup->Size.x * 0.7F;
+    float const middle = popup->Pos.x + popup->Size.x * 0.5F;
     float y = popup->Pos.y;
     while (y < popup->Pos.y + popup->Size.y && !over(middle, y)) y += 6.F;
     float left = middle;
     float right = middle;
     while (over(left - 2.F, y)) left -= 2.F;
     while (over(right + 2.F, y)) right += 2.F;
-    float const needed = ImGui::CalcTextSize("Project default (BEST, else LATEST)").x + ImGui::GetFrameHeight()
+    float const needed = ImGui::CalcTextSize("BEST, else LATEST").x + ImGui::GetFrameHeight()
         + ImGui::GetStyle().FramePadding.x;
     Check(right - left >= needed, "its field is " + std::to_string(right - left) + " wide for " + std::to_string(needed));
     Click(host, ImVec2(io.DisplaySize.x - 2.F, io.DisplaySize.y - 2.F));
@@ -900,13 +896,14 @@ void LaunchPanelKeepsItsButton(std::filesystem::path const& folder)
             + " then " + std::to_string(settled.GetWidth()) + " x " + std::to_string(settled.GetHeight()));
     ImVec2 const done = FindItem(host, "Done");
     Check(done.x > 0.F, "Done is in view although the choices do not fit");
+    Check(FindItem(host, "##start", LaunchSettingsHost::Rows("launch")).x > 0.F, "so is the first choice");
     // The last choices are a turn of the wheel away.
     io.AddMousePosEvent(settled.GetCenter().x, settled.GetCenter().y);
     Frame(host);
     io.AddMouseWheelEvent(0.F, -50.F);
     for (int frame = 0; frame < 3; ++frame) Frame(host);
     Check(FindItem(host, "Done").y == done.y, "Done does not scroll with them");
-    Check(FindItem(host, "##start").x < 0.F, "the first choice went up");
+    Check(FindItem(host, "##start", LaunchSettingsHost::Rows("launch")).x < 0.F, "the first choice went up");
     Click(host, done);
     Frame(host);
     Check(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "Done closes the panel");
@@ -922,7 +919,7 @@ void StopTimeoutIsTyped(std::filesystem::path const& folder)
     Frame(host);
     Click(host, host.buttonCenter);
     Frame(host);
-    ImVec2 const field = FirstTextField(host);
+    ImVec2 const field = LastTextField(host);
     Check(field.x > 0.F, "the seconds have a field");
     std::pair<char const*, int> const typed[] = {{"45", 45}, {"0", 1}, {"900", 300}};
     for (auto const& [text, seconds] : typed)
@@ -932,6 +929,88 @@ void StopTimeoutIsTyped(std::filesystem::path const& folder)
         Check(host.settings.stopTimeoutSeconds == seconds,
             std::string(text) + " s gives " + std::to_string(host.settings.stopTimeoutSeconds));
     }
+    Click(host, FindItem(host, "Done"));
+    Frame(host);
+}
+
+/** @brief On a small screen the choices rarely needed open in view: they opened under the visible part. */
+void AdvancedChoicesOpenInView(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.left = 480.F;
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const previousSize = std::exchange(io.DisplaySize, ImVec2(640.F, 220.F));
+    Frame(host);
+    Click(host, host.buttonCenter);
+    for (int frame = 0; frame < 3; ++frame) Frame(host);
+    ImGuiWindow const* const popup = LaunchSettingsHost::Popup();
+    Check(popup != nullptr, "the launch settings open");
+    if (popup == nullptr) return;
+    io.AddMousePosEvent(popup->Rect().GetCenter().x, popup->Rect().GetCenter().y);
+    Frame(host);
+    io.AddMouseWheelEvent(0.F, -50.F);
+    for (int frame = 0; frame < 3; ++frame) Frame(host);
+    ImVec2 const line = FindItem(host, "Advanced settings###advanced-settings");
+    Check(line.x > 0.F, "their line is at the end");
+    Click(host, line);
+    for (int frame = 0; frame < 4; ++frame) Frame(host);
+    ImVec2 const first = FindItem(host, "##policy", ImHashStr("Evaluate with", 0, LaunchSettingsHost::Rows("advanced")));
+    Check(first.x > 0.F && first.y < popup->Rect().Max.y, "opened, the first of them is in sight without a turn of the wheel");
+    Click(host, FindItem(host, "Done"));
+    Frame(host);
+    io.DisplaySize = previousSize;
+}
+
+/** @brief Start and Length say what the next Train does, in words: the choices of the project are read, not named. */
+void StartAndLengthSayWhatTrainDoes(std::filesystem::path const& folder)
+{
+    using studio::LaunchSettings;
+    std::filesystem::remove_all(folder);
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.project.program.train.emplace();
+    host.project.program.train->arguments = {"train", "--updates", "800"};
+    std::string panel;
+    auto const draw = [&] {
+        Frame(host);
+        Frame(host, &panel);
+    };
+    draw();
+    Click(host, host.buttonCenter);
+    draw();
+    Check(panel.find("Start from scratch") != std::string::npos && panel.find("{ 800 }") != std::string::npos && panel.find("more") != std::string::npos
+            && panel.find("project says") == std::string::npos,
+        "before the first training: from scratch, for 800 updates more: " + panel);
+    std::filesystem::create_directories(host.project.LatestCheckpoint().parent_path());
+    std::ofstream(host.project.LatestCheckpoint(), std::ios::binary) << "trained";
+    draw();
+    Check(panel.find("Continue the last training") != std::string::npos && host.settings.start == LaunchSettings::Start::Project,
+        "trained, the next Train continues, and the command of the project is left as it is: " + panel);
+
+    ImVec2 const length = FirstTextField(host);
+    auto const command = [&] { return host.settings.Arguments(schema::ProjectCommand::Train, host.project.program.train->arguments); };
+    Retype(host, length, "900");
+    Press(host, ImGuiKey_Enter);
+    Check(host.settings.budget == LaunchSettings::Budget::Additional && command() == std::vector<std::string>({"train", "--updates", "900"}),
+        "another length is for this launch");
+    Retype(host, length, "800");
+    Press(host, ImGuiKey_Enter);
+    Check(host.settings.budget == LaunchSettings::Budget::Project && command() == host.project.program.train->arguments, "that of the project changes nothing");
+    Retype(host, length, "900");
+    Press(host, ImGuiKey_Enter);
+    Click(host, FindItem(host, "own-length", LaunchSettingsHost::Rows("launch")));
+    draw();
+    Check(host.settings.budget == LaunchSettings::Budget::Project && panel.find("{ 800 }") != std::string::npos, "one click goes back to it: " + panel);
+
+    host.project.program.train->arguments = {"train", "--until-curriculum"};
+    draw();
+    Check(panel.find("Until the curriculum ends") != std::string::npos && command() == host.project.program.train->arguments,
+        "a training that lasts until its curriculum is completed says so: " + panel);
+    host.project.program.train->arguments = {"train", "--until-update", "5000", "--fresh"};
+    draw();
+    Check(panel.find("in total") != std::string::npos && panel.find("{ 5000 }") != std::string::npos && panel.find("Start from scratch") != std::string::npos,
+        "and so do a last update and a command that starts over: " + panel);
     Click(host, FindItem(host, "Done"));
     Frame(host);
 }
@@ -957,6 +1036,8 @@ void Checks(std::filesystem::path const& root)
     TimeMachineFromTraining(root / "time_machine", programs);
     FindGoodSettings(root / "tune", programs);
     LaunchPanelKeepsItsButton(folder);
+    AdvancedChoicesOpenInView(folder);
+    StartAndLengthSayWhatTrainDoes(root / "start_and_length");
     StopTimeoutIsTyped(folder);
 }
 

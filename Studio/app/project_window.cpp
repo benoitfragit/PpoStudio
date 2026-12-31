@@ -3302,7 +3302,6 @@ void ProjectWindow::DrawTraining()
 {
     if (training_)
     {
-        training_->SetReady(UnreadyText().empty());
         TuneContext context = TuneState();
         std::vector<std::string> const console = tuneRunning_
             ? ConsoleSince(trialRunning_ ? TrialCommandWord : TuneCommandWord) : std::vector<std::string>();

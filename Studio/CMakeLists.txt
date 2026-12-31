@@ -75,6 +75,7 @@ add_library(ppokit_studio_view STATIC
     ui/segments.cpp
     ui/sentence.cpp
     ui/settings_rows.cpp
+    ui/step_field.cpp
     ui/stepper.cpp
     ui/studio_icons.cpp
     ui/studio_theme.cpp

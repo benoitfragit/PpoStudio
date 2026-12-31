@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief "Find good settings", a section of the Training page: one button that starts
+ * @brief "Find good settings", one of the two tools of the card "Find better settings": a button that starts
  *        `ppokit-run tune`, how far the search is, its leaderboard, what the winner changes
  *        in plain words, and "Apply".
- * @details The section reads the file the search writes (checkpoints/tune/summary.json,
+ * @details It reads the file the search writes (checkpoints/tune/summary.json,
  * ppokit/editor/tune_document.hpp) and asks its owner to start the search or to apply the
  * winner: it starts no program and writes no file itself. What it shows for a document is
  * built by BuildTuneModel, which the tests check without drawing. Nothing changes in
@@ -27,7 +27,7 @@
 
 namespace ppokit::studio {
 
-/** @brief Candidates the leaderboard shows before "Show all". */
+/** @brief Candidates the leaderboard shows before "Other candidates". */
 inline constexpr std::size_t TuneRowsShown = 5;
 
 /** @brief One line of the leaderboard. */
@@ -72,7 +72,7 @@ struct TuneModel final
     std::string headline;
     /** @brief What to do about it, or what it rests on. */
     std::string detail;
-    /** @brief Titles of the score columns ("@10 upd"). */
+    /** @brief Titles of the score columns ("10 updates"). */
     std::vector<std::string> columns;
     /** @brief The leaderboard, best first. */
     std::vector<TuneRow> rows;
@@ -160,6 +160,21 @@ struct TuneContext final
     std::vector<std::string> const* console = nullptr;
 };
 
+/** @brief How far the search or the trial in progress is. */
+struct ToolProgress final
+{
+    /** @brief In one sentence. */
+    std::string text;
+    /** @brief Share done, from 0 to 1. */
+    float fraction = 0.F;
+};
+
+/** @brief Reads it in the Console lines of the context. */
+ToolProgress ReadToolProgress(TuneContext const& context);
+
+/** @brief Draws it: the sentence, a bar and the last line of the Console. */
+void DrawToolProgress(TuneContext const& context);
+
 /** @brief What the section asks its owner to do. */
 enum class TuneAction
 {
@@ -177,26 +192,29 @@ public:
     /** @param checkpoints The checkpoints folder of the project; it may not exist yet. */
     explicit TunePanel(std::filesystem::path checkpoints);
 
+    /** @brief Draws the button of the search, first of all; nothing while a program of the card runs. @return True when clicked. */
+    bool DrawButton(TuneContext const& context);
+    static float ButtonWidth();
     /**
-     * @brief Draws the section in the current column.
+     * @brief Draws the search in progress, or what the last one found.
      * @return What the user asked for in this frame, if anything.
      */
     std::optional<TuneAction> Draw(TuneContext const& context);
 
     /** @brief Reads the summary again at the next Draw (a search just ended, the winner was applied). */
     void Refresh() noexcept { read_ = false; }
-    /** @brief Whether the section is only its button: no search runs and none left a result (as of the last Draw). */
+    /** @brief Whether there is only the button: no search runs and none left a result (as of the last Draw). */
     bool AtRest() const noexcept { return model_.state == TuneModel::State::NotSearched; }
 
     /** @brief What the last Draw showed. */
     TuneModel const& Model() const noexcept { return model_; }
-    /** @brief Shows every candidate, or the first TuneRowsShown only, as the link under the leaderboard does. */
+    /** @brief Shows every candidate, or the first TuneRowsShown only, as "Other candidates" does. */
     void SetAllShown(bool shown) noexcept { allShown_ = shown; }
 
     /** @brief Where the last frame drew its buttons, in screen coordinates: the tests click there. */
     struct Hotspots final
     {
-        /** @brief "Find good settings" and "Apply"; (0, 0) when not drawn. */
+        /** @brief "Find good settings", "Apply" and "Scores by seed"; (0, 0) when not drawn. */
         ImVec2 search;
         ImVec2 apply;
         ImVec2 compare;
@@ -206,13 +224,11 @@ public:
 private:
     /** @brief Reads the summary again when the file changed since the last read. */
     void ReadWhenChanged(bool searching);
-    /** @brief The button, and why it is not offered when it is not; true when clicked. */
-    bool DrawSearchButton(TuneContext const& context);
-    /** @brief How far the search is, and the last line of its console. */
-    void DrawProgress(TuneContext const& context);
     /** @brief What the winner changes and "Apply"; true when clicked. */
     bool DrawWinner(TuneContext const& context);
     void DrawLeaderboard();
+    /** @brief The scores of the two finalists, seed by seed, behind their line. */
+    void DrawSeeds();
 
     std::filesystem::path checkpoints_;
     editor::TuneDocument document_;

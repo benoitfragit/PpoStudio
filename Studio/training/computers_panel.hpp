@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief "Computers" of the launch settings: the computers that share the work, and the window that adds one.
- * @details Alone, it is one line: "This computer", and the button that adds another. With others, one row each opens
- * under the line. The program that watches them runs only while these rows or that window are shown.
+ * @brief "Computers" of the launch settings: the computers that share the work, a line each, and the dialogs that add
+ *        one, change it or remove it.
+ * @details The program that watches them runs only while the lines of other computers, or the dialog that adds one, are shown.
  */
 #pragma once
 
@@ -47,7 +47,7 @@ public:
     /** @brief Takes the answers of the programs, and ends the watching once the panel is no longer drawn. To call at every frame, before Draw. */
     void Poll();
     /**
-     * @brief Draws the line and what is open under it; nothing with a ppokit-run that has no `computers` command.
+     * @brief Draws the lines and the dialog that is open; nothing with a ppokit-run that has no `computers` command.
      * @return True when the user agrees to add `"random": "per_environment"` to training.json.
      */
     bool Draw(ComputersContext const& context);
@@ -58,7 +58,6 @@ public:
     struct Hotspots final
     {
         ImVec2 add{};
-        ImVec2 fold{};
         ImVec2 randomKey{};
         ImVec2 confirmAdd{};
         ImVec2 notShown{};
@@ -72,16 +71,18 @@ public:
 
 private:
     void TakeAnswers();
-    /** @brief The rows of the computers and the sentence under them. */
-    bool DrawOpened(ComputersContext const& context, std::vector<editor::Computer> const& others);
-    void DrawRows(ComputersContext const& context, std::vector<editor::Computer> const& others);
+    /** @brief The lines of the computers, what they bring and the button that adds one. */
+    bool DrawLines(ComputersContext const& context, std::vector<editor::Computer> const& others);
+    void DrawHere(bool alone);
     /** @param helpsHere What keeps this computer busy is this project. */
-    void DrawRow(editor::Computer const& computer, std::size_t position, bool helpsHere);
+    void DrawLine(editor::Computer const& computer, std::size_t position, bool helpsHere);
     /** @brief Measures again when a computer the estimate does not count comes back. */
     void NoticeReturns(std::vector<editor::Computer> const& others);
-    void DrawDetails(editor::Computer const& computer);
+    /** @brief The dialog of one computer: its name, its threads, its connection. */
+    void DrawDetails(std::vector<editor::Computer> const& others);
     void DrawThreads(editor::Computer const& computer);
-    void DrawRemoval(editor::Computer const& computer);
+    void DrawConnection(editor::Computer const& computer);
+    void DrawRemoval(std::vector<editor::Computer> const& others);
     /** @brief The part of the work of a computer, by its identity: empty for this one. */
     std::string PartOf(std::string const& id) const;
     bool DrawPromise(ComputersContext const& context, std::vector<editor::Computer> const& others);
@@ -92,15 +93,14 @@ private:
 
     editor::ComputersSession session_;
     Hotspots hotspots_;
-    /** @brief The rows, or the window that adds a computer, were drawn since the last Poll. */
+    /** @brief The lines, or the dialog that adds a computer, were drawn since the last Poll. */
     bool watching_ = false;
-    /** @brief Whether the rows are shown, once the user chose; before, they are when there is another computer. */
-    std::optional<bool> shown_;
-    /** @brief The computer whose details are open; empty: none. */
-    std::string opened_;
+    /** @brief A dialog to open at the end of the frame, and the computer the details or the removal are about. */
+    enum class Dialog { None, Details, Removal, Add };
+    Dialog opening_ = Dialog::None;
+    std::string chosen_;
     std::array<char, 128> name_{};
     int threads_ = 0;
-    bool removing_ = false;
     /** @brief What the last test measured; what went wrong with the last change. */
     std::string measure_;
     std::string problem_;

@@ -15,7 +15,7 @@ It also runs without an opponent policy, against the built-in rotating script.
    three games. A draw, a loss or one lucky opening cannot qualify the agent.
 3. Open **Launch settings**. The line **Training matches** shows wins,
    draws and losses from the learner's side over the whole run, including exploratory
-   moves. Use **Refresh** beside **Training matches** to see a newer save while the panel is open.
+   moves. Use **Refresh** beside it to see a newer save while the panel is open.
    Use **Evaluate** to check the saved agent.
 4. To play a previous agent, choose its policy under **Evaluation opponent**,
    select **Done**, then **Evaluate**. The **Fixed opponent** line shows the
@@ -91,7 +91,7 @@ Unfold **Self-play settings** to adjust how often to save an opponent, how many 
 to keep, the share of matches against a script and the script name. Use **?** beside a
 control for help. After an edit, select **Save self-play settings** before training or
 **Reload settings** to discard it. The folded line says when settings are not saved.
-After changing a saved plan, select **From scratch** for the next run.
+After changing a saved plan, select **Start from scratch** for the next run.
 
 A `ppokit.competition/1` plan defaults to a snapshot every 10 updates, at most eight retained
 (1–64), a 0.2 scripted fraction and the script `default`. The native loader checks the game

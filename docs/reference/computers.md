@@ -11,7 +11,7 @@ You trained a project on this computer, and another one is free on the same netw
 
 1. **On the other computer**, install the same package of PPOStudio as here: same version, same system. Nothing of your project is copied by hand.
    Start `ppokit-worker`, beside Studio in the folder of the package. It shows a code, such as `K7QM-4TXB-9RWD-2HPC`. Leave it open.
-2. **Here**, in Studio, open your project: **Launch settings...**, then **Add computer...** The other computer appears. Type its code, once for all.
+2. **Here**, in Studio, open your project: **Launch settings...**, then **Add a computer**. The other computer appears. Type its code, once for all.
 3. If Studio says that this project cannot share its trainings yet, press **Make it shareable**. It then sends the project to the other computer.
 4. **On the other computer**, answer the question: tick **Do not ask again for this project** if it is yours, then **Allow**. In a terminal, type `a`
    and Enter.
@@ -32,7 +32,7 @@ tick, the question comes back when a library or a Python file of the project cha
 ### Later
 
 Start `ppokit-worker` on the other computer when you want its help: the code is not typed again. Closed in the middle of a training, it is left
-out and the training goes on; started again, it helps again. **Stop** ends the work on both. To leave a computer alone, uncheck **Use** in
+out and the training goes on; started again, it helps again. **Stop** ends the work on both. To leave a computer alone, uncheck it in
 **Launch settings...**.
 
 ## Add a computer without Studio

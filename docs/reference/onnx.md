@@ -14,7 +14,7 @@
    absolute path. Windows also has a file picker. Choose **Check compatibility**, review the message, then
    **Save file**. The default is `import/agent.ppokit`.
 4. **Use for Play** selects the new file in this window for a standard `ppokit-run play` project.
-   Press **Play** when ready. To switch back, choose **Launch settings → Show advanced settings → Play with → Project default**.
+   Press **Play** when ready. To switch back, choose the first line of **Launch settings → Advanced settings → Play with**: the policy of the project.
    Choose **Evaluate with → Custom file** to test a policy against a suite.
 
 Imported policies are for **Play** and **Evaluate**. They cannot resume training. By default, **Train** uses

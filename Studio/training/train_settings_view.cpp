@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief Drawing of the parameter editor of train.json.
+ * @brief Drawing of the settings of a training (documented in the header).
  */
 #include "train_settings_view.hpp"
 
 #include "help_tooltip.hpp"
 #include "page_keys.hpp"
+#include "step_field.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -19,7 +20,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
 #include <exception>
 #include <optional>
 #include <string_view>
@@ -31,57 +31,59 @@ namespace {
 
 using core::PpoParameter;
 
-/** @brief One of the settings shown first, with its explanation in plain words. */
-struct MainSetting final
-{
-    PpoParameter parameter;
-    /** @brief One sentence; the horizon writes its own (HorizonExplanation). */
-    char const* explanation;
-    /** @brief Unit written after the value, or nullptr. */
-    char const* unit;
-};
+/** @brief The settings of PPO that matter most, in reading order; the others are advanced. */
+constexpr std::array<PpoParameter, 5> MainPpoSettings{PpoParameter::ActorLearningRate, PpoParameter::Gamma,
+    PpoParameter::RolloutSteps, PpoParameter::EntropyCoefficient, PpoParameter::Environments};
 
-/** @brief The five settings that matter most, in reading order; the others are advanced. */
-constexpr std::array<MainSetting, 5> MainSettings{{
-    {PpoParameter::ActorLearningRate, "Size of each learning step. Lower it if the curves jump around.",
-        nullptr},
-    {PpoParameter::Gamma, nullptr, nullptr},
-    {PpoParameter::RolloutSteps, "Steps collected before each update. More is steadier but slower.",
-        "steps"},
-    {PpoParameter::EntropyCoefficient, "Higher keeps the agent trying new actions for longer.", nullptr},
-    {PpoParameter::Environments, "Episodes run at the same time while collecting.", nullptr},
-}};
+/** @brief Room the title of the card keeps before a remark, in font sizes. */
+constexpr float TitleRoomInEms = 11.F;
+/** @brief Diameter of the dot of a remark, in font sizes. */
+constexpr float RemarkDotInEms = 0.42F;
+/** @brief Width of the interval of the probes, in font sizes. */
+constexpr float IntervalWidthInEms = 7.F;
+/** @brief Probe interval proposed when the probes are switched on, and the longest one. */
+constexpr std::size_t DefaultProbeEvery = 10;
+constexpr double LongestProbeInterval = 1e6;
 
-/** @brief The main setting of a parameter, or null for an advanced one. */
-MainSetting const* FindMain(PpoParameter parameter) noexcept
+template <std::size_t Count>
+bool OneOf(std::string_view name, std::array<std::string_view, Count> const& names) noexcept
 {
-    for (MainSetting const& setting : MainSettings)
-    {
-        if (setting.parameter == parameter)
-        {
-            return &setting;
-        }
-    }
-    return nullptr;
+    return std::find(names.begin(), names.end(), name) != names.end();
 }
 
 /** @brief What gamma means: how many steps ahead a reward still counts (1 / (1 - gamma)). */
 std::string HorizonExplanation(double gamma)
 {
-    if (gamma >= 1.0)
-    {
-        return "How far ahead the agent plans: the whole episode.";
-    }
+    if (gamma >= 1.0) return "How far ahead the agent plans: the whole episode.";
     return "How far ahead the agent plans: about " + std::to_string(std::lround(1.0 / (1.0 - gamma))) + " steps.";
 }
-/** @brief A drag over the whole range takes about this many pixels. */
-constexpr double DragPixelsPerRange = 2000.0;
-/** @brief Width of the widget of a value, in font sizes: it fits the value column of the page. */
-constexpr float ValueWidthInEms = 8.F;
-/** @brief Room of the buttons that halve and double a value, in font sizes. */
-constexpr float FactorButtonsInEms = 4.F;
-/** @brief Probe interval proposed when the probes are switched on. */
-constexpr std::size_t DefaultProbeEvery = 10;
+
+/** @brief What a setting that matters most does, in plain words; empty for the others. */
+std::string PlainExplanation(std::string_view name, double value)
+{
+    if (name == "actor_learning_rate" || name == "learning_rate") return "Size of each learning step. Lower it if the curves jump around.";
+    if (name == "gamma") return HorizonExplanation(value);
+    if (name == "rollout_steps") return "Steps collected before each update. More is steadier but slower.";
+    if (name == "entropy_coefficient") return "Higher keeps the agent trying new actions for longer.";
+    if (name != "environments") return {};
+    // More environments than threads do not collect faster. Asked once: the system reads a file.
+    static std::string const threads = std::to_string(std::thread::hardware_concurrency());
+    return "Episodes run at the same time while collecting. This PC has " + threads + " threads.";
+}
+
+/** @brief What a number counts, written after its field; nullptr for one that counts nothing. */
+char const* UnitOf(std::string_view name) noexcept
+{
+    if (OneOf<4>(name, {"rollout_steps", "replay_steps", "random_steps", "sequence_length"})) return "steps";
+    if (OneOf<2>(name, {"entropy_schedule_updates", "exploration_updates"})) return "updates";
+    return nullptr;
+}
+
+/** @brief The title of a group of advanced settings. "Data per update" is already the name of a setting. */
+char const* GroupTitle(std::string_view group, char const* title) noexcept
+{
+    return group == "Data per update" ? "Data" : title;
+}
 
 /** @brief Whether a parameter does something with the other values: false when its schedule is off. */
 bool UsedWith(PpoParameter parameter, core::PpoParameterValues const& values) noexcept
@@ -103,50 +105,61 @@ bool UsedWith(PpoParameter parameter, core::PpoParameterValues const& values) no
     }
 }
 
-/** @brief Sizes that are usually powers of two get halve/double buttons. */
-bool IsSize(core::PpoParameterSpec const& spec) noexcept
+/** @brief The numbers a setting takes, and what its "-" and "+" do. */
+NumberRange RangeOf(core::PpoParameterSpec const& spec) noexcept
 {
-    constexpr std::array<std::string_view, 5> Sizes{
-        "rollout_steps", "minibatch", "replay_steps", "gradient_steps", "random_steps"};
-    return std::find(Sizes.begin(), Sizes.end(), spec.name) != Sizes.end();
+    // Sizes are usually powers of two; a rate is changed by factors.
+    bool const factor = spec.logarithmic
+        || OneOf<5>(spec.name, {"rollout_steps", "minibatch", "replay_steps", "gradient_steps", "random_steps"});
+    NumberStep const step = factor           ? NumberStep::Factor
+        : OneOf<2>(spec.name, {"gamma", "lambda"}) ? NumberStep::Horizon
+        : spec.integral                      ? NumberStep::One
+                                             : NumberStep::Digit;
+    return {spec.minimum, spec.maximum, step, spec.integral};
 }
 
-/** @brief "key gamma · default 0.99 · range [0, 1]", the footer of a parameter's tooltip. */
-std::string Footer(core::PpoParameterSpec const& spec, char const* gesture)
+/** @brief The default value of a setting, as its field writes it. */
+std::string DefaultText(core::PpoParameterSpec const& spec)
 {
-    if (spec.choices != nullptr)
-    {
-        std::string choices;
-        for (std::size_t index = 0; index < spec.choiceCount; ++index)
-        {
-            choices += (index == 0 ? "" : ", ") + std::string(spec.choices[index]);
-        }
-        return std::string("training.json key: ") + spec.name + "\nDefault "
-            + spec.choices[static_cast<std::size_t>(spec.defaultValue)] + ", one of: " + choices + "\n" + gesture;
-    }
-    return std::string("training.json key: ") + spec.name + "\nDefault " + editor::NumberAsTyped(spec.defaultValue) + ", range ["
-        + editor::NumberAsTyped(spec.minimum) + ", " + editor::NumberAsTyped(spec.maximum) + "]\n" + gesture;
+    char const* const choice = core::ChoiceName(spec, spec.defaultValue);
+    return choice != nullptr ? std::string(choice) : editor::NumberAsTyped(spec.defaultValue);
 }
 
-char const* GestureHint(core::PpoParameterSpec const& spec) noexcept
+/** @brief "training.json key: gamma, default 0.99, range [0, 1]": the footer of the tooltip of a setting. */
+std::string Footer(core::PpoParameterSpec const& spec)
 {
-    if (spec.choices != nullptr)
-    {
-        return "Pick one in the list.";
-    }
-    if (IsSize(spec))
-    {
-        return "Type a whole number, or halve / double it with the buttons.";
-    }
-    if (spec.logarithmic)
-    {
-        return "Click to type a value and press Enter, or halve / double it with the buttons.";
-    }
-    if (spec.integral)
-    {
-        return "Type a whole number, or use the - / + buttons.";
-    }
-    return "Drag to adjust, or click to type a value.";
+    std::string const key = std::string("training.json key: ") + spec.name + "\nDefault " + DefaultText(spec);
+    if (spec.choices == nullptr)
+        return key + ", range [" + editor::NumberAsTyped(spec.minimum) + ", " + editor::NumberAsTyped(spec.maximum) + "]";
+    std::string choices;
+    for (std::size_t index = 0; index < spec.choiceCount; ++index)
+        choices += (index == 0 ? "" : ", ") + std::string(spec.choices[index]);
+    return key + ", one of: " + choices;
+}
+
+/** @brief What is to look at, at the end of the line of the title of the card: the settings do not move when it comes. */
+void DrawRemarks(std::vector<std::string> const& remarks)
+{
+    if (remarks.empty()) return;
+    float const em = ImGui::GetFontSize();
+    ImVec2 const below = ImGui::GetCursorScreenPos();
+    float const dot = em * RemarkDotInEms;
+    float const gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    std::string const first = remarks.front() + (remarks.size() > 1 ? "  (+" + std::to_string(remarks.size() - 1) + ")" : "");
+    float const room = std::max(em, ImGui::GetContentRegionAvail().x - em * TitleRoomInEms - dot - gap);
+    float const width = std::min(ImGui::CalcTextSize(first.c_str()).x, room);
+    CardTitleEnd(ImVec2(dot + gap + width, em));
+    ImVec2 const corner = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(corner.x + dot * 0.5F, corner.y + em * 0.5F), dot * 0.5F,
+        ImGui::GetColorU32(HealthColor(editor::Health::Watch)));
+    ImGui::SetCursorScreenPos(ImVec2(corner.x + dot + gap, corner.y));
+    TrimmedText(first.c_str(), width, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    // Cut, the first one is already whole in the tooltip.
+    std::string others;
+    for (std::size_t index = 1; index < remarks.size(); ++index) others += (others.empty() ? "" : "\n\n") + remarks[index];
+    bool const cut = width >= room;
+    ItemTooltip(others.empty() || cut ? others.c_str() : (remarks.front() + "\n\n" + others).c_str());
+    ImGui::SetCursorScreenPos(below);
 }
 
 } // namespace
@@ -170,57 +183,17 @@ std::optional<TuneAction> TrainSettingsView::Draw(TuneContext const& context)
 std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
 {
     std::optional<TuneAction> asked;
-    if (document_.Text() != analysedText_)
-    {
-        Analyse();
-    }
+    if (document_.Text() != analysedText_) Analyse();
     HandleShortcuts();
     bool const save = editingAllowed_ && SavePressed();
     if (BeginViewColumn("training"))
     {
-        DrawHeader();
-        ImGui::BeginDisabled(!editingAllowed_);
-        if (document_.Algorithm() == nullptr) DrawVerdict();
-        // A search or a trial in progress is what matters now: first. At rest the settings come first.
-        bool const running = tune != nullptr && (tune->searching || tune->tryingChange);
-        if (running) asked = DrawTools(*tune);
-        if (document_.Algorithm() != nullptr)
-        {
-            DrawOwnSettings(*document_.Algorithm());
-            if (editor::CopiesATeacher(document_.Algorithm()) && demonstrationContext_)
-            {
-                // While the teacher plays the page is read only, but says so here: the section stays live.
-                ImGui::EndDisabled();
-                demonstrations_.Draw(*demonstrationContext_);
-                ImGui::BeginDisabled(!editingAllowed_);
-            }
-        }
-        else if (BeginSettings("main"))
-        {
-            if (!separateTeamNetworks_) DrawAlgorithm();
-            for (MainSetting const& setting : MainSettings)
-            {
-                DrawRow(setting.parameter);
-            }
-            EndSettings();
-        }
+        DrawHeader(tune);
+        DrawSettings();
         if (document_.Improves()) DrawImprovement();
-        ImGui::Spacing();
-        if (document_.Algorithm() == nullptr && AdvancedSettingsFold(AdvancedCount(), advancedShown_) && BeginSettings("advanced"))
-        {
-            for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
-            {
-                if (FindMain(static_cast<PpoParameter>(index)) == nullptr)
-                {
-                    DrawRow(static_cast<PpoParameter>(index));
-                }
-            }
-            DrawProbes();
-            EndSettings();
-        }
-        // The two tools change PPO parameters.
-        if (document_.Algorithm() == nullptr && tune != nullptr && !running) asked = DrawTools(*tune);
-        ImGui::EndDisabled();
+        if (editor::CopiesATeacher(document_.Algorithm()) && demonstrationContext_) demonstrations_.Draw(*demonstrationContext_);
+        // The two tools change settings of PPO.
+        if (document_.Algorithm() == nullptr && tune != nullptr && tune_) asked = DrawTools(*tune);
     }
     EndViewColumn();
     if (save && document_.Dirty()) Save();
@@ -234,147 +207,293 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
     return asked;
 }
 
+std::string TrainSettingsView::HeaderNote(TuneContext const* tune) const
+{
+    if (!editingAllowed_)
+    {
+        // A search or a trial says how far it is at the top of the page too: its card may be out of sight.
+        return tune != nullptr && (tune->searching || tune->tryingChange) ? ReadToolProgress(*tune).text : ReadOnlyWhileRunning;
+    }
+    return document_.Dirty() || statusIsError_ ? std::string() : status_;
+}
+
+void TrainSettingsView::DrawHeader(TuneContext const* tune)
+{
+    using Place = ViewAction::Place;
+    bool const exists = std::filesystem::exists(path_);
+    bool const toSave = editingAllowed_ && document_.Dirty();
+    std::string const note = HeaderNote(tune);
+    std::string const saveHelp = (exists ? "Writes " : "Creates ") + path_.lexically_normal().string() + " (Ctrl+S).";
+    std::string const purpose = std::string("How ") + (document_.Algorithm() != nullptr ? document_.Algorithm()->label : "PPO")
+        + " learns. The settings that matter most come first; the others keep working values.";
+    std::optional<std::size_t> const action = ViewHeader("Training", purpose.c_str(),
+        {{"Revert", "Drop the unsaved changes and read the file again.", true, false, toSave && exists ? Place::Header : Place::Hidden},
+            {"Save", saveHelp.c_str(), true, true, toSave ? Place::Header : Place::Hidden},
+            {"Reset to defaults", "Every setting back to its default. Ctrl+Z undoes it.", editingAllowed_, false, Place::Menu}},
+        note.empty() ? nullptr : note.c_str());
+    if (!action) return;
+    if (*action == 0) Revert();
+    else if (*action == 1) Save();
+    else document_.ResetAll();
+}
+
+std::vector<std::string> TrainSettingsView::Remarks() const
+{
+    std::vector<std::string> remarks;
+    if (statusIsError_) remarks.push_back(status_);
+    if (editor::AlgorithmEntry const* const algorithm = document_.Algorithm())
+    {
+        if (std::string warning = algorithm->check(document_.OwnValues()); !warning.empty()) remarks.push_back(std::move(warning));
+        return remarks;
+    }
+    for (editor::PpoAdvice const& entry : advice_)
+        if (entry.level == editor::AdviceLevel::Warning) remarks.push_back(entry.message);
+    return remarks;
+}
+
+std::string TrainSettingsView::WhatTheyAddUpTo() const
+{
+    std::string together;
+    if (document_.Algorithm() != nullptr) return together;
+    for (editor::PpoAdvice const& entry : advice_)
+        if (entry.level == editor::AdviceLevel::Info) together += (together.empty() ? "" : "\n\n") + entry.message;
+    return together;
+}
+
+void TrainSettingsView::DrawSettings()
+{
+    std::string const together = WhatTheyAddUpTo();
+    BeginCard("settings", "Main settings", nullptr, together.empty() ? nullptr : together.c_str());
+    DrawRemarks(Remarks());
+    if (BeginSettings("main"))
+    {
+        editor::AlgorithmEntry const* const algorithm = document_.Algorithm();
+        if (!separateTeamNetworks_) DrawAlgorithm();
+        // The choice just made shows its settings from the next frame.
+        if (document_.Algorithm() == algorithm)
+            for (std::size_t const index : Main()) DrawRow(index);
+        EndSettings();
+    }
+    std::size_t const probes = document_.Algorithm() == nullptr ? 1 : 0;
+    if (AdvancedSettingsFold(Advanced().size() + probes, advancedShown_)) DrawAdvanced();
+    EndCard();
+}
+
+void TrainSettingsView::DrawAdvanced()
+{
+    if (!BeginSettings("advanced")) return;
+    std::vector<std::size_t> const settings = Advanced();
+    std::vector<std::string_view> groups;
+    for (std::size_t const index : settings)
+        if (std::find(groups.begin(), groups.end(), SpecAt(index).group) == groups.end()) groups.emplace_back(SpecAt(index).group);
+    for (std::string_view const group : groups)
+    {
+        SettingGroup(GroupTitle(group, group.data()));
+        for (std::size_t const index : settings)
+            if (group == SpecAt(index).group) DrawRow(index);
+    }
+    if (document_.Algorithm() == nullptr)
+    {
+        SettingGroup("Measures");
+        DrawProbes();
+    }
+    EndSettings();
+}
+
+std::size_t TrainSettingsView::SettingCount() const noexcept
+{
+    return document_.Algorithm() != nullptr ? document_.Algorithm()->count : core::PpoParameterCount;
+}
+
+core::PpoParameterSpec const& TrainSettingsView::SpecAt(std::size_t index) const noexcept
+{
+    return document_.Algorithm() != nullptr ? document_.Algorithm()->specs[index] : core::SpecOf(static_cast<PpoParameter>(index));
+}
+
+editor::HelpEntry const* TrainSettingsView::HelpAt(std::size_t index) const
+{
+    return document_.Algorithm() != nullptr ? &document_.Algorithm()->help()[index] : editor::FindHelp(SpecAt(index).name);
+}
+
+double TrainSettingsView::ValueAt(std::size_t index) const
+{
+    return document_.Algorithm() != nullptr ? document_.OwnValue(index) : document_.Values()[static_cast<PpoParameter>(index)];
+}
+
+bool TrainSettingsView::ChangedAt(std::size_t index) const
+{
+    // A value written in the file but equal to the default changes nothing: it reads as the default.
+    bool const set = document_.Algorithm() != nullptr ? document_.OwnIsSet(index) : document_.IsSet(static_cast<PpoParameter>(index));
+    return set && ValueAt(index) != SpecAt(index).defaultValue;
+}
+
+void TrainSettingsView::SetAt(std::size_t index, double value)
+{
+    bool const same = SameGesture();
+    if (document_.Algorithm() != nullptr) document_.SetOwn(index, value, same);
+    else document_.Set(static_cast<PpoParameter>(index), value, same);
+    // Changed: the mark of a link has done its work.
+    if (focused_ == index) focused_.reset();
+}
+
+void TrainSettingsView::ResetAt(std::size_t index)
+{
+    if (document_.Algorithm() != nullptr) document_.ResetOwn(index);
+    else document_.Reset(static_cast<PpoParameter>(index));
+}
+
+bool TrainSettingsView::Applies(std::size_t index) const
+{
+    if (document_.Algorithm() != nullptr) return true;
+    PpoParameter const parameter = static_cast<PpoParameter>(index);
+    // A team actor and critic have separate optimizers: the value coefficient is unused.
+    if (parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_) return false;
+    // A value the file sets stays visible and resettable, even when its schedule is off.
+    return UsedWith(parameter, document_.Values()) || document_.IsSet(parameter);
+}
+
+std::vector<std::size_t> TrainSettingsView::Main() const
+{
+    if (document_.Algorithm() != nullptr) return document_.Algorithm()->main;
+    std::vector<std::size_t> main;
+    for (PpoParameter const parameter : MainPpoSettings) main.push_back(static_cast<std::size_t>(parameter));
+    return main;
+}
+
+std::vector<std::size_t> TrainSettingsView::Advanced() const
+{
+    std::vector<std::size_t> const main = Main();
+    std::vector<std::size_t> others;
+    for (std::size_t index = 0; index < SettingCount(); ++index)
+        if (std::find(main.begin(), main.end(), index) == main.end() && Applies(index)) others.push_back(index);
+    return others;
+}
+
+void TrainSettingsView::DrawRow(std::size_t index)
+{
+    core::PpoParameterSpec const& spec = SpecAt(index);
+    ImGui::PushID(spec.name);
+    DrawName(index);
+    ImGui::BeginDisabled(!editingAllowed_);
+    double value = ValueAt(index);
+    if (DrawValue(spec, value)) SetAt(index, value);
+    if (char const* const unit = UnitOf(spec.name)) SettingUnit(unit);
+    bool const back = ChangedAt(index) && editingAllowed_ ? SettingState(SettingMark::Changed, DefaultText(spec).c_str()) : SettingState(SettingMark::Default);
+    ImGui::EndDisabled();
+    if (back) ResetAt(index);
+    ImGui::PopID();
+}
+
+void TrainSettingsView::DrawName(std::size_t index)
+{
+    core::PpoParameterSpec const& spec = SpecAt(index);
+    editor::HelpEntry const* const help = HelpAt(index);
+    // Why the name is in amber comes first.
+    std::string plain;
+    if (document_.Algorithm() == nullptr)
+        for (editor::PpoAdvice const& entry : advice_)
+            if (entry.level == editor::AdviceLevel::Warning
+                && std::find(entry.parameters.begin(), entry.parameters.end(), static_cast<PpoParameter>(index)) != entry.parameters.end())
+                plain += entry.message + "\n\n";
+    bool const focused = focused_ == index;
+    BeginSettingRow(help != nullptr ? help->title : spec.name, !plain.empty() || focused);
+    if (focused && scrollToFocused_) focusedRowY_ = ImGui::GetItemRectMin().y;
+    plain += PlainExplanation(spec.name, ValueAt(index));
+    if (help != nullptr)
+    {
+        // The same explanation on the name and on its "?": what it does in plain words, then the detail.
+        std::string const what = plain.empty() ? help->what : plain + "\n" + help->what;
+        editor::HelpEntry entry = *help;
+        entry.what = what.c_str();
+        std::string const footer = Footer(spec);
+        HelpTooltip(entry, footer);
+        HelpMark(nullptr);
+        HelpTooltip(entry, footer);
+    }
+    SettingExplanation(help == nullptr ? plain.c_str() : nullptr);
+}
+
 std::optional<TuneAction> TrainSettingsView::DrawTools(TuneContext const& tune)
 {
-    if (!tune_) return std::nullopt;
-    // They run while the page is read only: they stay live.
-    ImGui::EndDisabled();
-    ImGui::Spacing();
-    std::optional<TuneAction> asked = tune_->Draw(tune);
-    // At rest they are two buttons side by side.
-    if (tune_->AtRest() && trial_->AtRest()) ImGui::SameLine();
-    std::optional<SeedTrialAction> const trial = trial_->Draw(tune, document_.Values(), ActingSettings(tune.idleSettings));
-    if (trial == std::optional<SeedTrialAction>(SeedTrialAction::Start)) asked = TuneAction::TryChange;
-    else if (trial && editingAllowed_)
+    BeginCard("better", "Find better settings");
+    std::optional<TuneAction> asked;
+    if (DrawToolButtons(tune)) asked = TuneAction::Search;
+    if (!tune.tryingChange)
+        if (std::optional<TuneAction> const action = tune_->Draw(tune)) asked = action;
+    if (!tune.searching)
     {
-        editor::SeedTrial const& tried = trial_->LastResult().trial;
-        document_.Set(tried.parameter, tried.tried);
-        Focus(tried.parameter);
+        if (!tune.tryingChange && !tune_->AtRest() && !trial_->AtRest()) ImGui::Separator();
+        std::optional<SeedTrialAction> const trial = trial_->Draw(tune, document_.Values(), ActingSettings(tune.idleSettings));
+        if (trial == std::optional<SeedTrialAction>(SeedTrialAction::Start)) asked = TuneAction::TryChange;
+        else if (trial && editingAllowed_)
+        {
+            editor::SeedTrial const& tried = trial_->LastResult().trial;
+            document_.Set(tried.parameter, tried.tried);
+            Focus(tried.parameter);
+        }
     }
-    ImGui::BeginDisabled(!editingAllowed_);
+    EndCard();
     return asked;
+}
+
+bool TrainSettingsView::DrawToolButtons(TuneContext const& tune)
+{
+    bool const running = tune.searching || tune.tryingChange;
+    ImVec2 const below = ImGui::GetCursorScreenPos();
+    float const buttons = TunePanel::ButtonWidth() + ImGui::GetStyle().ItemSpacing.x + SeedTrialPanel::ButtonWidth();
+    // At the end of the title when both fit there, else under it.
+    bool const beside = !running && ImGui::GetFontSize() * TitleRoomInEms + buttons <= ImGui::GetContentRegionAvail().x;
+    if (beside) CardTitleEnd(ImVec2(buttons, ImGui::GetFrameHeight()));
+    bool const search = tune_->DrawButton(tune);
+    if (!running) ImGui::SameLine();
+    trial_->DrawButton(tune);
+    if (beside)
+    {
+        ImGui::SetCursorScreenPos(below);
+        ImGui::Dummy(ImVec2(0.F, 0.F));
+    }
+    return search;
 }
 
 std::vector<PpoParameter> TrainSettingsView::ActingSettings(std::vector<PpoParameter> const& idle) const
 {
     std::vector<PpoParameter> acting;
-    auto const add = [&](PpoParameter parameter) {
-        bool const shared = parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_;
-        if (!shared && editor::CanTry(parameter) && std::find(idle.begin(), idle.end(), parameter) == idle.end()
-            && UsedWith(parameter, document_.Values())) acting.push_back(parameter);
-    };
-    for (MainSetting const& setting : MainSettings) add(setting.parameter);
-    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
-        if (FindMain(static_cast<PpoParameter>(index)) == nullptr) add(static_cast<PpoParameter>(index));
+    std::vector<std::size_t> settings = Main();
+    std::vector<std::size_t> const others = Advanced();
+    settings.insert(settings.end(), others.begin(), others.end());
+    for (std::size_t const index : settings)
+    {
+        PpoParameter const parameter = static_cast<PpoParameter>(index);
+        if (editor::CanTry(parameter) && UsedWith(parameter, document_.Values()) && std::find(idle.begin(), idle.end(), parameter) == idle.end())
+            acting.push_back(parameter);
+    }
     return acting;
+}
+
+void TrainSettingsView::FocusOn(std::size_t index)
+{
+    focused_ = index;
+    scrollToFocused_ = true;
+    focusedRowY_.reset();
+    std::vector<std::size_t> const main = Main();
+    advancedShown_ = advancedShown_ || std::find(main.begin(), main.end(), index) == main.end();
 }
 
 void TrainSettingsView::Focus(core::PpoParameter parameter)
 {
-    focused_ = parameter;
-    scrollToFocused_ = true;
-    focusedRowY_.reset();
-    if (FindMain(parameter) == nullptr)
-    {
-        advancedShown_ = true;
-    }
+    if (document_.Algorithm() == nullptr) FocusOn(static_cast<std::size_t>(parameter));
 }
 
 void TrainSettingsView::Focus(std::string const& setting)
 {
-    editor::AlgorithmEntry const* const algorithm = document_.Algorithm();
-    if (algorithm == nullptr)
-    {
-        if (std::optional<PpoParameter> const parameter = core::FindPpoParameter(setting)) Focus(*parameter);
-        return;
-    }
-    for (std::size_t index = 0; index < algorithm->count; ++index)
-    {
-        if (setting != algorithm->specs[index].name) continue;
-        focusedOwn_ = index;
-        scrollToFocused_ = true;
-        focusedRowY_.reset();
-        advancedShown_ = advancedShown_
-            || std::find(algorithm->main.begin(), algorithm->main.end(), index) == algorithm->main.end();
-    }
+    for (std::size_t index = 0; index < SettingCount(); ++index)
+        if (setting == SpecAt(index).name) FocusOn(index);
 }
 
 void TrainSettingsView::SetTask(schema::TaskSchema const& task)
 {
     refusals_.clear();
     for (editor::AlgorithmEntry const& entry : editor::AlgorithmCatalog()) refusals_.push_back(entry.refusal(task));
-}
-
-std::string TrainSettingsView::HeaderNote() const
-{
-    if (!editingAllowed_)
-    {
-        return ReadOnlyWhileRunning;
-    }
-    if (!std::filesystem::exists(path_))
-    {
-        return "New file: Save creates it.";
-    }
-    if (document_.Dirty())
-    {
-        return "Unsaved changes";
-    }
-    return statusIsError_ ? std::string() : status_;
-}
-
-void TrainSettingsView::DrawHeader()
-{
-    bool const exists = std::filesystem::exists(path_);
-    std::string const note = HeaderNote();
-    std::string const file = path_.lexically_normal().string();
-    std::string const saveHelp = "Write " + file + " (Ctrl+S). Only the parameters you set are written.";
-    std::string const purpose = std::string("How ") + (document_.Algorithm() != nullptr ? document_.Algorithm()->label : "PPO")
-        + " learns. The settings that matter most come first; the rest keeps working values.";
-    std::optional<std::size_t> const action = ViewHeader("Training",
-        purpose.c_str(),
-        {{"Reset to defaults", "Every parameter back to its default (Ctrl+Z undoes it).", editingAllowed_},
-            {"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && document_.Dirty() && exists},
-            {"Save", saveHelp.c_str(), editingAllowed_ && document_.Dirty(), true}},
-        note.empty() ? nullptr : note.c_str());
-    if (action == std::optional<std::size_t>(0))
-    {
-        document_.ResetAll();
-    }
-    else if (action == std::optional<std::size_t>(1))
-    {
-        Revert();
-    }
-    else if (action == std::optional<std::size_t>(2))
-    {
-        Save();
-    }
-    if (statusIsError_)
-    {
-        StatusLine(editor::Health::Watch, status_.c_str());
-    }
-}
-
-void TrainSettingsView::DrawVerdict()
-{
-    bool warned = false;
-    for (editor::PpoAdvice const& entry : advice_)
-    {
-        if (entry.level == editor::AdviceLevel::Warning)
-        {
-            // What to change: the settings concerned are written in amber below.
-            StatusLine(editor::Health::Watch, entry.message.c_str());
-            warned = true;
-        }
-    }
-    if (warned || !ready_) return;
-    StatusLine(editor::Health::Good, "These values work together.");
-    // What they add up to is for who asks.
-    std::string together;
-    for (editor::PpoAdvice const& entry : advice_)
-    {
-        if (entry.level == editor::AdviceLevel::Info) together += (together.empty() ? "" : "\n\n") + entry.message;
-    }
-    if (!together.empty()) HelpMark(together.c_str());
 }
 
 bool TrainSettingsView::Save()
@@ -397,6 +516,7 @@ bool TrainSettingsView::Save()
     }
     catch (std::exception const& error)
     {
+        Analyse();
         status_ = std::string("Not saved: ") + error.what();
         statusIsError_ = true;
         return false;
@@ -418,6 +538,7 @@ void TrainSettingsView::Revert()
     catch (std::exception const& error)
     {
         // The file was broken by hand meanwhile: keep the edits on screen, say why.
+        Analyse();
         status_ = std::string("Cannot reload: ") + error.what();
         statusIsError_ = true;
     }
@@ -440,178 +561,12 @@ void TrainSettingsView::HandleShortcuts()
     }
 }
 
-bool TrainSettingsView::Applies(PpoParameter parameter) const
-{
-    // A team actor and critic have separate optimizers: the value coefficient is unused.
-    if (parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_)
-    {
-        return false;
-    }
-    // A value the file sets stays visible and resettable, even when its schedule is off.
-    return UsedWith(parameter, document_.Values()) || document_.IsSet(parameter);
-}
-
-std::size_t TrainSettingsView::AdvancedCount() const
-{
-    std::size_t count = 1; // the probes
-    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
-    {
-        PpoParameter const parameter = static_cast<PpoParameter>(index);
-        count += FindMain(parameter) == nullptr && Applies(parameter) ? 1U : 0U;
-    }
-    return count;
-}
-
-void TrainSettingsView::DrawRow(PpoParameter parameter)
-{
-    if (!Applies(parameter))
-    {
-        return;
-    }
-    core::PpoParameterSpec const& spec = core::SpecOf(parameter);
-    editor::HelpEntry const* const help = editor::FindHelp(spec.name);
-    MainSetting const* const main = FindMain(parameter);
-    ImGui::PushID(spec.name);
-    // Name: in amber when a warning above is about it; its tooltip keeps the detail.
-    char const* const title = Label(parameter);
-    // A setting a link of Run asked to show is marked like one a warning is about.
-    bool const focused = focused_ == parameter;
-    BeginSettingRow(title, warned_[static_cast<std::size_t>(parameter)] || focused);
-    if (focused && scrollToFocused_)
-    {
-        focusedRowY_ = ImGui::GetItemRectMin().y;
-    }
-    // The same explanation on the name and on its "?": what it does in plain words, then the detail.
-    std::string const plain = parameter == PpoParameter::Gamma ? HorizonExplanation(document_.Values()[parameter])
-        : main != nullptr ? main->explanation : "";
-    if (help != nullptr)
-    {
-        std::string const what = plain.empty() ? help->what : plain + "\n" + help->what;
-        editor::HelpEntry entry = *help;
-        entry.what = what.c_str();
-        std::string const footer = Footer(spec, GestureHint(spec));
-        HelpTooltip(entry, footer);
-        HelpMark(nullptr);
-        HelpTooltip(entry, footer);
-    }
-    SettingExplanation(help == nullptr ? plain.c_str() : nullptr);
-
-    double value = document_.Values()[parameter];
-    if (DrawValue(spec, value))
-    {
-        document_.Set(parameter, value, SameGesture());
-        if (focused)
-        {
-            focused_.reset(); // changed: the mark has done its work
-        }
-    }
-    if (main != nullptr && main->unit != nullptr)
-    {
-        SettingUnit(main->unit);
-    }
-
-    // State: the default applies, or the file sets the value and Reset removes it from the file.
-    // A value written in the file but equal to the default changes nothing: it reads as the default.
-    if (document_.IsSet(parameter) && document_.Values()[parameter] != spec.defaultValue)
-    {
-        char const* const choice = core::ChoiceName(parameter, spec.defaultValue);
-        std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : editor::NumberAsTyped(spec.defaultValue));
-        if (SettingState(SettingMark::Changed, fallback.c_str()))
-        {
-            document_.Reset(parameter);
-        }
-    }
-    else if (parameter == PpoParameter::Environments)
-    {
-        // A useful comparison: more environments than threads do not collect faster. Asked once: the system reads a file.
-        static std::string const threads = "this PC has " + std::to_string(std::thread::hardware_concurrency()) + " threads";
-        SettingState(SettingMark::Default, threads.c_str());
-    }
-    else
-    {
-        SettingState(SettingMark::Default);
-    }
-    ImGui::PopID();
-}
-
 char const* TrainSettingsView::Label(PpoParameter parameter)
 {
     char const* const name = core::SpecOf(parameter).name;
     editor::HelpEntry const* const help = editor::FindHelp(name);
     return help != nullptr ? help->title : name;
 }
-
-namespace {
-
-/** @brief A number typed, halved or doubled; true when it changed. */
-bool DrawFactorField(double& value, float width, char const* format)
-{
-    // A long number, a replay memory of a million steps, widens its field rather than being cut.
-    std::array<char, 32> text{};
-    std::snprintf(text.data(), text.size(), format, value);
-    float const needed = ImGui::CalcTextSize(text.data()).x + ImGui::GetStyle().FramePadding.x * 2.F;
-    ImGui::SetNextItemWidth(std::max(width - ImGui::GetFontSize() * FactorButtonsInEms, needed));
-    bool changed = NumberField("##value", value, format);
-    ImGui::SameLine();
-    if (ImGui::SmallButton("/2"))
-    {
-        value /= 2.0;
-        changed = true;
-    }
-    ImGui::SetItemTooltip("Halve");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("x2"))
-    {
-        value *= 2.0;
-        changed = true;
-    }
-    ImGui::SetItemTooltip("Double");
-    return changed;
-}
-
-/** @brief The field of a setting, and its buttons if it has any; true when the value changed. */
-bool DrawValueField(core::PpoParameterSpec const& spec, double& value)
-{
-    float const width = ImGui::GetFontSize() * ValueWidthInEms;
-    if (spec.choices != nullptr)
-    {
-        int choice = static_cast<int>(value);
-        ImGui::SetNextItemWidth(width);
-        if (!ImGui::Combo("##value", &choice, spec.choices, static_cast<int>(spec.choiceCount)))
-        {
-            return false;
-        }
-        value = static_cast<double>(choice);
-        return true;
-    }
-    if (spec.logarithmic)
-    {
-        // A rate is changed by factors: a slider over six powers of ten cannot be aimed.
-        bool const changed = DrawFactorField(value, width, "%.6g");
-        if (changed) value = std::clamp(value, spec.minimum, spec.maximum);
-        return changed;
-    }
-    if (spec.integral)
-    {
-        double const one = 1.0;
-        double const ten = 10.0;
-        if (IsSize(spec))
-        {
-            // Sizes are usually powers of two: halve and double are one click away.
-            bool const changed = DrawFactorField(value, width, "%.0f");
-            if (changed) value = std::floor(value);
-            return changed;
-        }
-        ImGui::SetNextItemWidth(width);
-        return ImGui::InputScalar("##value", ImGuiDataType_Double, &value, &one, &ten, "%.0f");
-    }
-    ImGui::SetNextItemWidth(width);
-    float const speed = static_cast<float>((spec.maximum - spec.minimum) / DragPixelsPerRange);
-    return ImGui::DragScalar("##value", ImGuiDataType_Double, &value, speed, &spec.minimum, &spec.maximum, "%.4g",
-        ImGuiSliderFlags_AlwaysClamp);
-}
-
-} // namespace
 
 bool TrainSettingsView::SameGesture()
 {
@@ -622,11 +577,11 @@ bool TrainSettingsView::SameGesture()
 
 bool TrainSettingsView::DrawValue(core::PpoParameterSpec const& spec, double& value)
 {
-    // One item with its buttons: what is typed until the field is left is one change, undone at once.
-    ImGui::BeginGroup();
-    bool const changed = DrawValueField(spec, value);
-    ImGui::EndGroup();
-    return changed;
+    if (spec.choices == nullptr) return StepField("##value", value, RangeOf(spec));
+    int choice = static_cast<int>(value);
+    if (!ImGui::Combo("##value", &choice, spec.choices, static_cast<int>(spec.choiceCount))) return false;
+    value = static_cast<double>(choice);
+    return true;
 }
 
 void TrainSettingsView::DrawProbes()
@@ -638,26 +593,21 @@ void TrainSettingsView::DrawProbes()
         "Measures every block of the actor and critic during a probed update: what it outputs and how much "
         "gradient reaches it. Shown in Progress > Probes; a probed update is a little slower.\n"
         "Teams (MAPPO) only. For a single agent, use Launch settings > Probes.");
-    if (ImGui::Checkbox("##enabled", &enabled))
-    {
-        document_.SetProbeEvery(enabled ? DefaultProbeEvery : 0);
-    }
+    ImGui::BeginDisabled(!editingAllowed_);
+    if (ImGui::Checkbox("##enabled", &enabled)) document_.SetProbeEvery(enabled ? DefaultProbeEvery : 0);
     if (enabled)
     {
         ImGui::SameLine();
-        int interval = static_cast<int>(every);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.F);
-        if (ImGui::InputInt("##every", &interval, 0, 0))
-        {
-            document_.SetProbeEvery(static_cast<std::size_t>(std::max(interval, 1)));
-        }
-        ImGui::SetItemTooltip("Updates between two probed updates: 1 probes every update; 10 is enough to follow a long run.");
+        double interval = static_cast<double>(std::max<std::size_t>(every, 1));
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * IntervalWidthInEms);
+        if (StepField("##every", interval, {1., LongestProbeInterval, NumberStep::One, true}))
+            document_.SetProbeEvery(static_cast<std::size_t>(interval));
+        ItemTooltip("Updates between two probed updates: 1 probes every update; 10 is enough to follow a long run.");
         SettingUnit("updates");
     }
-    if (SettingState(enabled ? SettingMark::Changed : SettingMark::Default, enabled ? "default off" : "off by default"))
-    {
-        document_.SetProbeEvery(0);
-    }
+    bool const back = SettingState(enabled && editingAllowed_ ? SettingMark::Changed : SettingMark::Default, enabled && editingAllowed_ ? "off" : nullptr);
+    ImGui::EndDisabled();
+    if (back) document_.SetProbeEvery(0);
     ImGui::PopID();
 }
 
@@ -671,7 +621,7 @@ void TrainSettingsView::DrawAlgorithm()
     help += "A trained model does not pass from one to another: start a new training after a change.\ntraining.json key: algorithm";
     ImGui::PushID("algorithm");
     SettingLabel("Learning algorithm", help.c_str());
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ValueWidthInEms);
+    ImGui::BeginDisabled(!editingAllowed_);
     if (ImGui::BeginCombo("##value", current != nullptr ? current->label : "PPO"))
     {
         if (ImGui::Selectable("PPO", current == nullptr)) document_.UseAlgorithm(nullptr);
@@ -682,108 +632,47 @@ void TrainSettingsView::DrawAlgorithm()
             ImGui::BeginDisabled(!refusal.empty() && current != &entry);
             if (ImGui::Selectable(entry.label, current == &entry)) document_.UseAlgorithm(&entry);
             ImGui::EndDisabled();
-            if (!refusal.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            {
-                ImGui::SetTooltip("%s", refusal.c_str());
-            }
+            if (!refusal.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", refusal.c_str());
         }
         ImGui::EndCombo();
     }
-    if (current != nullptr ? SettingState(SettingMark::Changed, "default PPO") : SettingState(SettingMark::Default))
-    {
-        document_.UseAlgorithm(nullptr);
-    }
+    bool const changed = current != nullptr && editingAllowed_;
+    bool const back = SettingState(changed ? SettingMark::Changed : SettingMark::Default, changed ? "PPO" : nullptr);
+    ImGui::EndDisabled();
+    if (back) document_.UseAlgorithm(nullptr);
     ImGui::PopID();
 }
 
 void TrainSettingsView::DrawImprovement()
 {
-    ImGui::Spacing();
-    SectionHeader("Starting point", "the copy of the teacher");
-    StatusLine(editor::Health::Good, document_.RemembersDemonstrations()
+    constexpr char FromZero[] = "Start from zero instead";
+    BeginCard("start", "Starting point", nullptr,
+        "The copy already does about as well as its teacher. From there the agent tries small changes and keeps those that "
+        "bring more reward: this is how it can pass its teacher.\n\n"
+        "First its critic, the network that judges decisions, learns alone what the copy is worth. The start is therefore "
+        "calm: the score should not fall much below that of the copy.\n\n"
+        "The copy is in demonstrations/copy.ppokit.\ntraining.json key: improve");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(document_.RemembersDemonstrations()
             ? "The agent starts from the copy, and learns from the demonstrations as if it had lived them."
             : "The agent starts from the copy.");
-    HelpMark("The copy already does about as well as its teacher. From there the agent tries small changes and keeps those that "
-             "bring more reward: this is how it can pass its teacher.\n\n"
-             "First its critic, the network that judges decisions, learns alone what the copy is worth. The start is therefore "
-             "calm: the score should not fall much below that of the copy.\n\n"
-             "The copy is in demonstrations/copy.ppokit.\ntraining.json key: improve");
-    if (ImGui::TextLink("Start from zero instead")) document_.StartFromZero();
-    ItemTooltip("The next new training forgets the copy and learns everything by itself. Undo brings it back.");
-}
-
-void TrainSettingsView::DrawOwnSettings(editor::AlgorithmEntry const& algorithm)
-{
-    std::string const warning = algorithm.check(document_.OwnValues());
-    if (!warning.empty()) StatusLine(editor::Health::Watch, warning.c_str());
-    else if (ready_) StatusLine(editor::Health::Good, "These values work together.");
-    if (BeginSettings("main"))
-    {
-        DrawAlgorithm();
-        // The choice just made shows its settings from the next frame.
-        if (document_.Algorithm() == &algorithm)
-        {
-            for (std::size_t const index : algorithm.main) DrawOwnRow(algorithm, index);
-        }
-        EndSettings();
-    }
-    ImGui::Spacing();
-    if (document_.Algorithm() == &algorithm && AdvancedSettingsFold(algorithm.count - algorithm.main.size(), advancedShown_)
-        && BeginSettings("advanced"))
-    {
-        for (std::size_t index = 0; index < algorithm.count; ++index)
-        {
-            bool const main = std::find(algorithm.main.begin(), algorithm.main.end(), index) != algorithm.main.end();
-            if (!main) DrawOwnRow(algorithm, index);
-        }
-        EndSettings();
-    }
-}
-
-void TrainSettingsView::DrawOwnRow(editor::AlgorithmEntry const& algorithm, std::size_t index)
-{
-    core::PpoParameterSpec const& spec = algorithm.specs[index];
-    editor::HelpEntry const& help = algorithm.help()[index];
-    std::string const footer = Footer(spec, GestureHint(spec));
-    ImGui::PushID(spec.name);
-    bool const focused = focusedOwn_ == index;
-    BeginSettingRow(help.title, focused);
-    if (focused && scrollToFocused_) focusedRowY_ = ImGui::GetItemRectMin().y;
-    HelpTooltip(help, footer);
-    HelpMark(nullptr);
-    HelpTooltip(help, footer);
-    SettingExplanation(nullptr);
-    double value = document_.OwnValue(index);
-    if (DrawValue(spec, value))
-    {
-        document_.SetOwn(index, value, SameGesture());
-        if (focused) focusedOwn_.reset();
-    }
-    bool const changed = document_.OwnIsSet(index) && document_.OwnValue(index) != spec.defaultValue;
-    char const* const choice = core::ChoiceName(spec, spec.defaultValue);
-    std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : editor::NumberAsTyped(spec.defaultValue));
-    if (changed ? SettingState(SettingMark::Changed, fallback.c_str()) : SettingState(SettingMark::Default))
-    {
-        document_.ResetOwn(index);
-    }
-    ImGui::PopID();
+    ContinueLine(ButtonWidth(FromZero));
+    ImGui::BeginDisabled(!editingAllowed_);
+    if (ImGui::Button(FromZero)) document_.StartFromZero();
+    ImGui::EndDisabled();
+    ItemTooltip("The next new training forgets the copy and learns everything by itself. Ctrl+Z brings it back.");
+    EndCard();
 }
 
 void TrainSettingsView::Analyse()
 {
-    advice_ = editor::CheckPpoParameters(document_.Values());
-    warned_.fill(false);
-    for (editor::PpoAdvice const& entry : advice_)
+    // A Save refused was about the values before.
+    if (statusIsError_ && !analysedText_.empty())
     {
-        if (entry.level != editor::AdviceLevel::Warning)
-        {
-            continue;
-        }
-        for (PpoParameter const parameter : entry.parameters)
-        {
-            warned_[static_cast<std::size_t>(parameter)] = true;
-        }
+        status_.clear();
+        statusIsError_ = false;
     }
+    advice_ = editor::CheckPpoParameters(document_.Values());
     analysedText_ = document_.Text();
 }
 
