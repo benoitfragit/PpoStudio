@@ -1675,8 +1675,8 @@ void RequireStagePromotions(runtime::OrchestrationPlan const& plan, RunSetup con
  * @brief Refuses a training that could never pass one of its stages: the evaluation suite it waits for does not run during
  *        training.
  * @details Two trainings may stay at such a stage, and one line says why: the practice of the last stage, and a training told
- * how many updates to make. --until-curriculum asks for every stage to be passed. The stages before the current one, those
- * after it in a run of one stage, and those that never advance by themselves wait for nothing.
+ * how many updates to make or how long to last. --until-curriculum asks for every stage to be passed. The stages before the
+ * current one, those after it in a run of one stage, and those that never advance by themselves wait for nothing.
  */
 void RequireStageEvaluations(runtime::OrchestrationPlan const& plan, runtime::CurriculumEngine const& curriculum,
     RunSetup const& setup, Options const& options)
@@ -1696,7 +1696,7 @@ void RequireStageEvaluations(runtime::OrchestrationPlan const& plan, runtime::Cu
             + (name.empty() ? "an evaluation, and no suite of " + setup.project.Evaluations().string() + " runs during training: give one"
                             : "the evaluation suite '" + name + "', which does not run during training: give it")
             + " \"during_training\": {\"every_updates\": N}";
-        bool const practice = index + 1 == plan.stages.size() || options.updates || options.untilUpdate;
+        bool const practice = index + 1 == plan.stages.size() || options.updates || options.untilUpdate || options.maxSeconds > 0.0;
         if (options.untilCurriculum || !practice) throw std::runtime_error("PPOKit curriculum: " + reason);
         std::cout << "Curriculum: " << reason << ".\n";
         return;

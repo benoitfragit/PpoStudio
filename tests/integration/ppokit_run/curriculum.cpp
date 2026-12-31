@@ -518,6 +518,9 @@ void StageWaitingForAnEvaluationThatNeverRuns(fs::path const& root)
     Outcome const numbered = Run("train --fresh --updates 1" + at);
     Check(numbered.code == 0 && updates() == 1 && Contains(numbered.output, reason),
         "a training of a number of updates says that it cannot pass its stage: " + numbered.output);
+    Outcome const timed = Run("train --resume --max-seconds 1" + at);
+    Check(timed.code == 0 && updates() > 1 && Contains(timed.output, "Curriculum: " + reason),
+        "and so does a training of a number of seconds: " + timed.output.substr(0, 800));
     std::map<std::string, std::string> const before = Fingerprint(checkpoints);
     // The time limit only ends the test, should the training start.
     for (std::string const arguments : {"--fresh", "--resume", "--fresh --until-curriculum --max-seconds 5",
