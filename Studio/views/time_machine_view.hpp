@@ -4,18 +4,14 @@
  * @file
  * @brief The Time machine page: the same seeded episodes replayed by the policy of update 0,
  *        10, 100..., to watch how the agent learned and where it clicked.
- * @details One column, from top to bottom:
- * - the header and "Build timeline" (`ppokit-run timeline`, started by the project window);
- * - without learning history: how to get one, and the "Keep learning history" box of the
- *   launch settings;
- * - with a history but no timeline of the suite: what "Build timeline" does; while it runs,
- *   how far it is and the last line of its console;
- * - with a timeline: "where it clicked" in one sentence, a strip of the score against the
- *   update with one point per snapshot (click one, or drag the slider under it), the chosen
- *   snapshot in one sentence, "Play" (the viewer opens on that snapshot with every snapshot
- *   loaded: PageUp and PageDown go from one to the other at the same step) and "Compare
- *   with..." for a second snapshot and "Flip A/B" (the viewer with those two only), and
- *   "Try another input" (input_shift_panel.hpp).
+ * @details From top to bottom:
+ * - the header and "Build timeline" (`ppokit-run timeline`, started by the project window), filled when it is the thing to do;
+ * - the card of the timeline: "where it clicked" in one sentence (while it is built, how far that is), a strip of the score
+ *   against the update with one point per snapshot (click one, or drag the slider under it), the chosen snapshot in one
+ *   sentence, "Play" (the viewer opens on that snapshot with every snapshot loaded: PageUp and PageDown go from one to the
+ *   other at the same step), "Compare with" for a second snapshot and "Flip A/B" (the viewer with those two only), and "Try
+ *   another input" (input_shift_panel.hpp). Without a timeline, or without a history, the card says what to do first;
+ * - the card of the learning history: what was kept, and the "Keep learning history" box of the launch settings.
  *
  * The page reads the files `ppokit-run` wrote (ppokit/editor/timeline_document.hpp) and asks
  * its owner to start programs: it starts none itself. What it shows for a document is built
@@ -271,11 +267,21 @@ private:
     void ClampSelection();
     /** @brief Title, purpose and "Build timeline"; true when it was clicked. */
     bool DrawHeader(TimeMachineContext const& context);
-    /** @brief The state in one line, and the files that do not read. */
-    void DrawState(TimeMachineContext const& context);
-    /** @brief The selector of the suite, when there are several. */
+    /** @brief How far a build is: a sentence, the last line of its console and the share done. */
+    struct BuildProgress final
+    {
+        std::string sentence;
+        std::string lastLine;
+        float fraction = 0.F;
+    };
+    static BuildProgress ProgressOf(TimeMachineContext const& context);
+    /** @brief The card of the timeline: its curve and what can be replayed, or why there is none yet. */
+    std::optional<TimeMachineAction> DrawTimeline(TimeMachineContext const& context);
+    /** @brief What the card says while the suite has no timeline. */
+    void DrawEmpty(TimeMachineContext const& context);
+    /** @brief The selector of the suite, at the end of the title, when there are several. */
     void DrawSuiteChoice();
-    /** @brief How far the build is, and the last line of its console. */
+    /** @brief One line: how far the build is, and the last line of its console. */
     void DrawBuildProgress(TimeMachineContext const& context);
     /** @brief The score of each snapshot against its update: one clickable point each. */
     void DrawStrip();
@@ -289,7 +295,7 @@ private:
     std::optional<TimeMachineAction> DrawInputShift(TimeMachineContext const& context, editor::Timeline const& timeline);
     /** @brief The selector of snapshot B. */
     void DrawCompareChoice();
-    /** @brief "Learning history": what was kept, and the box that keeps it at the next training. */
+    /** @brief The card of the learning history: what was kept, and the box that keeps it at the next training. */
     void DrawHistory(LaunchSettings& launch, TimeMachineContext const& context);
 
     std::filesystem::path checkpoints_;

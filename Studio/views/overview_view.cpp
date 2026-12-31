@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -299,6 +300,14 @@ std::string WhenText(std::time_t written, std::time_t now)
     }
     std::strftime(text.data(), text.size(), format, &local);
     return text.data();
+}
+
+std::string WhenText(std::filesystem::file_time_type written)
+{
+    // C++17 does not convert the clock of files to the system clock: the age of the file is the same on both.
+    auto const age = std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::file_time_type::clock::now() - written);
+    std::time_t const now = std::time(nullptr);
+    return WhenText(now - static_cast<std::time_t>(age.count()), now);
 }
 
 OverviewFigure BestFigure(std::optional<eval::BestRecord> const& best, std::string const& rankedBy)

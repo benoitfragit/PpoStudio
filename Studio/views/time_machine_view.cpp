@@ -37,10 +37,10 @@ constexpr float ChosenRingInLines = 0.5F;
 constexpr float StripLineThickness = 1.5F;
 constexpr float ChosenRingThickness = 2.F;
 /** @brief Width of the selectors of the suite and of the snapshot compared with, in font sizes. */
-constexpr float SuiteSelectorWidthInEms = 16.F;
+constexpr float SuiteSelectorWidthInEms = 13.F;
 constexpr float CompareSelectorWidthInEms = 9.F;
 /** @brief Width of the bar of a build in progress, in font sizes. */
-constexpr float ProgressBarWidthInEms = 16.F;
+constexpr float ProgressBarWidthInEms = 10.F;
 /** @brief Most characters of the console line shown under a build in progress. */
 constexpr std::size_t ConsoleLineCapacity = 110;
 /** @brief Color of snapshot B, compared with A (the accent): a warm tone that reads against it. */
@@ -123,21 +123,20 @@ void FillNoHistory(TimeMachineModel& model)
 {
     model.state = TimeMachineModel::State::NoHistory;
     model.headline = "No learning history yet.";
-    model.detail = "Check \"Keep learning history\" below, then Train: the training keeps a snapshot of its policy "
-                   "along the way, and this page replays the same episodes with each of them.";
+    model.detail = "Check \"Keep learning history\", then Train.";
 }
 
-void FillNoTimeline(TimeMachineModel& model, editor::HistorySummary const& history)
+void FillNoTimeline(TimeMachineModel& model)
 {
     model.state = TimeMachineModel::State::NoTimeline;
     if (model.suites.empty())
     {
-        model.headline = HistorySentence(history) + ". The project has no evaluation suite to play them on.";
-        model.detail = "Create a suite in Evaluation: a timeline plays it with each snapshot.";
+        model.headline = "The project has no evaluation suite to play the snapshots on.";
+        model.detail = "Create a suite in Evaluation.";
         return;
     }
-    model.headline = HistorySentence(history) + ". No timeline of '" + model.SuiteName() + "' yet.";
-    model.detail = "Build timeline plays the suite with each snapshot: one score and one replay per snapshot.";
+    model.headline = "No timeline of '" + model.SuiteName() + "' yet.";
+    model.detail = "Build timeline plays the suite with each snapshot.";
 }
 
 void FillReady(TimeMachineModel& model, editor::TimelineDocument const& document, editor::Timeline const& timeline,
@@ -157,8 +156,8 @@ void FillReady(TimeMachineModel& model, editor::TimelineDocument const& document
         model.clickPoint = editor::BiggestJump(timeline);
     }
     model.headline = model.click.empty() ? "The timeline of '" + timeline.suite + "' has no snapshot." : model.click;
-    model.detail = editor::CountText(timeline.snapshots.size(), "snapshot") + " played on '" + timeline.suite + "', "
-        + editor::CountText(static_cast<std::size_t>(timeline.recordedEpisodes), "episode") + " recorded for each.";
+    model.detail = editor::CountText(timeline.snapshots.size(), "snapshot") + ", "
+        + editor::CountText(static_cast<std::size_t>(timeline.recordedEpisodes), "episode") + " recorded for each";
     if (document.HasHistory())
     {
         model.staleness = editor::CheckTimeline(document.history, timeline, sources);
@@ -166,8 +165,7 @@ void FillReady(TimeMachineModel& model, editor::TimelineDocument const& document
     }
     if (!replays && !timeline.snapshots.empty())
     {
-        model.replayNote = "This task has no \"world\" section (task.json): the scores are shown, but there is "
-                           "nothing to replay in the viewer.";
+        model.replayNote = "Nothing to replay: this task has no \"world\" section (task.json).";
     }
 }
 
@@ -242,7 +240,7 @@ TimeMachineModel BuildTimeMachineModel(editor::TimelineDocument const& document,
     }
     else if (document.HasHistory())
     {
-        FillNoTimeline(model, document.history);
+        FillNoTimeline(model);
     }
     else
     {
@@ -320,7 +318,7 @@ std::string DescribeSnapshot(editor::Timeline const& timeline, std::size_t index
     }
     editor::TimelineSnapshot const& snapshot = timeline.snapshots[index];
     std::string text = "Update " + std::to_string(snapshot.update) + (snapshot.update == 0 ? " (before any learning)" : "")
-        + ": return per episode " + Score(snapshot.meanReturn) + " on '" + timeline.suite + "', "
+        + ": return per episode " + Score(snapshot.meanReturn) + ", "
         + (snapshot.passed ? "passed" : "not passed") + ".";
     return text + " Episodes last " + Score(snapshot.meanLength) + " steps on average.";
 }
@@ -409,21 +407,7 @@ std::optional<TimeMachineAction> TimeMachineView::Draw(LaunchSettings& launch, T
         {
             action = TimeMachineAction{TimeMachineAction::Kind::BuildTimeline, model_.SuiteName(), {}};
         }
-        DrawState(context);
-        DrawSuiteChoice();
-        if (context.building)
-        {
-            DrawBuildProgress(context);
-        }
-        if (model_.state == TimeMachineModel::State::Ready && !model_.points.empty())
-        {
-            DrawStrip();
-            DrawSlider();
-            if (std::optional<TimeMachineAction> asked = DrawSnapshotActions(context))
-            {
-                action = std::move(asked);
-            }
-        }
+        if (std::optional<TimeMachineAction> asked = DrawTimeline(context)) action = std::move(asked);
         DrawHistory(launch, context);
     }
     EndViewColumn();
@@ -455,43 +439,62 @@ bool TimeMachineView::DrawHeader(TimeMachineContext const& context)
     bool const enabled = context.runner && hasWork && context.canBuild && !context.building;
     bool const wanted = model_.state == TimeMachineModel::State::NoTimeline || model_.Outdated();
     std::optional<std::size_t> const clicked = ViewHeader("Time machine",
-        "Replays the same episodes with the policy of update 0, 10, 100...: watch how the agent learned, and where "
-        "it clicked.",
+        "Replays the same episodes with the agent of update 0, 10, 100...: watch how it learned, and where it clicked.",
         {{"Build timeline", tooltip, enabled, wanted}});
     return clicked.has_value() && enabled;
 }
 
-void TimeMachineView::DrawState(TimeMachineContext const& context)
+std::optional<TimeMachineAction> TimeMachineView::DrawTimeline(TimeMachineContext const& context)
 {
-    for (std::string const& problem : model_.problems)
+    using State = TimeMachineModel::State;
+    bool const ready = model_.state == State::Ready && !model_.points.empty();
+    // What it shows is said by its curve; without one, by the empty card.
+    std::string const title = ready && model_.suites.size() == 1 ? "Timeline of '" + model_.SuiteName() + "'" : "Timeline";
+    BeginCard("timeline", title.c_str(), ready ? model_.detail.c_str() : nullptr);
+    if (model_.suites.size() > 1) DrawSuiteChoice();
+    for (std::string const& problem : model_.problems) StatusLine(editor::Health::Watch, problem.c_str());
+    std::optional<TimeMachineAction> action;
+    if (!ready)
     {
-        StatusLine(editor::Health::Watch, problem.c_str());
+        DrawEmpty(context);
+        EndCard();
+        return action;
+    }
+    // One line, whatever it says: a build that starts does not move the curve.
+    if (context.building) DrawBuildProgress(context);
+    else if (model_.Outdated())
+    {
+        StatusLine(editor::Health::Watch, model_.outdatedReason.c_str(), "Build timeline again.");
+        ItemTooltip("It plays the snapshots kept, on the suite and the task as they are now.");
+    }
+    else StatusLine(model_.Passes() ? editor::Health::Good : editor::Health::Unknown, model_.headline.c_str());
+    DrawStrip();
+    DrawSlider();
+    action = DrawSnapshotActions(context);
+    EndCard();
+    return action;
+}
+
+void TimeMachineView::DrawEmpty(TimeMachineContext const& context)
+{
+    bool const history = model_.state != TimeMachineModel::State::NoHistory;
+    if (context.building)
+    {
+        BuildProgress const progress = ProgressOf(context);
+        EmptyState(StudioIcon::Curve, progress.sentence.c_str(), progress.lastLine.c_str());
+        return;
     }
     // The box the detail points to is not offered to a project that trains with its own program.
-    bool const noBox = model_.state == TimeMachineModel::State::NoHistory && !context.runner;
-    StatusLine(model_.Passes() ? editor::Health::Good : editor::Health::Unknown, model_.headline.c_str(),
-        noBox ? nullptr : model_.detail.c_str());
-    if (model_.Outdated() && !context.building)
-    {
-        StatusLine(editor::Health::Watch, model_.outdatedReason.c_str(),
-            "Build timeline again: it plays the snapshots kept, on the suite and the task as they are now.");
-    }
-    if (!model_.replayNote.empty())
-    {
-        MutedWrapped(model_.replayNote.c_str());
-    }
+    bool const noBox = !history && !context.runner;
+    EmptyState(history ? StudioIcon::Curve : StudioIcon::Recent, model_.headline.c_str(), noBox ? nullptr : model_.detail.c_str());
 }
 
 void TimeMachineView::DrawSuiteChoice()
 {
-    if (model_.suites.size() < 2)
-    {
-        return;
-    }
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "Suite");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * SuiteSelectorWidthInEms);
+    ImVec2 const content = ImGui::GetCursorScreenPos();
+    float const width = ImGui::GetFontSize() * SuiteSelectorWidthInEms;
+    CardTitleEnd(ImVec2(width, ImGui::GetFrameHeight()));
+    ImGui::SetNextItemWidth(width);
     if (ImGui::BeginCombo("##time-machine-suite", model_.SuiteName().c_str()))
     {
         for (std::string const& suite : model_.suites)
@@ -505,31 +508,29 @@ void TimeMachineView::DrawSuiteChoice()
         }
         ImGui::EndCombo();
     }
-    ItemTooltip("The evaluation suite whose episodes are replayed. Build timeline plays the suite chosen here.");
+    ItemTooltip("The suite whose episodes are replayed. Build timeline plays this one.");
+    ImGui::SetCursorScreenPos(content);
+}
+
+TimeMachineView::BuildProgress TimeMachineView::ProgressOf(TimeMachineContext const& context)
+{
+    std::optional<editor::TimelineProgress> progress;
+    if (context.buildConsole != nullptr) progress = editor::ReadTimelineProgress(*context.buildConsole);
+    if (!progress) return {"Building the timeline: the program is starting.", {}, 0.F};
+    return {"Building the timeline of '" + progress->suite + "': snapshot " + std::to_string(std::min(progress->done + 1, progress->total))
+            + " of " + std::to_string(progress->total) + ".",
+        editor::ShortenText(context.buildConsole->back(), ConsoleLineCapacity),
+        progress->total == 0 ? 0.F : static_cast<float>(progress->done) / static_cast<float>(progress->total)};
 }
 
 void TimeMachineView::DrawBuildProgress(TimeMachineContext const& context)
 {
-    std::optional<editor::TimelineProgress> progress;
-    if (context.buildConsole != nullptr)
-    {
-        progress = editor::ReadTimelineProgress(*context.buildConsole);
-    }
-    if (!progress)
-    {
-        StatusLine(editor::Health::Good, "Building the timeline: the program is starting.");
-        return;
-    }
-    std::string const sentence = "Building the timeline of '" + progress->suite + "': snapshot "
-        + std::to_string(std::min(progress->done + 1, progress->total)) + " of " + std::to_string(progress->total) + ".";
-    StatusLine(editor::Health::Good, sentence.c_str(), "Stop, in the top bar, ends it; the timeline on disk stays as it was.");
-    float const fraction = progress->total == 0 ? 0.F
-        : static_cast<float>(progress->done) / static_cast<float>(progress->total);
-    ThinBar(fraction, ImGui::GetFontSize() * ProgressBarWidthInEms);
-    if (!context.buildConsole->empty())
-    {
-        MonoText(editor::ShortenText(context.buildConsole->back(), ConsoleLineCapacity).c_str(), FaintText);
-    }
+    BuildProgress const progress = ProgressOf(context);
+    StatusLine(editor::Health::Good, progress.sentence.c_str(), progress.lastLine.c_str());
+    float const width = ImGui::GetFontSize() * ProgressBarWidthInEms;
+    ContinueLine(width);
+    ThinBar(progress.fraction, width);
+    ItemTooltip("Stop, in the top bar, ends it; the timeline on disk stays as it was.");
 }
 
 void TimeMachineView::DrawStrip()
@@ -538,7 +539,7 @@ void TimeMachineView::DrawStrip()
     ImVec2 const corner = ImGui::GetCursorScreenPos();
     ImVec2 const size(ImGui::GetContentRegionAvail().x, line * StripHeightInLines);
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
-    drawList.AddRectFilled(corner, ImVec2(corner.x + size.x, corner.y + size.y), ImGui::GetColorU32(PanelSurface),
+    drawList.AddRectFilled(corner, ImVec2(corner.x + size.x, corner.y + size.y), ImGui::GetColorU32(ImGuiCol_FrameBg),
         ImGui::GetStyle().FrameRounding);
     drawList.AddRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), ImGui::GetColorU32(Hairline),
         ImGui::GetStyle().FrameRounding);
@@ -660,20 +661,19 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
     }
     if (!model_.replayNote.empty())
     {
-        return std::nullopt; // Nothing to replay: the note above says why.
+        MutedWrapped(model_.replayNote.c_str());
+        return std::nullopt;
     }
     std::optional<TimeMachineAction> action;
     ReplayRequest play = PlayRequest(*timeline, selected_);
     bool const viewer = context.viewerProblem.empty();
-    ImGui::BeginDisabled(!viewer || play.replays.empty());
-    if (AccentButton("Play"))
+    bool const playable = viewer && !play.replays.empty();
+    if (IconLabelButton("Play", StudioIcon::Train, "Opens the viewer on this snapshot, with every snapshot loaded: PageDown and "
+                "PageUp go to the next and the previous one at the same episode and step.", playable, true))
     {
         action = TimeMachineAction{TimeMachineAction::Kind::Play, model_.SuiteName(), std::move(play)};
     }
-    ImGui::EndDisabled();
     hotspots_.play = ItemCenter();
-    ItemTooltip("Opens the viewer on this snapshot, with every snapshot loaded: PageDown and PageUp go to the next "
-                "and the previous one at the same episode and step.");
     ImGui::SameLine();
     DrawCompareChoice();
     ImGui::SameLine();
@@ -690,7 +690,7 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
     if (context.project != nullptr)
     {
         ImGui::SameLine();
-        ImGui::BeginDisabled(!viewer || play.replays.empty());
+        ImGui::BeginDisabled(!playable);
         if (ImGui::Button(inputShift_.Open() ? "Hide inputs###try-input" : "Try another input...###try-input"))
         {
             inputShift_.SetOpen(!inputShift_.Open());
@@ -739,11 +739,11 @@ std::optional<TimeMachineAction> TimeMachineView::DrawInputShift(
 void TimeMachineView::DrawHistory(LaunchSettings& launch, TimeMachineContext const& context)
 {
     std::string const kept = document_.HasHistory() ? HistorySentence(document_.history) : std::string("none yet");
-    SectionHeader("Learning history", kept.c_str());
+    BeginCard("history", "Learning history", kept.c_str(), "Snapshots of the agent, kept while it trains.");
     if (!context.runner)
     {
-        MutedWrapped("This project trains with its own program: only a training run by ppokit-run keeps a learning "
-                     "history (ppokit-run train --history-every N).");
+        MutedWrapped("This project trains with its own program: only a training run by ppokit-run keeps a history.");
+        EndCard();
         return;
     }
     // The box is the first thing DrawHistory draws: a square of the height of a frame.
@@ -751,6 +751,7 @@ void TimeMachineView::DrawHistory(LaunchSettings& launch, TimeMachineContext con
     float const half = ImGui::GetFrameHeight() * 0.5F;
     hotspots_.keepHistory = ImVec2(corner.x + half, corner.y + half);
     launch.DrawHistory();
+    EndCard();
 }
 
 } // namespace ppokit::studio

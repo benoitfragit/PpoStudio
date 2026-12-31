@@ -436,7 +436,7 @@ void TimeMachineFromTraining(std::filesystem::path const& folder, std::vector<st
             && model.points.back().update == 3 && !model.Outdated() && model.problems.empty(),
         "the page then shows one point per snapshot, and the timeline matches the suite and the task as the Studio "
         "has them: " + page);
-    Check(page.find("4 snapshots played on 'reach_smoke'") != std::string::npos,
+    Check(page.find("Timeline of 'reach_smoke' 4 snapshots") != std::string::npos,
         "and what was played: " + page);
 
     // A gate tightened in Evaluation: the scores and pass marks shown are the former suite's.

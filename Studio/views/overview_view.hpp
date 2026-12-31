@@ -158,6 +158,9 @@ OverviewGuide GuideOf(editor::AlgorithmEntry const& algorithm, std::vector<doubl
  */
 std::string WhenText(std::time_t written, std::time_t now);
 
+/** @brief The same for the date of a file, seen from now. */
+std::string WhenText(std::filesystem::file_time_type written);
+
 /**
  * @brief The BEST figure: the value of the metric that ranks the BEST, and its update.
  * @param best The BEST of the suite, if a campaign promoted one.

@@ -500,7 +500,7 @@ void Requests(fs::path const& root)
         "--replay-label", "Episode 7", "--replay-start", "0", "--replay-episode", "6"}),
         "Watch passes the original episode index, independently of the selected file");
     Check(studio::DescribeSnapshot(timeline, 2)
-            == "Update 10: return per episode 1 on 'validation', passed. Episodes last 62 steps on average.",
+            == "Update 10: return per episode 1, passed. Episodes last 62 steps on average.",
         "a snapshot is told in one sentence: " + studio::DescribeSnapshot(timeline, 2));
     Check(Has(studio::DescribeSnapshot(timeline, 0), "Update 0 (before any learning): return per episode -0.5")
             && Has(studio::DescribeSnapshot(timeline, 0), "not passed"),
@@ -522,10 +522,9 @@ void Models(fs::path const& root)
     TimeMachineModel const kept =
         studio::BuildTimeMachineModel(history, {"validation", "confirmation"}, Recorded(), "confirmation");
     Check(kept.state == TimeMachineModel::State::NoTimeline
-            && kept.headline == "4 snapshots kept, from update 0 to update 15 (one every 5 updates). No timeline of "
-                                "'confirmation' yet."
+            && kept.headline == "No timeline of 'confirmation' yet."
             && Has(kept.detail, "Build timeline plays the suite with each snapshot"),
-        "with a history and no timeline the page says what was kept and offers to build: " + kept.headline);
+        "with a history and no timeline the page offers to build one: " + kept.headline);
     TimeMachineModel const noSuite = studio::BuildTimeMachineModel(history, {}, Recorded(), "");
     Check(noSuite.state == TimeMachineModel::State::NoTimeline && Has(noSuite.headline, "no evaluation suite")
             && Has(noSuite.detail, "Create a suite in Evaluation") && noSuite.SuiteName().empty(),
@@ -542,7 +541,7 @@ void Models(fs::path const& root)
     Check(ready.clickPoint == std::optional<std::size_t>(2) && Has(ready.click, "It clicked at update 10")
             && ready.headline == ready.click,
         "the headline is where it clicked: " + ready.headline);
-    Check(ready.detail == "4 snapshots played on 'validation', 1 episode recorded for each.",
+    Check(ready.detail == "4 snapshots, 1 episode recorded for each",
         "the detail says what was played: " + ready.detail);
     Check(!ready.Outdated() && ready.outdatedReason.empty() && ready.replayNote.empty() && ready.problems.empty(),
         "a timeline with the snapshots of the history, played from the suite and task of now, has nothing to remark");
@@ -607,7 +606,7 @@ void HistoryThenTimeline(fs::path const& root)
     KeepHistory(checkpoints, {0, 5, 10, 15});
     Page page(checkpoints);
     std::string text = Frame(page);
-    Check(Has(text, "4 snapshots kept, from update 0 to update 15") && Has(text, "No timeline of 'validation' yet."),
+    Check(Has(text, "4 snapshots kept, from update 0 to update 15 (one every 5 updates)") && Has(text, "No timeline of 'validation' yet."),
         "with a history the page says what was kept: " + text);
     page.context.canBuild = false;
     Frame(page);
@@ -642,7 +641,7 @@ void HistoryThenTimeline(fs::path const& root)
     Check(page.view.Model().state == TimeMachineModel::State::Ready && Has(text, "It clicked at update 10"),
         "with a timeline the page says where it clicked: " + text);
     Check(page.view.LastHotspots().points.size() == 4, "the strip has one point per snapshot");
-    Check(page.view.Selected() == 2 && Has(text, "Update 10: return per episode 1.06 on 'validation', passed."),
+    Check(page.view.Selected() == 2 && Has(text, "Timeline of 'validation'") && Has(text, "Update 10: return per episode 1.06, passed."),
         "the page starts on the snapshot where it clicked: " + text);
     Check(Has(text, "Play") && Has(text, "Compare with") && Has(text, "Flip A/B"), "Play, Compare with and Flip A/B are offered");
     Check(!Has(text, "this timeline does not show"), "an up-to-date timeline has no remark");

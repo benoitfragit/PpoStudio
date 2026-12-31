@@ -525,7 +525,7 @@ void ProjectWindow::Open()
         {
             evaluation_ = std::make_unique<EvaluationView>(
                 project_.Evaluations(), project_.Checkpoints(), task_->metrics, references_);
-            evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()});
+            evaluation_->SetProject({project_.TrainingPolicy(), project_.LatestCheckpoint()}, project_.name);
             evaluation_->SetWatchAvailable(task_->world && !CompiledEnvironment().empty()
                 && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Evaluate)).stem() == "ppokit-run");
             evaluation_->SelectSuite(suiteShown_);
@@ -2086,10 +2086,7 @@ OverviewModel ProjectWindow::Overview() const
         std::filesystem::file_time_type const written = std::filesystem::last_write_time(project_.Journal(), error);
         if (!error)
         {
-            // C++17 does not convert the clock of files to the system clock: the age of the file is the same on both.
-            auto const age = std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::file_time_type::clock::now() - written);
-            std::time_t const now = std::time(nullptr);
-            model.when = WhenText(now - static_cast<std::time_t>(age.count()), now);
+            model.when = WhenText(written);
         }
         model.duration = editor::FormatDuration(log->updates.back().elapsedSeconds);
         if (editor::IsImitationJournal(*log))
@@ -2766,7 +2763,7 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
     }
     else if (recordingReplay_ && !userStopped_ && (code == 0 || code == NotPassedExitCode))
     {
-        Report("Replay ready. Choose Watch next to an episode.", false);
+        Report("Replay ready. Press the play icon of an episode.", false);
     }
     else if (recordingXray_ && !userStopped_ && (code == 0 || code == NotPassedExitCode))
     {
@@ -3210,12 +3207,14 @@ void ProjectWindow::DrawEvaluation()
     }
     if (BeginViewColumn("evaluation"))
     {
-        ViewHeader("Evaluation",
-            "Plays the trained agent on games it never trained on, and checks what it reaches.");
-        // With a task, the first line of the view says which suite does not read (DrawSectionIssues).
-        if (!task_) MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
-        else if (auto const action = EvaluationView::DrawExportButtons())
-            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action);
+        // An agent can be exported even when a suite does not read: the first line of the view says which one (DrawSectionIssues).
+        std::optional<std::size_t> const action = task_ ? ViewHeader("Evaluation", EvaluationPurpose, {ExportViewAction(), ImportViewAction()})
+                                                        : ViewHeader("Evaluation", EvaluationPurpose);
+        std::optional<editor::ExportAction> asked;
+        if (task_) asked = FormatMenu(action == 0U, ViewActionCenter(0));
+        else MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
+        if (action == 1U) asked = editor::ExportAction::ImportOnnx;
+        if (asked) exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *asked);
     }
     EndViewColumn();
 }

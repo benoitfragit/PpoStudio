@@ -149,7 +149,7 @@ void WatchRecordsTheReplay(std::filesystem::path const& folder)
     WaitForProgram(window);
     window.Show(Section::Evaluation);
     PollUntil(window, [] { return false; }, std::chrono::milliseconds(300));
-    Check(opened().size() == 2 && window.Status() == "Replay ready. Choose Watch next to an episode.",
+    Check(opened().size() == 2 && window.Status() == "Replay ready. Press the play icon of an episode.",
         "the page was left: the replay waits for a click: " + window.Status());
 
     // Another suite is shown when it ends, with a replay of its own: that one was not asked for.
@@ -171,7 +171,7 @@ void WatchRecordsTheReplay(std::filesystem::path const& folder)
     show("pong_confirmation");
     WaitForProgram(window);
     PollUntil(window, [] { return false; }, std::chrono::milliseconds(300));
-    Check(opened().size() == 3 && window.Status() == "Replay ready. Choose Watch next to an episode.",
+    Check(opened().size() == 3 && window.Status() == "Replay ready. Press the play icon of an episode.",
         "another suite was chosen: no episode of it opens: " + window.Status());
     show("pong_validation");
 

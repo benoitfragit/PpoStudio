@@ -11,11 +11,11 @@
 
 ## Read the results
 
-Select a suite in **Evaluation**. **Results** shows the recorded verdict. **Suite settings** holds the seeds, pass conditions, training schedule and BEST criteria. **+ Add suite** opens those settings directly.
+Select a suite in **Evaluation**. **Results** shows the recorded verdict. **Suite settings** holds the seeds, pass conditions, training schedule and BEST criteria. **+** beside the suites adds one and opens its settings.
 
-A stage can advance on one metric while the suite checks another. For example, a stage may require a success rate of 80% while the suite limits the average time. In **Results**, select a metric from the last training campaign to inspect its history. The target line belongs to that campaign's pass conditions. Choosing a different metric changes only the display.
+A stage can advance on one metric while the suite checks another. For example, a stage may require a success rate of 80% while the suite limits the average time. In **Results → During training**, select a metric to inspect its history. The target line belongs to that campaign's pass conditions. Choosing a different metric changes only the display.
 
-The curve uses up to 128 consecutive campaigns with the same pass conditions, training goal and episode count. The stage can change between campaigns. The table keeps each campaign's own conditions. An evaluation run with **Evaluate now** is shown separately.
+The curve uses up to 128 consecutive campaigns with the same pass conditions, training goal and episode count. The stage can change between campaigns. **Every evaluation** opens the table, which keeps each campaign's own conditions. An evaluation run with **Evaluate now** is shown apart, as **Last evaluation**.
 
 ## Existing projects
 

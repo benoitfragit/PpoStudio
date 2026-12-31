@@ -224,7 +224,8 @@ void RepairedFileIsReadAgain(std::filesystem::path const& into)
         std::string page;
         Frame(window);
         Frame(window, &page);
-        Check(page.find("reach_smoke") != std::string::npos, "the tests are on their page again: " + page);
+        Check(page.find("smoke") != std::string::npos && window.Evaluation()->SelectedSuite() == "reach_smoke",
+            "the tests are on their page again: " + page);
     }
 }
 

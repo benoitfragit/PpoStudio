@@ -155,6 +155,28 @@ auto ExportFormats(studio::StudioApp& app)
     return app.Project()->Evaluation()->LastHotspots();
 }
 
+/** @brief Opens the menu of the rare actions. @return Where it offers the import, its first line. */
+ImVec2 ImportItem(studio::StudioApp& app)
+{
+    Click(app, app.Project()->Evaluation()->LastHotspots().more);
+    std::string text;
+    Frame(app, &text);
+    auto const& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    Check(text.find("Import ONNX") != std::string::npos && popups.Size == 1, "the menu of the page offers the import");
+    if (popups.empty()) return ImVec2(-1.F, -1.F);
+    ImGuiWindow* const menu = popups.back().Window;
+    return ImVec2(menu->Rect().GetCenter().x, menu->Pos.y + menu->WindowPadding.y + ImGui::GetTextLineHeight() * 0.5F);
+}
+
+/** @brief The part of a dialog that holds its fields: its buttons are under it. */
+ImGuiWindow* FieldsOf(ImGuiWindow const* dialog)
+{
+    for (ImGuiWindow* const child : dialog->DC.ChildWindows)
+        if (std::string(child->Name).find("/fields_") != std::string::npos) return child;
+    Check(false, "the dialog has fields");
+    return const_cast<ImGuiWindow*>(dialog);
+}
+
 void OpenExport(studio::StudioApp& app)
 {
     if (!app.Project() || !app.Project()->Evaluation()) return;
@@ -188,7 +210,7 @@ void OpenExport(studio::StudioApp& app)
             for (char const* const inside : {"##destination", "##source"})
             {
                 if (!dialog || (std::string(inside) == "##source" && std::string(title) == "Import ONNX")) continue;
-                ImGui::ActivateItemByID(const_cast<ImGuiWindow*>(dialog)->GetID(inside));
+                ImGui::ActivateItemByID(FieldsOf(dialog)->GetID(inside));
                 Frame(app);
                 Frame(app);
                 bool const entered = io.WantTextInput || ImGui::GetCurrentContext()->OpenPopupStack.Size > 1;
@@ -201,7 +223,7 @@ void OpenExport(studio::StudioApp& app)
         };
         checkDialog(ExportFormats(app).exportC99, "Export C99");
         checkDialog(ExportFormats(app).exportOnnx, "Export ONNX");
-        checkDialog(app.Project()->Evaluation()->LastHotspots().importOnnx, "Import ONNX");
+        checkDialog(ImportItem(app), "Import ONNX");
     }
     style.FontScaleDpi = original;
 }
@@ -245,7 +267,7 @@ void NothingToExport(fs::path const& folder)
         ImGuiWindow* const dialog = ImGui::FindWindowByName("Export C99");
         if (chooseBest)
         {
-            press(dialog->GetID("##source"));
+            press(FieldsOf(dialog)->GetID("##source"));
             // Dear ImGui knows a choice by its rank, then by its name.
             ImGuiWindow* const list = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
             press(ImHashStr("BEST", 0, list->GetID(1)));
@@ -256,7 +278,7 @@ void NothingToExport(fs::path const& folder)
         ImGuiID const button = dialog->GetID("Check compatibility");
         for (float y = dialog->Pos.y; y < dialog->Pos.y + dialog->Size.y; y += 6.F)
         {
-            io.AddMousePosEvent(dialog->WorkRect.Min.x + 8.F, y);
+            io.AddMousePosEvent(dialog->WorkRect.Max.x - 20.F, y);
             frame();
             if (ImGui::GetCurrentContext()->HoveredId == button) break;
         }
@@ -506,9 +528,17 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
         auto* dialog = ImGui::FindWindowByName(title);
         if (!dialog || !dialog->Active) return false;
         auto const activate = [&](char const* label) {
-            ImGui::ActivateItemByID(dialog->GetID(label));
+            bool const field = label[0] == '#' || std::string(label) == "Use last export";
+            ImGui::ActivateItemByID((field ? FieldsOf(dialog) : dialog)->GetID(label));
             Frame(app);
         };
+        std::string text;
+        Frame(app, &text);
+        ImVec2 const place = dialog->Pos;
+        ImVec2 const size = dialog->Size;
+        Check(text.find("[ Check compatibility ]") != std::string::npos && text.find("Save file") == std::string::npos
+                && text.find("Open folder") == std::string::npos,
+            std::string(title) + " first offers the check only: " + text);
         if (input)
         {
             activate("##onnx");
@@ -531,6 +561,12 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
         }
         if (!fs::is_regular_file(output)) return false;
         Frame(app);
+        Frame(app, &text);
+        Check(text.find("Saved the ") != std::string::npos && text.find("[ Open folder ]") != std::string::npos
+                && text.find("Check compatibility") == std::string::npos && text.find("Save file") == std::string::npos,
+            std::string(title) + " says that it is saved, and offers what comes next: " + text);
+        Check(dialog->Pos.y == place.y && dialog->Size.y == size.y, std::string(title) + " keeps its place from the check to the save: "
+                + std::to_string(size.y) + " then " + std::to_string(dialog->Size.y));
         if (input)
         {
             Check(app.Project()->Launching().inference.role.empty(), "import alone leaves Play unchanged");
@@ -544,7 +580,7 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
     Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, first),
         "Export ONNX saves the default model");
     auto const policy = project / "import/agent.ppokit";
-    Check(convert(app.Project()->Evaluation()->LastHotspots().importOnnx, "Import ONNX", "missing.onnx", policy),
+    Check(convert(ImportItem(app), "Import ONNX", "missing.onnx", policy),
         "Use last export replaces the typed path with the saved model and imports it");
     auto const& settings = app.Project()->Launching();
     auto const args = settings.Arguments(schema::ProjectCommand::Inference, {"play"});

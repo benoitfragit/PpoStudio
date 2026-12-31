@@ -46,6 +46,10 @@ add_library(ppokit_studio_view STATIC
     views/stage_check_view.cpp
     views/stage_list.cpp
     views/evaluation_view.cpp
+    views/evaluation_results.cpp
+    views/evaluation_text.cpp
+    views/suite_settings.cpp
+    views/export_menu.cpp
     views/export_panel.cpp
     views/time_machine_view.cpp
     views/input_shift_panel.cpp

@@ -9,7 +9,7 @@
 2. Select **Check compatibility**. Studio runs the same command as the terminal on the saved files.
    **Cancel** or Escape discards the temporary result. **Save file** publishes the checked model.
    **Copy file path** and **Open folder** help you find it. The default is `export/agent.onnx`.
-3. To bring it back, choose **Evaluation → Import ONNX** and **Use last export** in the same window.
+3. To bring it back, choose **Import ONNX** behind **...** in **Evaluation**, then **Use last export** in the same window.
    For another file, enter the path relative to the project or paste an
    absolute path. Windows also has a file picker. Choose **Check compatibility**, review the message, then
    **Save file**. The default is `import/agent.ppokit`.
