@@ -128,10 +128,8 @@ private:
     void DrawHeader();
     /** @brief The warnings on the values, or one line saying they work together. */
     void DrawVerdict();
-    /** @brief State of the file for a header: a new file, unsaved changes, or the last save. */
+    /** @brief For a header: why the page is read-only, a new file, unsaved changes, or the last save. */
     std::string HeaderNote() const;
-    /** @brief Under a header: the refusal of the last Save, and why the page is read-only. */
-    void DrawHeaderState();
     /** @brief One setting: its name and explanation, its value, then "default" or the default with Reset. */
     void DrawRow(core::PpoParameter parameter);
     /** @brief Whether the training uses this setting as the others stand: only such a row is drawn. */

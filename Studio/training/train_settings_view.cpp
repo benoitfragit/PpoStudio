@@ -316,6 +316,10 @@ void TrainSettingsView::SetTask(schema::TaskSchema const& task)
 
 std::string TrainSettingsView::HeaderNote() const
 {
+    if (!editingAllowed_)
+    {
+        return "Read-only while a process is running.";
+    }
     if (!std::filesystem::exists(path_))
     {
         return "New file: Save creates it.";
@@ -325,18 +329,6 @@ std::string TrainSettingsView::HeaderNote() const
         return "Unsaved changes";
     }
     return statusIsError_ ? std::string() : status_;
-}
-
-void TrainSettingsView::DrawHeaderState()
-{
-    if (statusIsError_)
-    {
-        StatusLine(editor::Health::Watch, status_.c_str());
-    }
-    if (!editingAllowed_)
-    {
-        MutedWrapped("Read-only while a process is running.");
-    }
 }
 
 void TrainSettingsView::DrawHeader()
@@ -365,7 +357,10 @@ void TrainSettingsView::DrawHeader()
     {
         Save();
     }
-    DrawHeaderState();
+    if (statusIsError_)
+    {
+        StatusLine(editor::Health::Watch, status_.c_str());
+    }
 }
 
 void TrainSettingsView::DrawVerdict()

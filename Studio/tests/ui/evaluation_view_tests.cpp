@@ -290,6 +290,20 @@ void NotPlayedYet(fs::path const& root)
         "before any training, it cannot: " + never);
 }
 
+/** @brief A run that starts or ends says that the page is read only without moving what is under its title. */
+void StaysInPlaceWhenLocked(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    Check(view.Save(), "the suite is saved: " + view.Status());
+    Frame(view, nullptr);
+    float const before = view.LastHotspots().results.y;
+    view.SetEditingAllowed(false);
+    auto const locked = Frame(view, nullptr);
+    Check(Has(locked, "Read-only while a process is running.") && view.LastHotspots().results.y == before,
+        "the page stays in place: " + std::to_string(before) + " then " + std::to_string(view.LastHotspots().results.y));
+}
+
 /** @brief Exercise a real ImPlot context as well as the ImGui-only frames in Run. */
 void TrainingResults(fs::path const& root)
 {
@@ -818,6 +832,7 @@ int Run()
     OneConditionPerMetric(root / "one_condition");
     TrainingResults(root / "training_results");
     SavedFromTheKeyboard(root / "keyboard");
+    StaysInPlaceWhenLocked(root / "locked");
     NotPlayedYet(root / "not_played");
     fs::remove_all(root, ignored);
     ImGui::DestroyContext();

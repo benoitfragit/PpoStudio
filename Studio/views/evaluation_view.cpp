@@ -480,7 +480,11 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
 {
     std::string note;
     bool const dirty = document_.Dirty();
-    if (dirty)
+    if (!editingAllowed_)
+    {
+        note = "Read-only while a process is running.";
+    }
+    else if (dirty)
     {
         note = "Unsaved changes";
     }
@@ -515,10 +519,6 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
     if (statusIsError_ && !status_.empty())
     {
         StatusLine(editor::Health::Watch, "The suites were not saved.", status_.c_str());
-    }
-    if (!editingAllowed_)
-    {
-        MutedWrapped("Read-only while a process is running.");
     }
     return action == std::optional<std::size_t>(0);
 }

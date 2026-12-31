@@ -206,6 +206,26 @@ void SavedWhileTyping(std::filesystem::path const& folder)
     Frame(view);
 }
 
+/** @brief A run that starts or ends says that the page is read only without moving the settings. */
+void StaysInPlaceWhenLocked(std::filesystem::path const& folder)
+{
+    std::filesystem::path const path = folder / "locked.json";
+    WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 } })");
+    ppokit::studio::TrainSettingsView view(path);
+    auto const height = [&view] {
+        Frame(view);
+        Frame(view);
+        ImGuiWindow const* const window = ImGui::FindWindowByName("settings");
+        return window->DC.CursorMaxPos.y + window->Scroll.y;
+    };
+    float const before = height();
+    view.SetEditingAllowed(false);
+    std::string text;
+    Frame(view, &text);
+    Check(text.find("Read-only while a process is running.") != std::string::npos && height() == before,
+        "the page stays in place: " + std::to_string(before) + " then " + std::to_string(height()));
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -230,6 +250,7 @@ int Run()
 
     NumbersTyped();
     SavedWhileTyping(folder);
+    StaysInPlaceWhenLocked(folder);
     {
         ppokit::studio::TrainSettingsView view(path);
         Frame(view);
