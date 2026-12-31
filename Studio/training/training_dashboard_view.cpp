@@ -861,7 +861,7 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
         }
         PopMonoFont();
         char help[160];
-        std::snprintf(help, sizeof(help), "Drag, or double-click to type. Sent only when you press Apply.\n"
+        std::snprintf(help, sizeof(help), "Drag, or click to type. Sent only when you press Apply.\n"
                                           "In force: %g (at start: %g)", weights_.Current(channel), entry.weight);
         ItemTooltip(help);
         if (weights_.Edited(channel))

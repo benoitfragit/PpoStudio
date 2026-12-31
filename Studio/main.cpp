@@ -86,6 +86,8 @@ void OpenWindow()
     rlImGuiBeginInitImGui();
     // The windows of Studio have no place to remember: no imgui.ini in the folder it was started from.
     ImGui::GetIO().IniFilename = nullptr;
+    // One click types in any number, also in one that can be dragged.
+    ImGui::GetIO().ConfigDragClickToInputText = true;
     ppokit::studio::LoadStudioFonts(GetWindowScaleDPI().y);
     rlImGuiEndInitImGui();
     ImNodes::CreateContext();
