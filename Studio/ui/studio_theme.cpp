@@ -34,6 +34,14 @@ constexpr float MaximumDisplayScale = 3.F;
 constexpr float HeadingScale = 1.12F;
 /** @brief Tooltips wrap after this many font sizes. */
 constexpr float TooltipWidthInFonts = 32.F;
+/** @brief Distance from the pointer to a tooltip, in font sizes. */
+constexpr float TooltipGapInFonts = 1.5F;
+
+/** @brief Width of the right side of the window that the game covers, and the frame that said so last (LeaveRightSide). */
+float rightSide = 0.F;
+int rightSideFrame = -2;
+/** @brief Frame of the last tooltip that was moved: a second text for the same item goes under the first one. */
+int movedTooltipFrame = -1;
 /** @brief Diameter of the "?" of an explanation, in font sizes. */
 constexpr float HelpMarkInEms = 1.F;
 /** @brief Size of its question mark, as a share of body text. */
@@ -341,6 +349,36 @@ bool AccentButton(char const* label)
     return pressed;
 }
 
+void LeaveRightSide(float width)
+{
+    rightSide = width;
+    rightSideFrame = ImGui::GetFrameCount();
+}
+
+float RightSideTaken()
+{
+    // A page that is no longer drawn has nothing on its right any more.
+    return ImGui::GetFrameCount() - rightSideFrame <= 1 ? rightSide : 0.F;
+}
+
+/** @brief Moves the next tooltip to the left, when a part of it would be under the game. */
+static void KeepTooltipInSight(char const* text)
+{
+    float const taken = RightSideTaken();
+    if (taken <= 0.F || movedTooltipFrame == ImGui::GetFrameCount()) return;
+    ImGuiViewport const& viewport = *ImGui::GetMainViewport();
+    ImVec2 const pointer = ImGui::GetMousePos();
+    ImVec2 const padding = ImGui::GetStyle().WindowPadding;
+    ImVec2 const lines = ImGui::CalcTextSize(text, nullptr, false, ImGui::GetFontSize() * TooltipWidthInFonts);
+    float const gap = ImGui::GetFontSize() * TooltipGapInFonts;
+    float const width = lines.x + 2.F * padding.x;
+    float const end = viewport.WorkPos.x + viewport.WorkSize.x - taken;
+    if (pointer.x >= end || pointer.x + gap + width <= end) return;
+    float const lowest = viewport.WorkPos.y + viewport.WorkSize.y - lines.y - 2.F * padding.y;
+    ImGui::SetNextWindowPos(ImVec2(std::max(viewport.WorkPos.x, end - width), std::min(pointer.y + gap, lowest)));
+    movedTooltipFrame = ImGui::GetFrameCount();
+}
+
 void ItemTooltip(char const* text, ImGuiHoveredFlags hoverFlags)
 {
     if (text == nullptr || text[0] == '\0'
@@ -348,6 +386,7 @@ void ItemTooltip(char const* text, ImGuiHoveredFlags hoverFlags)
     {
         return;
     }
+    KeepTooltipInSight(text);
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * TooltipWidthInFonts);
     ImGui::TextUnformatted(text);

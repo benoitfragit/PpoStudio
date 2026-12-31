@@ -1,15 +1,23 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+/**
+ * @file
+ * @brief Drawing and checks of the dialog of an entry of the task.
+ */
 #include "task_dialog.hpp"
 
+#include "form_panel.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
+
+#include "ppokit/editor/number_text.hpp"
 
 #include <imgui.h>
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <iterator>
 #include <set>
 #include <utility>
 
@@ -19,6 +27,23 @@ namespace {
 using editor::TaskSection;
 using schema::ActionHead;
 
+/** @brief Width of the names of the fields, and of a number, in font sizes. */
+constexpr float LabelInEms = 9.F;
+constexpr float NumberInEms = 6.F;
+
+/** @brief A kind of action, in the words of the guide of a new project. */
+struct Kind final
+{
+    ActionHead head;
+    char const* label;
+    char const* help;
+};
+constexpr Kind Kinds[] = {
+    {ActionHead::Gaussian, "Amount", "Any number between two limits: a steering wheel, a throttle."},
+    {ActionHead::Bernoulli, "On or off", "A button that is pressed or not."},
+    {ActionHead::Categorical, "Choice", "One option among several: left, stay or right."},
+};
+
 char const* EntryType(TaskSection section)
 {
     if (section == TaskSection::Observation) return "observation";
@@ -26,15 +51,20 @@ char const* EntryType(TaskSection section)
     return "reward";
 }
 
-void Problem(char const* text)
+/** @brief Starts the line of a field: its name, its "?", then the cursor where the field is drawn, as wide as the rest. */
+void FieldLabel(char const* label, char const* help = nullptr)
 {
-    ImGui::PushStyleColor(ImGuiCol_Text, HealthColor(editor::Health::Watch));
-    ImGui::TextWrapped("%s", text);
-    ImGui::PopStyleColor();
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    if (help) HelpMark(help);
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-1.F);
 }
 
 // Let ImGui grow the string, including for a long label already in the file.
-void TextField(char const* id, std::string& value, ImGuiInputTextFlags flags = 0, bool* edited = nullptr)
+void TextField(char const* id, std::string& value, char const* hint = "", ImGuiInputTextFlags flags = 0, bool* edited = nullptr)
 {
     struct Input { std::string& text; bool* edited; };
     Input input{value, edited};
@@ -50,19 +80,18 @@ void TextField(char const* id, std::string& value, ImGuiInputTextFlags flags = 0
     };
     // Retyping the selected "1" can leave the text identical. Track the edit, not just its result.
     if (edited) flags |= ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_EnterReturnsTrue;
-    if (ImGui::InputText(id, value.data(), value.capacity() + 1,
+    if (ImGui::InputTextWithHint(id, hint, value.data(), value.capacity() + 1,
             flags | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_AutoSelectAll, callback, &input) && edited)
         *edited = true;
 }
 
-bool ValidName(std::string const& name)
+/** @brief What is wrong with a name, in the words of the guide; empty for a name the game can use. */
+std::string NameProblem(std::string const& name)
 {
-    if (name.empty()) Problem("Enter a name.");
-    else if ((name.front() >= '0' && name.front() <= '9')
-        || name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos)
-        Problem("Use letters, numbers and underscores. Start with a letter or underscore.");
-    else return true;
-    return false;
+    if (name.empty()) return "Give it a name.";
+    if (name.front() >= '0' && name.front() <= '9') return "Start the name with a letter.";
+    bool const usable = name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == std::string::npos;
+    return usable ? std::string() : "Only letters, digits and _ in a name.";
 }
 
 std::string Decimal(double value)
@@ -72,40 +101,75 @@ std::string Decimal(double value)
     return {buffer, end.ptr};
 }
 
-// Keep incomplete and invalid input on screen. Never commit the last readable prefix.
+/**
+ * @brief A number typed as text: what is incomplete or invalid stays on screen, and its readable prefix is never taken.
+ * @param minimum Least whole number accepted; 0 for any number.
+ * @return What is wrong with it; empty when `value` holds it.
+ */
 template<class Number>
-bool NumberInput(char const* label, std::string& text, Number& value, std::size_t minimum = 0, bool* edited = nullptr)
+std::string NumberInput(char const* id, std::string& text, Number& value, std::size_t minimum = 0, bool* edited = nullptr)
 {
-    ImGui::PushID(label);
-    ImGui::TextUnformatted(label);
-    ImGui::SetNextItemWidth(-1.F);
-    TextField("##number", text, minimum ? ImGuiInputTextFlags_CharsDecimal : ImGuiInputTextFlags_CharsScientific, edited);
-    ImGui::PopID();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * NumberInEms);
+    PushMonoFont();
+    TextField(id, text, "", minimum ? ImGuiInputTextFlags_CharsDecimal : ImGuiInputTextFlags_CharsScientific, edited);
+    PopMonoFont();
     Number parsed{};
     auto const end = text.data() + text.size();
     auto const result = std::from_chars(text.data(), end, parsed);
     if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(static_cast<double>(parsed))
         || (minimum && parsed < static_cast<Number>(minimum)))
-    {
-        if (!minimum) Problem("Enter a number, for example 0.5.");
-        else Problem(minimum == 2 ? "Enter a whole number of 2 or more." : "Enter a whole number of 1 or more.");
-        return false;
-    }
+        return minimum ? "Type a whole number, " + std::to_string(minimum) + " or more." : "Type a number.";
     value = parsed;
-    return true;
+    return {};
+}
+
+/** @brief Keeps the first problem of a form: one is said at a time. */
+void Note(std::string& problem, std::string next)
+{
+    if (problem.empty()) problem = std::move(next);
+}
+
+/** @brief The line under the fields that says what is wrong; its room is there from the start: the buttons never move. */
+void ProblemLine(std::string const& problem)
+{
+    if (problem.empty()) ImGui::Dummy(ImVec2(0.F, ImGui::GetTextLineHeight()));
+    else TrimmedText(problem.c_str(), ImGui::GetContentRegionAvail().x, HealthColor(editor::Health::Watch));
 }
 
 } // namespace
 
-bool TaskActionSelector(schema::ActionHead& head)
+bool TaskActionSelector(schema::ActionHead& head, char const* blocked)
 {
-    constexpr char const* labels[] = {"Continuous", "On/off", "Choice"};
-    constexpr ActionHead heads[] = {ActionHead::Gaussian, ActionHead::Bernoulli, ActionHead::Categorical};
-    int index = head == heads[0] ? 0 : head == heads[1] ? 1 : 2;
-    bool const changed = ImGui::Combo("##kind", &index, labels, 3);
-    if (changed) head = heads[index];
-    ItemTooltip("Continuous gives a number, On/off a switch, and Choice one of several options.");
+    auto const current = std::find_if(std::begin(Kinds), std::end(Kinds), [&head](Kind const& kind) { return kind.head == head; });
+    bool changed = false;
+    if (ImGui::BeginCombo("##kind", current->label))
+    {
+        for (Kind const& kind : Kinds)
+        {
+            if (ImGui::Selectable(kind.label, kind.head == head) && kind.head != head)
+            {
+                head = kind.head;
+                changed = true;
+            }
+            ItemTooltip(kind.help);
+        }
+        ImGui::EndCombo();
+    }
+    ItemTooltip(blocked ? blocked : current->help);
     return changed;
+}
+
+void DrawTaskModelImpact(schema::Project const& project)
+{
+    auto const models = editor::ModelsBoundToTask(project);
+    if (models.empty()) return;
+    std::string files;
+    for (auto const& model : models) files += (files.empty() ? "" : "\n") + model.lexically_relative(project.root).generic_u8string();
+    ImGui::PushStyleColor(ImGuiCol_Text, HealthColor(editor::Health::Watch));
+    ImGui::TextWrapped("%s", models.size() == 1 ? "1 saved model no longer fits. Its file is kept."
+                                                : (std::to_string(models.size()) + " saved models no longer fit. Their files are kept.").c_str());
+    ImGui::PopStyleColor();
+    ItemTooltip(files.c_str());
 }
 
 TaskDialog::TaskDialog(editor::TaskEdit entry, std::string text)
@@ -113,27 +177,45 @@ TaskDialog::TaskDialog(editor::TaskEdit entry, std::string text)
       features_(std::to_string(entry_.features)), choices_(std::to_string(entry_.kind.categories)),
       lower_(Decimal(entry_.lower)), upper_(Decimal(entry_.upper)), weight_(Decimal(entry_.weight))
 {
-    title_ = entry_.remove ? "Delete " : entry_.original.empty() ? "Add " : "Edit ";
-    title_ += EntryType(entry_.section);
     confirming_ = entry_.remove;
     fixedFields_ = !entry_.remove && entry_.section == TaskSection::Observation && !entry_.original.empty()
         && editor::HasPerFieldNormalization(before_, entry_.original);
 }
 
-bool TaskDialog::DrawNames(schema::TaskSchema const& task)
+std::string TaskDialog::Title() const
 {
-    bool const action = entry_.section == TaskSection::Action;
-    bool const newSet = entry_.isSet && entry_.original.empty();
-    if (newSet && !entry_.presenceField)
+    // A reward is asked about by the text its page shows.
+    bool const labelled = entry_.section == TaskSection::Reward && !entry_.label.empty();
+    std::string const title = entry_.remove ? "Delete '" + (labelled ? entry_.label : entry_.original) + "'?"
+        : confirming_                       ? "Save '" + (labelled ? entry_.label : entry_.name) + "'?"
+        : (entry_.original.empty() ? "Add " : "Edit ") + std::string(EntryType(entry_.section));
+    // The same dialog from its fields to its question.
+    return title + "###task-entry";
+}
+
+void TaskDialog::Open(schema::TaskSchema const& task)
+{
+    if (entry_.isSet && !entry_.names.empty() && !entry_.original.empty())
     {
-        auto const present = std::find(entry_.names.begin(), entry_.names.end(), "present");
-        if (present != entry_.names.end())
-            entry_.presenceField = static_cast<std::size_t>(present - entry_.names.begin());
+        for (auto const& group : task.observation.groups)
+            if (group.name == entry_.original) entry_.presenceField = group.maskFeature;
+        originallyUnmasked_ = !entry_.presenceField;
     }
-    ImGui::SeparatorText(action ? "Components" : "Fields");
-    bool valid = true;
+    OpenDialog(Title().c_str());
+}
+
+char const* TaskDialog::KeepsName(std::size_t row) const
+{
+    if (fixedFields_) return "Each value has its own normalization: keep the same number and order.";
+    if (entry_.names.size() == 1) return "The only value: add another one first.";
+    if (entry_.isSet && entry_.presenceField == row) return "It tells which items are present: choose another one first.";
+    return nullptr;
+}
+
+std::string TaskDialog::DrawNames(schema::TaskSchema const& task)
+{
     std::set<std::string> used;
-    if (action)
+    if (entry_.section == TaskSection::Action)
     {
         for (auto const& group : task.actions)
             if (group.name != entry_.original) used.insert(group.componentNames.begin(), group.componentNames.end());
@@ -143,216 +225,167 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
         for (auto const& group : task.observation.groups)
             if (!group.isSet && group.name != entry_.original) used.insert(group.featureNames.begin(), group.featureNames.end());
     }
-    for (std::size_t i = 0; i < entry_.names.size(); ++i)
+    std::string problem;
+    std::optional<std::size_t> removed;
+    for (std::size_t row = 0; row < entry_.names.size(); ++row)
     {
-        auto& name = entry_.names[i];
-        ImGui::PushID(static_cast<int>(i));
-        float const deleteWidth = ImGui::CalcTextSize("Delete").x + 2.F * ImGui::GetStyle().FramePadding.x;
-        ImGui::SetNextItemWidth(-deleteWidth - ImGui::GetStyle().ItemSpacing.x);
-        if (focusNew_ && i + 1 == entry_.names.size())
-        {
-            ImGui::SetKeyboardFocusHere();
-            focusNew_ = false;
-        }
+        std::string& name = entry_.names[row];
+        FieldLabel(row == 0 ? "Values" : "", row == 0 ? "One name per number, in the order the game gives them." : nullptr);
+        ImGui::PushID(static_cast<int>(row));
+        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x);
+        if (focusNew_ && row + 1 == entry_.names.size()) ImGui::SetKeyboardFocusHere();
         TextField("##name", name);
-        ImGui::SameLine();
-        bool const last = entry_.names.size() == 1;
-        bool const presence = entry_.isSet && entry_.presenceField == i;
-        ImGui::BeginDisabled(fixedFields_ || last || presence);
-        if (ImGui::Button("Delete")) removing_ = i;
-        ImGui::EndDisabled();
-        if (fixedFields_) ItemTooltip("Keep these fields for per-field normalization.", ImGuiHoveredFlags_AllowWhenDisabled);
-        else if (last) ItemTooltip("Keep at least one entry. Add another first.", ImGuiHoveredFlags_AllowWhenDisabled);
-        else if (presence) ItemTooltip("Choose another presence field first.", ImGuiHoveredFlags_AllowWhenDisabled);
-        if (!ValidName(name)) valid = false;
-        else if (!used.insert(name).second)
-        {
-            Problem("This name is already used. Choose another name.");
-            valid = false;
-        }
-        bool erase = false;
-        if (removing_ == i && presence) removing_.reset();
-        if (removing_ == i)
-        {
-            ImGui::TextWrapped("Remove '%s'? This %s will have one fewer %s.", name.c_str(),
-                action ? "action" : "observation", action ? "component" : "field");
-            if (ImGui::Button("Cancel")) removing_.reset();
-            ImGui::SameLine();
-            erase = ImGui::Button("Remove");
-        }
+        ImGui::SameLine(0.F, ImGui::GetStyle().ItemInnerSpacing.x);
+        char const* const kept = KeepsName(row);
+        if (IconButton("remove", StudioIcon::Remove, kept ? kept : "Remove", kept == nullptr)) removed = row;
         ImGui::PopID();
-        if (erase)
-        {
-            entry_.RemoveName(i);
-            removing_.reset();
-            break;
-        }
+        std::string wrong = NameProblem(name);
+        if (wrong.empty() && !used.insert(name).second) wrong = "'" + name + "' is there twice.";
+        Note(problem, std::move(wrong));
     }
-    ImGui::BeginDisabled(fixedFields_);
-    if (ImGui::Button(action ? "+ Add component" : "+ Add field"))
+    focusNew_ = false;
+    FieldLabel("");
+    if (IconLabelButton("Add a value", StudioIcon::New, fixedFields_ ? KeepsName(0) : nullptr, !fixedFields_))
     {
         entry_.names.push_back(editor::UnusedTaskField(task, entry_));
         focusNew_ = true;
-        removing_.reset();
     }
-    ImGui::EndDisabled();
-    if (fixedFields_) ImGui::TextWrapped("Each field has its own normalization settings. Keep the same number and order.");
-    if (entry_.isSet)
-    {
-        ImGui::TextUnformatted("Presence field");
-        HelpMark("Choose the value that tells the agent whether an item exists. Use 1 for present and 0 for absent.");
-        ImGui::SetNextItemWidth(-1.F);
-        auto const selected = entry_.presenceField;
-        char const* preview = selected ? entry_.names[*selected].c_str()
-            : newSet ? "Choose a field" : "No presence field";
-        if (ImGui::BeginCombo("##presence", preview))
-        {
-            if (originallyUnmasked_ && ImGui::Selectable("No presence field", !selected))
-                entry_.presenceField.reset();
-            for (std::size_t i = 0; i < entry_.names.size(); ++i)
-            {
-                ImGui::PushID(static_cast<int>(i));
-                if (ImGui::Selectable(entry_.names[i].c_str(), i == selected))
-                {
-                    entry_.presenceField = i;
-                    removing_.reset();
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-        if (newSet && !entry_.presenceField)
-        {
-            Problem("Choose the field that is 1 when an item is present and 0 when absent.");
-            valid = false;
-        }
-    }
-    return valid && !removing_;
+    if (removed) entry_.RemoveName(*removed);
+    return problem;
 }
 
-bool TaskDialog::DrawFields(schema::TaskSchema const& task)
+std::string TaskDialog::DrawPresence()
 {
-    bool const reward = entry_.section == TaskSection::Reward;
-    ImGui::TextUnformatted(reward ? "Project ID" : "Group name");
-    HelpMark(reward ? "The name the game uses for this reward. Use Display name for the text shown in Studio."
-                    : "The name the project uses. Try position or steering. Use underscores instead of spaces.");
-    ImGui::SetNextItemWidth(-1.F);
-    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    TextField("##group", entry_.name);
-    bool valid = ValidName(entry_.name);
+    bool const newSet = entry_.original.empty();
+    if (newSet && !entry_.presenceField)
+    {
+        auto const present = std::find(entry_.names.begin(), entry_.names.end(), "present");
+        if (present != entry_.names.end()) entry_.presenceField = static_cast<std::size_t>(present - entry_.names.begin());
+    }
+    auto const selected = entry_.presenceField;
+    FieldLabel("Present when", "The value that is 1 when an item is there and 0 when it is not.");
+    if (ImGui::BeginCombo("##presence", selected ? entry_.names[*selected].c_str() : newSet ? "Choose a value" : "Always there"))
+    {
+        if (originallyUnmasked_ && ImGui::Selectable("Always there", !selected)) entry_.presenceField.reset();
+        for (std::size_t row = 0; row < entry_.names.size(); ++row)
+        {
+            ImGui::PushID(static_cast<int>(row));
+            if (ImGui::Selectable(entry_.names[row].c_str(), row == selected)) entry_.presenceField = row;
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    return newSet && !entry_.presenceField ? "Choose the value that is 1 when an item is there." : std::string();
+}
+
+std::string TaskDialog::DrawName(schema::TaskSchema const& task)
+{
+    FieldLabel("Name", entry_.section == TaskSection::Reward ? "The name the game uses for this reward."
+                                                             : "The name the game uses, such as position or steering.");
+    if (std::exchange(focusFirst_, false)) ImGui::SetKeyboardFocusHere();
+    TextField("##name", entry_.name);
     auto const exists = [&](auto const& rows) {
         return std::any_of(rows.begin(), rows.end(), [&](auto const& row) { return row.name == entry_.name; });
     };
-    if (entry_.original != entry_.name && (reward ? exists(task.rewards) :
-            entry_.section == TaskSection::Observation ? exists(task.observation.groups) : exists(task.actions)))
+    bool const taken = entry_.original != entry_.name
+        && (entry_.section == TaskSection::Reward ? exists(task.rewards)
+                : entry_.section == TaskSection::Observation ? exists(task.observation.groups) : exists(task.actions));
+    return taken ? "This name is already used." : NameProblem(entry_.name);
+}
+
+std::string TaskDialog::DrawReward()
+{
+    FieldLabel("Shown as", "The text of this reward in the Studio.");
+    TextField("##label", entry_.label, entry_.name.c_str());
+    FieldLabel("Weight", "Multiplies the points the game gives. A negative number takes points away.");
+    return NumberInput("##weight", weight_, entry_.weight, 0, &entry_.weightEdited);
+}
+
+std::string TaskDialog::DrawAction()
+{
+    std::string problem;
+    FieldLabel("Kind");
+    TaskActionSelector(entry_.kind.head);
+    if (entry_.kind.head == ActionHead::Gaussian)
     {
-        Problem("This name is already used. Choose another name.");
-        valid = false;
+        FieldLabel("Limits");
+        Note(problem, NumberInput("##lower", lower_, entry_.lower));
+        ImGui::SameLine();
+        FaintLine("to");
+        ImGui::SameLine();
+        Note(problem, NumberInput("##upper", upper_, entry_.upper));
+        if (entry_.lower >= entry_.upper) Note(problem, "Set the second limit above the first.");
     }
-    if (reward)
+    if (entry_.kind.head == ActionHead::Categorical)
     {
-        ImGui::TextUnformatted("Display name");
-        ImGui::SetNextItemWidth(-1.F);
-        TextField("##label", entry_.label);
-        if (entry_.label.empty())
-        {
-            Problem("Enter a display name.");
-            valid = false;
-        }
-        valid = NumberInput("Weight", weight_, entry_.weight, 0, &entry_.weightEdited) && valid;
-        return valid;
+        FieldLabel("Choices");
+        Note(problem, NumberInput("##choices", choices_, entry_.kind.categories, 2));
     }
-    if (entry_.section == TaskSection::Action)
+    return problem;
+}
+
+std::string TaskDialog::DrawObservation()
+{
+    std::string problem;
+    if (entry_.original.empty())
     {
-        ImGui::TextUnformatted("Type");
-        HelpMark("Continuous (Gaussian) for steering, On/off (Bernoulli) for a switch, "
-                 "Choice (Categorical) for a direction.");
-        ImGui::SetNextItemWidth(-1.F);
-        TaskActionSelector(entry_.kind.head);
-        if (entry_.kind.head == ActionHead::Gaussian)
-        {
-            bool const low = NumberInput("Minimum", lower_, entry_.lower);
-            bool const high = NumberInput("Maximum", upper_, entry_.upper);
-            if (low && high && entry_.lower >= entry_.upper) Problem("Set the maximum above the minimum.");
-            valid = valid && low && high && entry_.lower < entry_.upper;
-        }
-        if (entry_.kind.head == ActionHead::Categorical)
-            valid = NumberInput("Choices per component", choices_, entry_.kind.categories, 2) && valid;
+        FieldLabel("Several items", "A set such as the players nearby: the values are those of one of them.");
+        if (ImGui::Checkbox("##several", &entry_.isSet)) entry_.presenceField.reset();
+        FieldLabel("Named values", "Without names, only the number of values is given.");
+        bool named = !entry_.names.empty();
+        if (ImGui::Checkbox("##named", &named)) entry_.names.swap(hiddenNames_);
     }
+    if (entry_.isSet)
+    {
+        FieldLabel("Items at most");
+        Note(problem, NumberInput("##capacity", capacity_, entry_.capacity, 1));
+    }
+    if (!entry_.names.empty()) return problem;
+    bool const newSet = entry_.isSet && entry_.original.empty();
+    FieldLabel(entry_.isSet ? "Values per item" : "Values", fixedFields_ ? "Each value has its own normalization: keep this number."
+            : newSet ? "The last one tells whether the item is there: 1, or 0 when it is not." : nullptr);
+    ImGui::BeginDisabled(fixedFields_);
+    Note(problem, NumberInput("##features", features_, entry_.features, 1));
+    ImGui::EndDisabled();
+    return problem;
+}
+
+std::string TaskDialog::DrawFields(schema::TaskSchema const& task)
+{
+    if (!ImGui::BeginTable("entry", 2)) return {};
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * LabelInEms);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    std::string problem = DrawName(task);
+    if (entry_.section == TaskSection::Reward) Note(problem, DrawReward());
     else
     {
-        if (entry_.original.empty())
-        {
-            if (ImGui::Checkbox("Repeat for multiple items", &entry_.isSet))
-            {
-                entry_.presenceField.reset();
-                removing_.reset();
-            }
-            HelpMark("A set of items such as nearby players. Give the maximum number and the fields for one player.");
-            bool named = !entry_.names.empty();
-            if (ImGui::Checkbox("Name each field", &named))
-            {
-                entry_.names.swap(hiddenNames_);
-                removing_.reset();
-            }
-            HelpMark("Turn this off to enter just the number of values.");
-        }
-        if (entry_.isSet) valid = NumberInput("Maximum items", capacity_, entry_.capacity, 1) && valid;
-        if (entry_.names.empty())
-        {
-            if (entry_.isSet && entry_.original.empty())
-                ImGui::TextWrapped("Include a final value for presence (1 for present, 0 for absent).");
-            ImGui::BeginDisabled(fixedFields_);
-            bool const sizeValid = NumberInput(entry_.isSet ? "Values per item" : "Number of values", features_, entry_.features, 1);
-            ImGui::EndDisabled();
-            if (fixedFields_) ImGui::TextWrapped("Keep this size. Each value has its own normalization settings.");
-            return sizeValid && valid;
-        }
+        Note(problem, entry_.section == TaskSection::Action ? DrawAction() : DrawObservation());
+        if (!entry_.names.empty()) Note(problem, DrawNames(task));
+        if (entry_.isSet && !entry_.names.empty()) Note(problem, DrawPresence());
     }
-    return DrawNames(task) && valid;
+    ImGui::EndTable();
+    return problem;
 }
 
 void TaskDialog::DrawConfirmation(schema::Project const& project) const
 {
+    std::string text;
     if (entry_.remove)
-    {
-        char const* consequence = entry_.section == TaskSection::Observation ? "The agent loses these inputs."
-            : entry_.section == TaskSection::Action ? "The agent loses these controls." : "It will no longer count toward the score.";
-        ImGui::TextWrapped("Delete %s '%s'? %s", EntryType(entry_.section), entry_.original.c_str(), consequence);
-    }
-    else
-    {
-        ImGui::TextWrapped("Save %s '%s'?", EntryType(entry_.section), entry_.name.c_str());
-    }
-    ImGui::SeparatorText("What this changes");
-    ImGui::TextWrapped("Only the task definition changes. Update the game to match it.");
-    if (editor::TaskUsesCppLayout(project))
-        ImGui::TextWrapped("Rebuild the environment library before running the project.");
-    if (entry_.section == TaskSection::Observation)
-        ImGui::TextWrapped("Check the matching input in Network.");
+        text = entry_.section == TaskSection::Observation ? "The agent no longer sees it. "
+            : entry_.section == TaskSection::Action ? "The agent no longer controls it. " : "It no longer earns points. ";
+    text += entry_.section == TaskSection::Reward ? "Change the game to match." : "Change the game and the network to match.";
+    ImGui::TextWrapped("%s", text.c_str());
     if (entry_.section == TaskSection::Action && !entry_.remove)
-    {
-        ImGui::TextUnformatted("Check the matching output in Network.");
-        HelpMark(("This type uses a " + std::string(schema::ActionHeadName(entry_.kind.head)) + "_head block.").c_str());
-    }
+        HelpMark(("In the network, this kind uses a " + std::string(schema::ActionHeadName(entry_.kind.head)) + "_head block.").c_str());
     DrawTaskModelImpact(project);
-}
-
-void DrawTaskModelImpact(schema::Project const& project)
-{
-    auto const models = editor::ModelsBoundToTask(project);
-    if (!models.empty())
-    {
-        Problem("These saved models will no longer fit. The files will be kept.");
-        for (auto const& model : models)
-            ImGui::TextWrapped("%s", model.lexically_relative(project.root).generic_u8string().c_str());
-    }
 }
 
 TaskDialog::Result TaskDialog::Apply(schema::Project const& project, editor::FileTexts const& projectOnDisk)
 {
     try
     {
+        // A reward without a text of its own is shown by its name.
+        if (entry_.section == TaskSection::Reward && entry_.label.empty()) entry_.label = entry_.name;
         if (!confirming_)
         {
             if (editor::WithTaskEdit(before_, entry_, editor::TaskUsesCppLayout(project)) == before_)
@@ -379,56 +412,32 @@ TaskDialog::Result TaskDialog::Apply(schema::Project const& project, editor::Fil
 TaskDialog::Result TaskDialog::Draw(schema::Project const& project, schema::TaskSchema const& task,
     editor::FileTexts const& projectOnDisk, char const* blocked)
 {
-    if (std::exchange(opening_, false))
-    {
-        if (entry_.isSet && !entry_.names.empty() && !entry_.original.empty())
-        {
-            for (auto const& group : task.observation.groups)
-                if (group.name == entry_.original) entry_.presenceField = group.maskFeature;
-            originallyUnmasked_ = !entry_.presenceField;
-        }
-        ImGui::OpenPopup(title_.c_str());
-    }
-    ImGuiViewport const& viewport = *ImGui::GetMainViewport();
-    float const width = std::min(29.F * ImGui::GetFontSize(), viewport.WorkSize.x * 0.94F);
-    ImGui::SetNextWindowSizeConstraints({width, 0.F}, {width, viewport.WorkSize.y * 0.96F});
-    ImGui::SetNextWindowSize({width, 0.F});
-    ImGui::SetNextWindowPos(viewport.GetCenter(), ImGuiCond_Always, {0.5F, 0.5F});
-    if (!ImGui::BeginPopupModal(title_.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize))
-        return Result::Cancelled;
-
-    ImGui::SetNextWindowSizeConstraints({0.F, 0.F}, {width, viewport.WorkSize.y * 0.65F});
-    ImGui::BeginChild(confirming_ ? "confirm" : "fields", {0.F, 0.F}, ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened);
-    bool valid = true;
+    if (std::exchange(opening_, false)) Open(task);
+    if (!BeginDialog(Title().c_str())) return Result::Cancelled;
+    std::string problem;
     if (confirming_) DrawConfirmation(project);
     else
     {
         ImGui::BeginGroup();
-        valid = DrawFields(task);
+        problem = DrawFields(task);
         ImGui::EndGroup();
-        if (ImGui::IsItemEdited()) error_.clear();
+        if (ImGui::IsItemEdited())
+        {
+            error_.clear();
+            touched_ = true;
+        }
     }
-    ImGui::EndChild();
-    if (blocked) Problem(blocked);
-    else if (!error_.empty()) Problem(error_.c_str());
-    ImGui::Separator();
-    Result result = Result::Editing;
-    ImGui::BeginDisabled(!valid || blocked);
-    if (AccentButton(entry_.remove ? "Delete" : confirming_ ? "Confirm" : "Save"))
-        result = Apply(project, projectOnDisk);
-    ImGui::EndDisabled();
-    if (confirming_ && !entry_.remove)
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Back")) confirming_ = false;
-    }
-    ImGui::SameLine();
-    // ImGui closes the open type list before drawing its parent on the Escape frame.
-    bool const close = !selectorOpen_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-    selectorOpen_ = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    if (ImGui::Button("Cancel") || close) result = Result::Cancelled;
-    if (result != Result::Editing) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
+    std::string const refused = blocked ? blocked : !error_.empty() ? error_ : problem;
+    // Nothing typed yet is not a mistake: the button alone says what is missing.
+    ProblemLine(blocked || !error_.empty() || touched_ ? refused : std::string());
+    FormAccept const accept{entry_.remove ? "Delete" : "Save", entry_.remove ? StudioIcon::Remove : StudioIcon::Save,
+        blocked || !problem.empty() ? refused.c_str() : nullptr, blocked == nullptr && problem.empty()};
+    FormAnswer const answer = FormButtons(accept, {confirming_ && !entry_.remove ? "Back" : nullptr, "Back to the fields."});
+    Result result = answer == FormAnswer::Cancel ? Result::Cancelled : Result::Editing;
+    if (answer == FormAnswer::Accept) result = Apply(project, projectOnDisk);
+    if (answer == FormAnswer::Other) confirming_ = false;
+    if (result != Result::Editing) CloseDialog();
+    EndDialog();
     return result;
 }
 

@@ -90,9 +90,11 @@ void OpenDialog(char const* title)
 bool BeginDialog(char const* title, float widthInEms)
 {
     ImGuiViewport const& viewport = *ImGui::GetMainViewport();
-    ImVec2 const most(viewport.WorkSize.x * DialogShareOfWindow, viewport.WorkSize.y * DialogShareOfWindow);
+    float const taken = RightSideTaken();
+    ImVec2 const most((viewport.WorkSize.x - taken) * DialogShareOfWindow, viewport.WorkSize.y * DialogShareOfWindow);
     float const width = std::min(widthInEms * ImGui::GetFontSize(), most.x);
-    ImGui::SetNextWindowPos(viewport.GetCenter(), ImGuiCond_Always, ImVec2(0.5F, 0.5F));
+    ImVec2 const middle = viewport.GetCenter();
+    ImGui::SetNextWindowPos(ImVec2(middle.x - taken * 0.5F, middle.y), ImGuiCond_Always, ImVec2(0.5F, 0.5F));
     ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.F), ImVec2(width, most.y));
     if (!ImGui::BeginPopupModal(title, nullptr,
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize))

@@ -82,6 +82,16 @@ bool AccentButton(char const* label);
 bool ToggleChip(char const* label, bool selected, char const* tooltip);
 
 /**
+ * @brief Keeps the dialogs and the tooltips out of the right side of the window, which the game covers during a training.
+ * @details Said again in each frame: they have the whole window otherwise.
+ * @param width Width of that side, in pixels; 0 for none.
+ */
+void LeaveRightSide(float width);
+
+/** @brief Width of that side, in pixels. */
+float RightSideTaken();
+
+/**
  * @brief Wrapped tooltip on the last item, with a short hover delay by default.
  * @param text Explanation, or nullptr for no tooltip.
  * @param hoverFlags Hover policy; ImGuiHoveredFlags_None shows help immediately.

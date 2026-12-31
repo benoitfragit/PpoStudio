@@ -9,9 +9,58 @@
 namespace {
 
 using namespace window_tests;
+using Section = studio::ProjectWindow::Section;
+
+/** @brief The table of the rewards in the last frame: the first one with a column of weights. */
+ImGuiTable* TableWithWeights()
+{
+    ImGuiContext& context = *ImGui::GetCurrentContext();
+    for (int index = 0; index < context.Tables.GetMapSize(); ++index)
+    {
+        ImGuiTable* const table = context.Tables.TryGetMapData(index);
+        if (table != nullptr && table->LastFrameActive == context.FrameCount && table->ColumnsCount > 1
+            && std::string(ImGui::TableGetColumnName(table, 1)) == "Weight")
+            return table;
+    }
+    return nullptr;
+}
+
+/** @brief Where an item of the tables of the page is, by its label and by the entry of its row; negative without one. */
+ImVec2 FindInTables(studio::ProjectWindow& window, char const* label, char const* entry = nullptr)
+{
+    ImGuiContext& context = *ImGui::GetCurrentContext();
+    ImGuiIO& io = ImGui::GetIO();
+    for (int index = 0; index < context.Tables.GetMapSize(); ++index)
+    {
+        ImGuiTable const* const table = context.Tables.TryGetMapData(index);
+        if (table == nullptr || table->LastFrameActive != context.FrameCount) continue;
+        ImRect const area = table->OuterRect;
+        ImGuiID const wanted = ImHashStr(label, 0, entry ? ImHashStr(entry, 0, table->ID) : table->ID);
+        for (float y = area.Min.y + 3.F; y < std::min(area.Max.y, io.DisplaySize.y); y += 6.F)
+        {
+            for (float x = area.Min.x + 3.F; x < area.Max.x; x += 10.F)
+            {
+                io.AddMousePosEvent(x, y);
+                Frame(window);
+                if (context.HoveredId == wanted) return ImVec2(x, y);
+            }
+        }
+    }
+    io.AddMousePosEvent(-1.F, -1.F);
+    Frame(window);
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief Opens the "..." menu of the header, whose first action is the check. @return The text of the page and of the menu. */
+std::string OpenHeaderMenu(studio::ProjectWindow& window)
+{
+    Click(window, studio::ViewActionCenter(1));
+    Frame(window);
+    return Shown(window);
+}
 
 /**
- * @brief The Task page changes the kind of an action: task.json is rewritten, the project is
+ * @brief The Actions page changes the kind of an action: task.json is rewritten, the project is
  *        reloaded with the new kind, and the confirmation names the saved models it invalidates.
  */
 void ActionKindEditing(std::filesystem::path const& folder)
@@ -20,40 +69,52 @@ void ActionKindEditing(std::filesystem::path const& folder)
     std::filesystem::create_directories(folder / "checkpoints");
     std::ofstream(folder / "checkpoints" / "latest.ppokit") << "a model saved for the continuous action";
     studio::ProjectWindow window(folder, {RunnerProgram()});
-    ImGuiID scope = 0;
-    auto const observations = TaskTab(window, "Observations", &scope);
+    auto const observations = TaskTab(window, "Observations");
     auto const original = ReadText(window.Project().Task());
     auto& io = ImGui::GetIO();
     auto const size = io.DisplaySize;
     io.DisplaySize = ImVec2(640.F, 480.F);
     Frame(window);
     Frame(window);
-    ImVec2 const add = FindItem(window, "+ Add observation", scope);
+    ImVec2 const add = FindItem(window, "Add");
     Check(add.x >= 0.F, "an observation can be added from a compact window");
     if (add.x >= 0.F)
     {
         Click(window, add);
         Check(!ImGui::GetCurrentContext()->OpenPopupStack.empty(), "adding opens an editor");
-        io.AddKeyEvent(ImGuiKey_Escape, true);
-        Frame(window);
-        io.AddKeyEvent(ImGuiKey_Escape, false);
-        Frame(window);
+        // In a field Escape gives the text back; outside of one it closes the dialog.
+        Press(window, ImGuiKey_Escape);
+        Press(window, ImGuiKey_Escape);
         Check(ImGui::GetCurrentContext()->OpenPopupStack.empty() && ReadText(window.Project().Task()) == original
                 && !window.Unsaved(), "Escape cancels the draft without changing a byte");
     }
     io.DisplaySize = size;
     auto const rewards = TaskTab(window, "Rewards");
     auto page = TaskTab(window, "Actions");
-    Check(observations.find("The agent sees") != std::string::npos && observations.find("+ Add observation") != std::string::npos
-            && rewards.find("It is rewarded for") != std::string::npos && rewards.find("+ Add reward") != std::string::npos
-            && page.find("The agent controls") != std::string::npos && page.find("+ Add action") != std::string::npos
-            && page.find("(read-only)") == std::string::npos && page.find("Continuous") != std::string::npos
-            && page.find("Edit") != std::string::npos && page.find("Validated schema") == std::string::npos,
-        "the three Task tabs offer editing, 'move' being continuous: " + page);
-    for (auto const* tab : std::initializer_list<std::string const*>{&observations, &rewards, &page})
-        Check(tab->find("Check environment") != std::string::npos && tab->find("Open task.json") != std::string::npos
-                && InOrder(*tab, {"It is judged on", "Evaluation", "Show details"}),
-            "common Task controls remain available from every tab: " + *tab);
+    Check(observations.find("The agent sees") != std::string::npos && observations.find("[ Add ]") != std::string::npos
+            && rewards.find("It is rewarded for") != std::string::npos && rewards.find("[ Add ]") != std::string::npos
+            && page.find("The agent controls") != std::string::npos && page.find("[ Add ]") != std::string::npos
+            && page.find("(read-only)") == std::string::npos && page.find("Amount") != std::string::npos
+            && page.find("Copy the path") == std::string::npos,
+        "the three pages of the task offer editing, 'move' being an amount: " + page);
+    ImVec2 const pencil = FindInTables(window, "edit", "move");
+    Check(pencil.x >= 0.F, "the action has its pencil");
+    Click(window, pencil);
+    Check(Shown(window).find("Edit action") != std::string::npos, "which opens its editor: " + Shown(window));
+    Click(window, studio::FormButtonCenter(studio::FormAnswer::Cancel));
+    for (char const* const part : {"Observations", "Rewards", "Actions"})
+    {
+        std::string const shown = TaskTab(window, part);
+        Check(shown.find("Check environment") != std::string::npos && OpenHeaderMenu(window).find("Open task.json") != std::string::npos,
+            std::string("the check and the file are in the header of ") + part + ": " + shown);
+        Press(window, ImGuiKey_Escape);
+        // One subject, one page: the metrics are with the rewards, the file and the modules with the observations.
+        Check((shown.find("It is judged on") != std::string::npos && shown.find("Open evaluation") != std::string::npos)
+                    == (std::string(part) == "Rewards")
+                && (shown.find("Details") != std::string::npos) == (std::string(part) == "Observations"),
+            std::string("each page has its own cards: ") + part + ": " + shown);
+    }
+    page = TaskTab(window, "Actions");
 
     auto const manifest = window.Project().Manifest();
     auto const savedManifest = ReadText(manifest);
@@ -78,8 +139,8 @@ void ActionKindEditing(std::filesystem::path const& folder)
             && saved.dump() != before,
         "task.json holds the on/off action, without the bounds of the continuous one");
     Frame(window, &page);
-    Check(page.find("On/off") != std::string::npos && page.find("+ Add action") != std::string::npos,
-        "the reloaded Task page stays on Actions and shows the new kind: " + page);
+    Check(page.find("On or off") != std::string::npos && page.find("The agent controls") != std::string::npos,
+        "the reloaded page is still Actions and shows the new kind: " + page);
     auto const models = ppokit::editor::ModelsBoundToTask(window.Project());
     Check(models.size() == 1 && models.front().filename() == "latest.ppokit",
         "the confirmation can name the saved model the change invalidates");
@@ -95,7 +156,6 @@ void ActionKindEditing(std::filesystem::path const& folder)
 
 void AddCurriculumFromTask(std::filesystem::path const& folder)
 {
-    using Section = studio::ProjectWindow::Section;
     CopyReach(folder);
     auto project = schema::LoadProject(folder);
     project.externalCurriculum.clear();
@@ -107,8 +167,16 @@ void AddCurriculumFromTask(std::filesystem::path const& folder)
     WriteOrderedJson(project.Task(), withoutParameters);
     std::string page = CurriculumPage(folder);
     Check(page.find("The agent sees") != std::string::npos && page.find("Curriculum") == std::string::npos
-            && page.find("+ Add curriculum") == std::string::npos && page.find("Create curriculum") == std::string::npos,
-        "a task without scenario parameters has no curriculum link or tab");
+            && page.find("Create curriculum") == std::string::npos,
+        "a task without scenario parameters has no curriculum tab");
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        (void)TaskTab(window, "Observations");
+        page = OpenHeaderMenu(window);
+        Check(page.find("Open task.json") != std::string::npos && page.find("Add a curriculum") == std::string::npos,
+            "nor anything to make one: " + page);
+        Press(window, ImGuiKey_Escape);
+    }
 
     WriteOrderedJson(project.Task(), task);
     {
@@ -116,67 +184,82 @@ void AddCurriculumFromTask(std::filesystem::path const& folder)
         custom.program.executable = "own_trainer";
         schema::SaveProject(custom);
         studio::ProjectWindow customWindow(folder, {RunnerProgram()});
-        ImGuiID scope = 0;
-        page = TaskTab(customWindow, "Rewards", &scope);
-        Check(FindItem(customWindow, "Progress", scope).x >= 0.F
-                && page.find("Change them during a training") == std::string::npos
-                && page.find("+ Add curriculum") == std::string::npos,
-            "a custom trainer keeps the Progress link without instructions or a runner-only action");
+        page = TaskTab(customWindow, "Rewards");
+        ImVec2 const progress = FindInTables(customWindow, "Open progress");
+        Check(progress.x >= 0.F && page.find("Change them during a training") == std::string::npos,
+            "a custom trainer has the link to the weights of its training, without instructions: " + page);
+        page = OpenHeaderMenu(customWindow);
+        Check(page.find("Open task.json") != std::string::npos && page.find("Add a curriculum") == std::string::npos,
+            "and no action that only the runner has: " + page);
+        Press(customWindow, ImGuiKey_Escape);
+        Click(customWindow, progress);
+        Check(customWindow.Shown() == Section::Run, "the link opens the progress of the training");
         schema::SaveProject(project);
     }
     studio::ProjectWindow window(folder, {RunnerProgram()});
     window.Show(Section::Task);
     Frame(window);
     Frame(window, &page);
-    Check(InOrder(page, {"Show details", "+ Add curriculum"}) && page.find("Curriculum") == std::string::npos,
-        "the link at the bottom of Task precedes the first curriculum");
-    Check(InOrder(page, {"It is judged on", "Evaluation", "Show details"})
-            && page.find("Set the values to reach") == std::string::npos,
-        "Task keeps the evaluation link and leaves its instructions in help");
-    if (page.find("+ Add curriculum") == std::string::npos) return;
-    ImVec2 const details = FindItem(window, "Show details###task-details");
-    ImVec2 const add = FindItem(window, "+ Add curriculum");
-    Check(add.x >= 0.F, "the curriculum link is reachable");
-    Check(details.x >= 0.F && details.y == add.y && details.x < add.x,
-        "the collapsed footer fits both links on one line");
+    Check(page.find("Curriculum") == std::string::npos && page.find("Set the values to reach") == std::string::npos,
+        "without a curriculum there is no tab for one, and no instruction: " + page);
+    page = OpenHeaderMenu(window);
+    Check(page.find("Add a curriculum") != std::string::npos, "the menu of the page offers the first curriculum: " + page);
+    ImVec2 const add = FindItem(window, "Add a curriculum");
+    Check(add.x >= 0.F, "the entry of the menu is reachable");
     if (add.x < 0.F) return;
     Click(window, add);
     Frame(window, &page);
     Check(window.Shown() == Section::Curriculum && page.find("Curriculum") != std::string::npos
             && page.find("1  stage1") != std::string::npos && schema::LoadProject(folder).RunsCommonCurriculum(),
         "one click creates the enabled plan and opens its first stage: " + page);
-    window.Show(Section::Task);
-    Frame(window, &page);
-    Check(page.find("+ Add curriculum") == std::string::npos, "an existing plan hides the creation link");
+    (void)TaskTab(window, "Observations");
+    page = OpenHeaderMenu(window);
+    Check(page.find("Open task.json") != std::string::npos && page.find("Add a curriculum") == std::string::npos,
+        "an existing plan hides the entry that creates one: " + page);
 }
 
-/** @brief Click both buttons without racing the end of a real game. */
+/** @brief Start and stop the check, then read its result, without racing the end of a real game. */
 void EnvironmentCheckOnTask()
 {
-    struct Header final
+    struct Page final
     {
         bool runner = true;
         bool checking = false;
         std::optional<editor::EnvironmentReport> report;
+        bool asked = false;
         void Draw()
         {
-            auto const action = studio::DrawTaskHeader(runner, checking, report);
-            if (action == studio::TaskAction::Check) checking = true;
+            studio::TaskHeaderModel model;
+            model.check = {runner, checking, nullptr, report ? &*report : nullptr};
+            Do(studio::DrawTaskHeader("Observations", nullptr, model));
+            Do(studio::DrawEnvironmentCheck(model.check, std::exchange(asked, false)));
+        }
+        void Do(studio::TaskAction action)
+        {
+            if (action == studio::TaskAction::Check) checking = asked = true;
+            if (action == studio::TaskAction::Check || action == studio::TaskAction::Stop) report.reset();
             if (action == studio::TaskAction::Stop) checking = false;
         }
     } page;
     std::string text;
+    auto const dialogOpen = [] { return !ImGui::GetCurrentContext()->OpenPopupStack.empty(); };
     Frame(page);
     Click(page, studio::ViewActionCenter(0));
     Frame(page, &text);
-    Check(page.checking && text.find("[ Stop ]") != std::string::npos, "Stop replaces Check environment: " + text);
+    ImVec2 const stop = studio::FormButtonCenter(studio::FormAnswer::Cancel);
+    Check(page.checking && dialogOpen() && text.find("[ Stop ]") != std::string::npos && text.find("Playing a few games") != std::string::npos,
+        "Check environment opens its dialog, where Stop ends it: " + text);
+    Click(page, stop);
+    Check(!page.checking && !dialogOpen(), "Stop ends the check and closes the dialog");
     Click(page, studio::ViewActionCenter(0));
-    Check(!page.checking, "Stop ends the check");
+    page.checking = false;
     auto& report = page.report.emplace();
     report.episodes = 123;
+    Frame(page);
     Frame(page, &text);
     Check(text.find("No problem found") != std::string::npos && text.find("Details") != std::string::npos
             && text.find("123") == std::string::npos, "a clean check keeps the figures in Details: " + text);
+    Check(studio::FormButtonCenter(studio::FormAnswer::Cancel).y == stop.y, "the buttons stay where they were when the result arrives");
     report.findings.push_back({false, "throttle", "Check the motor."});
     Frame(page, &text);
     Check(text.find("Watch") != std::string::npos && text.find("throttle") != std::string::npos
@@ -187,6 +270,9 @@ void EnvironmentCheckOnTask()
     Check(text.find("No problem found") == std::string::npos && text.find("Not enough play to tell") != std::string::npos
             && text.find("velocity") != std::string::npos && text.find("Check the sensor.") != std::string::npos,
         "short play keeps a named problem and its advice: " + text);
+    Frame(page);
+    Click(page, studio::FormButtonCenter(studio::FormAnswer::Cancel));
+    Check(!dialogOpen() && page.report, "Close leaves the result");
     page.runner = false;
     Frame(page, &text);
     Check(text.find("Check environment") == std::string::npos && text.find("velocity") == std::string::npos,
@@ -196,12 +282,11 @@ void EnvironmentCheckOnTask()
 /** @brief A click directly into the next weight must still commit against the first field's snapshot. */
 void SwitchingRewardRows(studio::ProjectWindow& window)
 {
-    ImGuiID scope = 0;
-    TaskTab(window, "Rewards", &scope);
-    ImGuiID const tableId = ImHashStr("rewards", 0, scope);
-    auto const* table = ImGui::TableFindByID(tableId);
-    Check(table && table->ColumnsCount > 1, "the reward table has a weight column");
-    if (!table || table->ColumnsCount < 2) return;
+    TaskTab(window, "Rewards");
+    auto const* table = TableWithWeights();
+    Check(table != nullptr, "the reward table has a weight column");
+    if (table == nullptr) return;
+    ImGuiID const tableId = table->ID;
     ImRect const bounds = table->OuterRect;
     float const x = table->Columns[1].WorkMinX + 5.F;
     auto& io = ImGui::GetIO();
@@ -258,7 +343,65 @@ void SwitchingRewardRows(studio::ProjectWindow& window)
     std::ofstream(file, std::ios::binary) << original;
 }
 
-/** @brief A weight changed on the Task page: the next Train takes it, resumed, and the run after keeps it. */
+/** @brief What stands where an estimate is not known yet. */
+constexpr char NoEstimate[] = "\xE2\x80\x94";
+
+/** @brief Whether the page of the rewards has the estimate of every one. */
+bool HasEstimates(std::string const& page)
+{
+    return page.find("Seen from the start") != std::string::npos && page.find("Longest episode") != std::string::npos
+        && page.find(NoEstimate) == std::string::npos;
+}
+
+/** @brief Where the page of the rewards has its weights, and the height of the page. */
+struct RewardLayout final
+{
+    int columns = 0;
+    ImVec2 weights;
+    float height = 0.F;
+
+    bool operator==(RewardLayout const& other) const
+    {
+        return columns == other.columns && weights.x == other.weights.x && weights.y == other.weights.y && height == other.height;
+    }
+    std::string Text() const
+    {
+        return std::to_string(columns) + " columns, weights at " + std::to_string(weights.x) + " x " + std::to_string(weights.y) + ", "
+            + std::to_string(height) + " high";
+    }
+};
+
+RewardLayout LayoutOfRewards()
+{
+    RewardLayout layout;
+    if (ImGuiTable const* const table = TableWithWeights())
+    {
+        layout.columns = table->ColumnsCount;
+        layout.weights = ImVec2(table->Columns[1].WorkMinX, table->OuterRect.Min.y);
+    }
+    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::string(window->Name).find("/task_") != std::string::npos) layout.height = std::max(layout.height, window->SizeFull.y);
+    return layout;
+}
+
+/** @brief The estimates arrive about a second after the page: they fill a room that was kept, and nothing moves. */
+void EstimatesMoveNothing(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, programs);
+    (void)TaskTab(window, "Rewards");
+    Frame(window);
+    RewardLayout const first = LayoutOfRewards();
+    auto const measured = [&] { return HasEstimates(Shown(window)); };
+    Check(!measured(), "the page is drawn before the game was played at random");
+    Check(PollUntil(window, measured, std::chrono::seconds(15)), "the estimates arrive: " + Shown(window));
+    Frame(window);
+    RewardLayout const then = LayoutOfRewards();
+    Check(first.columns > 0 && first.height > 0.F && first == then,
+        "the weights stay where they were: " + first.Text() + ", then " + then.Text());
+}
+
+/** @brief A weight changed on the Rewards page: the next Train takes it, resumed, and the run after keeps it. */
 void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
 {
     CopyReach(folder);
@@ -283,14 +426,13 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     };
     // Before any training: the game is played at random, and each reward has its estimate.
     std::string before = page();
-    Check(before.find("Check environment") != std::string::npos, "the check is on the Task page: " + before);
-    for (int wait = 0; wait < 500 && before.find("Seen from the start") == std::string::npos; ++wait)
+    Check(before.find("Check environment") != std::string::npos, "the check is on the page of the rewards: " + before);
+    for (int wait = 0; wait < 500 && !HasEstimates(before); ++wait)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         before = page();
     }
-    Check(before.find("Seen from the start") != std::string::npos && before.find("Longest episode") != std::string::npos,
-        "the rewards of an episode are estimated before any training: " + before);
+    Check(HasEstimates(before), "the rewards of an episode are estimated before any training: " + before);
     Check(!std::filesystem::exists(folder / "checkpoints"), "and nothing is written in the project");
     SwitchingRewardRows(window);
     {
@@ -316,17 +458,20 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
         WriteOrderedJson(folder / "task.json", reordered);
         (void)window.ChangeRewardWeight("Time", 1.0);
         std::string const other = written(reordered);
-        Check(other.find("Time spent") < other.find("Progress to the target") && other.find("Seen from the start") == std::string::npos,
+        Check(other.find("Time spent") < other.find("Progress to the target") && Occurrences(other, NoEstimate) == names.size(),
             "rewards in another order: the page follows, without the measure of the former task: " + other);
         std::string const back = written(original);
-        Check(back.find("Seen from the start") != std::string::npos, "and the measure is back with the task it is of: " + back);
+        Check(HasEstimates(back), "and the measure is back with the task it is of: " + back);
     }
     train();
     Check(inForce() == 1.0 && page().find("At the next Train") == std::string::npos, "the first training has the weights of the task");
     train();
     Check(!given() && inForce() == 1.0, "a resumed training keeps them by itself");
+    (void)page();
+    RewardLayout const quiet = LayoutOfRewards();
     Check(window.ChangeRewardWeight("Time", 0.25), "a weight is changed: " + window.Status());
     Check(page().find("At the next Train: Time spent 0.25 (now 1).") != std::string::npos, "the page says when it applies: " + page());
+    Check(quiet.columns > 0 && LayoutOfRewards() == quiet, "without moving a field: " + quiet.Text() + ", then " + LayoutOfRewards().Text());
     Check(window.TrainStart().find("Time spent 0.25") != std::string::npos, "and so does Train: " + window.TrainStart());
     train();
     Check(given() && inForce() == 0.25, "the resumed training takes it: " + window.Status());
@@ -379,6 +524,7 @@ void NoCheckBeforeTheBuild(std::filesystem::path const& folder)
     Frame(window);
     Frame(window);
     ImVec2 const check = studio::ViewActionCenter(0);
+    Check(check.x > 0.F, "the button is there");
     ImGui::GetIO().AddMousePosEvent(check.x, check.y);
     std::string text;
     bool told = false;
@@ -390,17 +536,173 @@ void NoCheckBeforeTheBuild(std::filesystem::path const& folder)
     Check(told && text.find("Check environment") != std::string::npos, "hovering Check environment says that the project is not built: " + text);
     Click(window, check);
     Frame(window, &text);
-    Check(text.find("Checking environment") == std::string::npos && text.find("[ Stop ]") == std::string::npos, "and a click starts nothing: " + text);
+    Check(text.find("Playing a few games") == std::string::npos && text.find("[ Stop ]") == std::string::npos, "and a click starts nothing: " + text);
+}
+
+/** @brief The dialog of an entry says what is wrong under the fields without moving a button, and asks before what cannot be undone. */
+void EntryDialog(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    auto const observations = [&] {
+        auto const task = ReadOrderedJson(folder / "task.json");
+        std::string names;
+        for (auto const& group : task.at("observation").items()) names += group.key() + " ";
+        return names;
+    };
+    auto const answer = [&](studio::FormAnswer button) {
+        // A question is shorter than the fields: the dialog takes its new height in the next frames.
+        Frame(window);
+        Frame(window);
+        Click(window, studio::FormButtonCenter(button));
+    };
+    auto const open = [] { return !ImGui::GetCurrentContext()->OpenPopupStack.empty(); };
+    auto const type = [&](char const* text) {
+        for (; *text != '\0'; ++text)
+        {
+            ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(*text));
+            Frame(window);
+        }
+        return Shown(window);
+    };
+    (void)TaskTab(window, "Observations");
+    Click(window, FindItem(window, "Add"));
+    std::string text = Shown(window);
+    ImVec2 const save = studio::FormButtonCenter(studio::FormAnswer::Accept);
+    Check(open() && text.find("Add observation") != std::string::npos && text.find("Give it a name.") == std::string::npos,
+        "a new entry starts without a reproach: " + text);
+    // The keyboard is in the name.
+    text = type("2nd");
+    ImVec2 const then = studio::FormButtonCenter(studio::FormAnswer::Accept);
+    Check(text.find("Start the name with a letter.") != std::string::npos && then.x == save.x && then.y == save.y,
+        "what is wrong is said and the buttons stay where they were: " + text);
+    answer(studio::FormAnswer::Accept);
+    Check(open() && observations() == "target clock ", "a name the game cannot use is not saved");
+    Press(window, ImGuiKey_Escape);
+    Press(window, ImGuiKey_Escape);
+    Check(!open(), "Escape leaves the dialog");
+
+    Click(window, FindItem(window, "Add"));
+    (void)type("wind");
+    answer(studio::FormAnswer::Accept);
+    text = Shown(window);
+    Check(text.find("Save 'wind'?") != std::string::npos && text.find("Change the game and the network to match.") != std::string::npos
+            && observations() == "target clock ",
+        "another observation changes the network: the dialog asks first: " + text);
+    answer(studio::FormAnswer::Other);
+    Check(Shown(window).find("Add observation") != std::string::npos, "Back returns to the fields: " + Shown(window));
+    answer(studio::FormAnswer::Accept);
+    answer(studio::FormAnswer::Accept);
+    Check(!open() && observations() == "target clock wind ", "the observation is in task.json: " + observations());
+
+    for (bool const sure : {false, true})
+    {
+        Click(window, FindInTables(window, "delete", "wind"));
+        text = Shown(window);
+        Check(text.find("Delete 'wind'?") != std::string::npos && text.find("The agent no longer sees it.") != std::string::npos,
+            "the bin asks first: " + text);
+        answer(sure ? studio::FormAnswer::Accept : studio::FormAnswer::Cancel);
+        Check(!open() && observations() == (sure ? "target clock " : "target clock wind "), "and does what was answered: " + observations());
+    }
+
+    (void)TaskTab(window, "Rewards");
+    Click(window, FindInTables(window, "delete", "Time"));
+    text = Shown(window);
+    Check(text.find("Delete 'Time spent'?") != std::string::npos, "a reward is asked about by the text of its line: " + text);
+    answer(studio::FormAnswer::Cancel);
+
+    (void)TaskTab(window, "Actions");
+    ImVec2 const bin = FindInTables(window, "delete", "move");
+    ImGui::GetIO().AddMousePosEvent(bin.x, bin.y);
+    for (int frame = 0; frame < 30; ++frame) Frame(window, &text);
+    Check(bin.x > 0.F && text.find("The only action: add another one first.") != std::string::npos, "the bin of the only action says why it is dimmed: " + text);
+    Click(window, bin);
+    Check(!open(), "and does nothing");
+}
+
+/** @brief A task that does not read: its three pages say why they are empty, and the first one has the mark. */
+void TaskThatDoesNotRead(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    std::ofstream(folder / "task.json") << "{ \"schema\": ";
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    constexpr char Problem[] = "task.json cannot be read.";
+    for (Section const page : {Section::Task, Section::Actions, Section::Rewards})
+    {
+        window.Show(page);
+        Frame(window);
+        std::string const text = Shown(window);
+        Check(Occurrences(text, Problem) == 1 && text.find("[ Add ]") == std::string::npos && text.find("The agent") == std::string::npos,
+            "the page says why it is empty: " + text);
+        // The tooltip of the tab with the mark says it a second time.
+        for (Section const tab : {Section::Task, Section::Actions, Section::Rewards})
+        {
+            std::string const hovered = HoverMenuEntry(window, tab);
+            Check(Occurrences(hovered, Problem) == (tab == Section::Task ? 2U : 1U), "one problem has one mark: " + hovered);
+        }
+    }
+}
+
+/** @brief The rewards and the evaluation link to each other: the metrics of the one are what the other judges. */
+void LinksOfTheMetrics(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    (void)TaskTab(window, "Rewards");
+    Click(window, FindItem(window, "Open evaluation"));
+    Check(window.Shown() == Section::Evaluation, "the metrics lead to the evaluation");
+    Click(window, FindItem(window, "Suite settings"));
+    Click(window, FindInTables(window, "Metrics"));
+    Check(window.Shown() == Section::Rewards && Shown(window).find("It is judged on") != std::string::npos,
+        "and the evaluation to the metrics: " + Shown(window));
+}
+
+/** @brief In a small window, and in a page beside the game, no column runs out and nothing scrolls sideways. */
+void NarrowPages(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const size = io.DisplaySize;
+    for (float const width : {900.F, 800.F})
+    {
+        io.DisplaySize = ImVec2(width, 600.F);
+        for (char const* const part : {"Observations", "Actions", "Rewards"})
+        {
+            (void)TaskTab(window, part);
+            std::string const where = std::string(part) + " at " + std::to_string(static_cast<int>(width));
+            ImGuiContext& context = *ImGui::GetCurrentContext();
+            for (ImGuiWindow const* shown : context.Windows)
+                Check(!shown->Active || shown->ScrollMax.x == 0.F, where + ": no horizontal scroll in " + shown->Name);
+            for (int index = 0; index < context.Tables.GetMapSize(); ++index)
+            {
+                ImGuiTable* const table = context.Tables.TryGetMapData(index);
+                if (table == nullptr || table->LastFrameActive != context.FrameCount) continue;
+                for (int column = 0; column < table->ColumnsCount; ++column)
+                {
+                    if (std::string(ImGui::TableGetColumnName(table, column)) != "Values") continue;
+                    float const room = table->Columns[column].WidthGiven;
+                    Check(room >= 5.F * context.FontSize, where + ": the values have room: " + std::to_string(room));
+                }
+            }
+        }
+    }
+    io.DisplaySize = size;
 }
 
 void Checks(std::filesystem::path const& root)
 {
     std::vector<std::filesystem::path> const programs{RunnerProgram()};
     EnvironmentCheckOnTask();
+    EstimatesMoveNothing(root / "estimates", programs);
     RewardWeightsOnTheTaskPage(root / "weights", programs);
     AddCurriculumFromTask(root / "add_curriculum");
     ActionKindEditing(root / "action_kind");
     NoCheckBeforeTheBuild(root / "check_before_build");
+    EntryDialog(root / "entry_dialog");
+    TaskThatDoesNotRead(root / "broken_task");
+    LinksOfTheMetrics(root / "metrics_links");
+    NarrowPages(root / "narrow");
 }
 
 } // namespace

@@ -15,7 +15,7 @@ add_executable(PPOKitEvaluationChangesTests editor/documents/evaluation_changes_
 target_link_libraries(PPOKitEvaluationChangesTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitEvaluationChangesTests COMMAND PPOKitEvaluationChangesTests)
 
-# What each reward adds up to over one episode, on the Task page.
+# What each reward adds up to over one episode, on the Rewards page.
 add_executable(PPOKitRewardEstimateTests editor/analysis/reward_estimate_tests.cpp)
 target_link_libraries(PPOKitRewardEstimateTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRewardEstimateTests COMMAND PPOKitRewardEstimateTests)

@@ -80,7 +80,7 @@ void Sections(studio::ProjectWindow& window)
     using Section = studio::ProjectWindow::Section;
     Check(window.Issues().empty(), "a complete project has nothing to look at");
     for (Section const section : {Section::Overview, Section::Network, Section::Training, Section::Evaluation,
-             Section::Task, Section::Run, Section::TimeMachine, Section::Console})
+             Section::Task, Section::Actions, Section::Rewards, Section::Run, Section::TimeMachine, Section::Console})
     {
         window.Show(section);
         Frame(window);
@@ -139,15 +139,15 @@ void TopBarAndMenu(studio::ProjectWindow& window)
             && text.find("Inference") == std::string::npos,
         "the top bar offers Evaluate and Play");
     Check(text.find("To look at") == std::string::npos, "a complete project shows no list of problems");
-    for (Section const section : {Section::Overview, Section::Task, Section::Network, Section::Training,
-             Section::Curriculum, Section::Evaluation, Section::Run, Section::Console})
+    for (Section const section : {Section::Overview, Section::Task, Section::Actions, Section::Rewards, Section::Network,
+             Section::Training, Section::Curriculum, Section::Evaluation, Section::Run, Section::Console})
     {
         OpenPage(window, section);
         Check(window.Shown() == section, "a click on the menu, then on a tab, opens a page");
     }
     window.Show(Section::Environment);
     Frame(window);
-    Check(window.Shown() == Section::Task, "without a settings file, the environment opens on its task");
+    Check(window.Shown() == Section::Task, "without a settings file, the environment opens on its observations");
     // An entry opens the page last shown among its own.
     OpenPage(window, Section::Run);
     OpenPage(window, Section::Overview);
@@ -547,8 +547,8 @@ void ProgramSettingsProject(std::filesystem::path const& into)
     window.Show(Section::Curriculum);
     std::string curriculum;
     Frame(window, &curriculum);
-    Check(window.Shown() == Section::Task && curriculum.find("Task Settings") != std::string::npos
-            && curriculum.find("Task Settings Curriculum") == std::string::npos,
+    Check(window.Shown() == Section::Task && curriculum.find("Observations Actions Rewards Settings") != std::string::npos
+            && curriculum.find("Curriculum") == std::string::npos,
         "a project without a curriculum file has no Curriculum page: " + curriculum);
     window.Show(Section::Environment);
     window.Scenario().SetWholeFileShown(true);
@@ -620,9 +620,9 @@ void OpeningChangesNoFile(std::filesystem::path const& into)
         std::map<std::string, std::string> const before = FilesOf(folder);
         {
             studio::ProjectWindow window(folder, programs);
-            for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Network,
-                     Section::Training, Section::Curriculum, Section::Evaluation, Section::Run, Section::TimeMachine,
-                     Section::Console})
+            for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Actions,
+                     Section::Rewards, Section::Network, Section::Training, Section::Curriculum, Section::Evaluation,
+                     Section::Run, Section::TimeMachine, Section::Console})
             {
                 window.Show(section);
                 Frame(window);
@@ -661,7 +661,7 @@ void ShippedProjectNavigation()
         Check(TaskTab(window, "Actions").find("The agent controls") != std::string::npos
                 && TaskTab(window, "Rewards").find("It is rewarded for") != std::string::npos
                 && TaskTab(window, "Observations").find("The agent sees") != std::string::npos,
-            project.name + ": all Task tabs are reachable");
+            project.name + ": all the parts of the task are reachable");
         window.Show(Section::Environment);
         Frame(window, &rendered);
         // Its Save, and either the settings to edit or the reason why there are none.

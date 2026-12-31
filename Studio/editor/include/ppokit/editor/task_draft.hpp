@@ -3,7 +3,7 @@
 /**
  * @file
  * @brief A task written from nothing: what the agent sees, what earns points and what it can do.
- * @details The Task page changes one entry of a task.json that exists (task_edit.hpp). A new project has none yet:
+ * @details The pages of the task change one entry of a task.json that exists (task_edit.hpp). A new project has none yet:
  * its draft holds the entries typed so far, complete or not, and becomes a task.json once they all are.
  */
 #pragma once

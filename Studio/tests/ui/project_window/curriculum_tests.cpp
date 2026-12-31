@@ -854,19 +854,30 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
     Check(page.find("Curriculum") == std::string::npos && page.find("The agent sees") != std::string::npos,
         "a ppokit-run project without a declared curriculum has no Curriculum page: " + page);
     {
-        // The details of the Task page list what a stage could set: the link to the Curriculum
+        // The details of the Observations page list what a stage could set: the link to the Curriculum
         // page is offered only where that page exists.
         studio::ProjectWindow window(folder, {RunnerProgram()});
         window.Show(studio::ProjectWindow::Section::Task);
         window.ShowTaskDetails(true);
         Frame(window);
         Frame(window, &page);
-        Check(InOrder(page, {"Hide details", "+ Add curriculum"}) && page.find("Create curriculum") == std::string::npos,
-            "the curriculum link follows the details on a task with scenario parameters");
-        Check(page.find("Hide details") != std::string::npos && page.find("Scenario parameters") == std::string::npos
-                && page.find("Open the curriculum") == std::string::npos && page.find("curriculum stage") == std::string::npos
+        Check(InOrder(page, {"Details", "File", "Copy the path"}) && page.find("Create curriculum") == std::string::npos,
+            "the details are open: " + page);
+        Check(page.find("Scenario parameters") == std::string::npos
+                && page.find("Open curriculum") == std::string::npos && page.find("curriculum stage") == std::string::npos
                 && page.find("start_distance") == std::string::npos,
-            "without a curriculum the details of the Task page say nothing of what a stage could set: " + page);
+            "without a curriculum the details of the task say nothing of what a stage could set: " + page);
+    }
+    {
+        // With one, they name it and lead to its page.
+        std::filesystem::path const withCurriculum = CopyReach(folder.parent_path() / "details_with_curriculum");
+        studio::ProjectWindow window(withCurriculum, {RunnerProgram()});
+        window.Show(studio::ProjectWindow::Section::Task);
+        window.ShowTaskDetails(true);
+        Frame(window);
+        Frame(window, &page);
+        Check(InOrder(page, {"Scenario parameters", "start_distance", "Open curriculum"}),
+            "with a curriculum they list what a stage sets, and the way to it: " + page);
     }
 
     auto training = ReadOrderedJson(folder / "training.json");

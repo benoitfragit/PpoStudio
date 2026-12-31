@@ -24,6 +24,8 @@ add_library(ppokit_studio_view STATIC
     views/overview_view.cpp
     views/task_header.cpp
     views/task_dialog.cpp
+    views/task_view.cpp
+    views/reward_view.cpp
     views/graph_editor_view.cpp
     views/select_panel.cpp
     views/team_critic_panel.cpp

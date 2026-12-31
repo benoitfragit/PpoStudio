@@ -196,7 +196,7 @@ void NotBuiltYet(fs::path const& root)
 }
 
 /**
- * @brief After the kind of an action changes in task.json (the Studio's Task page), nothing
+ * @brief After the kind of an action changes in task.json (the Studio's Actions page), nothing
  *        runs until the actor has a head of that kind and the environment was rebuilt for it.
  */
 void ActionKindChange(fs::path const& root)

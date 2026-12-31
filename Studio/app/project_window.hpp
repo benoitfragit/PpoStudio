@@ -22,11 +22,13 @@
 #include "export_panel.hpp"
 #include "graph_editor_view.hpp"
 #include "overview_view.hpp"
+#include "reward_view.hpp"
 #include "scenario_view.hpp"
 #include "side_menu.hpp"
 #include "launch_settings.hpp"
 #include "studio_icons.hpp"
 #include "task_dialog.hpp"
+#include "task_view.hpp"
 #include "time_machine_view.hpp"
 #include "train_settings_view.hpp"
 #include "training_dashboard_view.hpp"
@@ -66,6 +68,7 @@ public:
         Network,
         Training,
         Evaluation,
+        /** @brief What the agent sees: the first page of the environment, which every project has. */
         Task,
         Environment,
         Curriculum,
@@ -73,9 +76,12 @@ public:
         Console,
         /** @brief The snapshots of the training replayed on the same episodes; in the menu after Run. */
         TimeMachine,
+        /** @brief The other parts of task.json, beside its observations (Task). */
+        Actions,
+        Rewards,
     };
     /** @brief Number of sections. */
-    static constexpr std::size_t SectionCount = 10;
+    static constexpr std::size_t SectionCount = 12;
 
     /** @brief A problem in the configuration of a section: what is wrong, and why or what to do. */
     struct SectionIssue final
@@ -121,8 +127,8 @@ public:
     schema::Project const& Project() const noexcept { return project_; }
     Section Shown() const noexcept { return section_; }
     void Show(Section section) noexcept { section_ = section; }
-    /** @brief Shows or hides the details of the Task page, as a click on "Show details" does. */
-    void ShowTaskDetails(bool shown) noexcept { taskDetailsShown_ = shown; }
+    /** @brief Shows or hides the details of the Observations page, as a click on "Details" does. */
+    void ShowTaskDetails(bool shown) noexcept { taskView_.detailsShown = shown; }
 
     /** @brief Unsaved network, training, scenario or evaluation settings. */
     bool Unsaved() const noexcept;
@@ -617,10 +623,16 @@ private:
     /** @brief Plays the evaluation shown again to record it; false when nothing started, with the reason. */
     bool RecordEvaluationReplay();
     void DrawTask();
-    /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
-    void DrawTaskObservation();
-    /** @brief "It is rewarded for": the reward channels, and where their weights are changed. */
-    void DrawTaskRewards();
+    /** @brief What the pages of the task show: their header alone while task.json does not read. */
+    TaskModel TaskShown() const;
+    RewardModel RewardsShown();
+    EnvironmentCheckModel CheckShown() const;
+    /** @brief Does what was asked in the header of these pages, in the dialog of the check and on the pages. */
+    void Answer(TaskAction action);
+    void Answer(TaskClick click);
+    void Answer(RewardClick click);
+    /** @brief Creates and enables a curriculum of one stage, and opens it. */
+    void AddCurriculum();
     /** @brief Starts playing the game at random, when it changed since the last time. */
     void ProbeRewards();
     /** @brief Takes what that measured once it is over; ends a game that does not answer, whatever the page shown. */
@@ -637,14 +649,6 @@ private:
     void GiveRewardWeights(std::vector<std::string>& arguments);
     /** @brief One line of the program that runs, on its way to the console. */
     void ReadProgramLine(std::string line);
-    /** @brief The episode metrics the environment measures: what an evaluation judges. */
-    void DrawTaskMetrics();
-    /** @brief Behind "Show details": the file, the modules, the scenario parameters. */
-    void DrawTaskDetails();
-    /** @brief The actions of the task, each with the selector of its kind. */
-    void DrawActionKinds();
-    void DrawTaskAdd(editor::TaskSection section, char const* label);
-    void DrawTaskControls(editor::TaskSection section, std::string const& name, bool last);
     char const* TaskEditBlocked() const noexcept;
     void DrawTaskDialog();
     void InvalidateRewardProbe();
@@ -826,9 +830,8 @@ private:
     std::filesystem::file_time_type taskWrittenAt_{};
     /** @brief PendingWeightsText(), read again with trainStart_. */
     std::string waitingWeights_;
-    /** @brief The reward whose weight is being typed (none: empty), and what is typed. */
-    std::string rewardBeingEdited_;
-    double rewardWeight_ = 0.0;
+    /** @brief The weight being typed, and the longest episode of the estimates. */
+    RewardViewState rewardView_;
     /** @brief On demand only, independent of the program launched by Train. */
     editor::EnvironmentCheck environmentCheck_;
     /** @brief The random play that measures the points of each reward (`ppokit-run rewards --probe`), and when it started. */
@@ -841,8 +844,6 @@ private:
     /** @brief The game it measured: its task without the weights, its files and when each was written. */
     std::string rewardProbeOf_;
     std::optional<std::chrono::steady_clock::time_point> rewardProbeCheckedAt_;
-    /** @brief Steps of the longest episode, for the estimates: the longest one played until another is typed. */
-    double longestEpisode_ = 0.0;
     ImVec2 stopButtonCenter_{};
     editor::Process process_;
     /** @brief ppokit-viewer, opened from the View button; independent of the run. */
@@ -954,12 +955,11 @@ private:
     bool statusOffersFresh_ = false;
     Section section_ = Section::Overview;
     bool closeRequested_ = false;
-    /** @brief Whether the Task view shows its details (file, modules, scenario parameters). */
-    bool taskDetailsShown_ = false;
+    TaskViewState taskView_;
+    /** @brief The check of the environment was just started: its dialog opens. */
+    bool checkAsked_ = false;
     std::optional<TaskDialog> taskDialog_;
     bool taskKeyboardEnabled_ = false;
-    std::string taskSavedRow_;
-    std::optional<float> taskScrollTo_;
     /** @brief Snapshots from activation, independent of automatic reads of the open project. */
     std::string weightBefore_;
     std::string actionMapSource_;

@@ -17,6 +17,7 @@
 #include <imnodes.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <optional>
@@ -565,6 +566,92 @@ void DialogsAnswerTheSameEverywhere()
     Check(answer == FormAnswer::Cancel, "then the dialog");
 }
 
+/** @brief Beside the game a dialog is in the middle of the room that is left: nothing of it is under the game. */
+void DialogsStayBesideTheGame()
+{
+    constexpr float Game = 500.F;
+    bool open = true;
+    bool beside = true;
+    auto const page = [&]
+    {
+        if (beside) studio::LeaveRightSide(Game);
+        if (std::exchange(open, false)) studio::OpenDialog("Stop?###stop");
+        if (!studio::BeginDialog("Stop?###stop")) return;
+        if (studio::FormButtons({"Stop", studio::StudioIcon::Check}) != studio::FormAnswer::None) studio::CloseDialog();
+        studio::EndDialog();
+    };
+    auto const middleIs = [&](float x)
+    {
+        for (int frame = 0; frame < 3; ++frame) Frame(page);
+        ImGuiWindow const* const dialog = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+        return dialog->Pos.x > 0.F && std::abs(dialog->Pos.x + dialog->Size.x * 0.5F - x) <= 1.F;
+    };
+    float const window = ImGui::GetIO().DisplaySize.x;
+    Check(middleIs((window - Game) * 0.5F), "beside the game, a dialog is in the middle of the page");
+    beside = false;
+    Check(middleIs(window * 0.5F), "without it, in the middle of the window");
+    Press(page, ImGuiKey_Escape);
+}
+
+/** @brief Beside the game, the tooltip of a button at the edge of the page stays on the page. */
+void TooltipsStayBesideTheGame()
+{
+    constexpr float Game = 500.F;
+    float const edge = ImGui::GetIO().DisplaySize.x - Game;
+    bool beside = true;
+    ImVec2 button;
+    auto const page = [&]
+    {
+        if (beside) studio::LeaveRightSide(Game);
+        ImGui::SetCursorScreenPos(ImVec2(edge - 60.F, 100.F));
+        ImGui::Button("Add");
+        button = ItemCenter();
+        studio::ItemTooltip("Stop the running program to edit this task.", ImGuiHoveredFlags_None);
+    };
+    Frame(page);
+    ImGui::GetIO().AddMousePosEvent(button.x, button.y);
+    auto const tooltip = [&]
+    {
+        for (int frame = 0; frame < 3; ++frame) Frame(page);
+        ImGuiWindow const* const window = ImGui::FindWindowByName("##Tooltip_00");
+        bool const shown = window != nullptr && window->Active && !window->Hidden;
+        return shown ? ImVec2(window->Pos.x + window->Size.x, window->Pos.y) : ImVec2(-1.F, -1.F);
+    };
+    ImVec2 const moved = tooltip();
+    Check(moved.x > 0.F && moved.x <= edge && moved.y > button.y, "the tooltip is under the button, and not under the game");
+    beside = false;
+    Check(tooltip().x > edge, "without the game it goes where there is room");
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(page);
+}
+
+/** @brief Tab goes through the fields of a page, whatever the cards they are in. */
+void TabLeavesACard()
+{
+    char first[16] = "one";
+    char second[16] = "two";
+    ImVec2 field;
+    bool inSecond = false;
+    auto const page = [&]
+    {
+        studio::BeginCard("first", "First");
+        ImGui::InputText("##first", first, sizeof first);
+        field = ItemCenter();
+        studio::EndCard();
+        studio::BeginCard("second", "Second");
+        ImGui::InputText("##second", second, sizeof second);
+        inSecond = ImGui::IsItemActive();
+        studio::EndCard();
+    };
+    Frame(page);
+    Click(page, field);
+    Check(ImGui::GetIO().WantTextInput && !inSecond, "a click in the first card gives its field the keyboard");
+    Press(page, ImGuiKey_Tab);
+    Frame(page);
+    Check(inSecond, "Tab goes to the field of the next card");
+    Press(page, ImGuiKey_Escape);
+}
+
 /** @brief The steps of a form on one line: their names in order, a click on one that can be shown, and why another cannot be yet. */
 void StepsAreNamedAndClicked()
 {
@@ -626,6 +713,9 @@ int Run()
     TheDotOfATabIsBesideTheHelp();
     DimmedButtonsHaveAnOutline();
     DialogsAnswerTheSameEverywhere();
+    DialogsStayBesideTheGame();
+    TooltipsStayBesideTheGame();
+    TabLeavesACard();
     StepsAreNamedAndClicked();
     // Last: with the colors and the outlines of the studio.
     ImNodes::CreateContext();

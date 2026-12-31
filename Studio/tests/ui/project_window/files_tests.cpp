@@ -28,8 +28,15 @@ void TaskChangedWhileUnsaved(std::filesystem::path const& into)
     Check(!window.ChangeActionKind("move", editor::ActionKind{schema::ActionHead::Bernoulli})
             && window.Unsaved() && ReadOrderedJson(folder / "task.json") == task,
         "an action change cannot discard unsaved training settings");
-    Check(TaskTab(window, "Observations").find("Save or revert") != std::string::npos,
-        "the task explains the unsaved changes before the user starts a draft");
+    Check(TaskTab(window, "Observations").find("The agent sees") != std::string::npos, "the observations are shown");
+    ImVec2 const add = FindItem(window, "Add");
+    ImGui::GetIO().AddMousePosEvent(add.x, add.y);
+    std::string hovered;
+    for (int frame = 0; frame < 30; ++frame) Frame(window, &hovered);
+    Check(add.x > 0.F && hovered.find("Save or revert") != std::string::npos,
+        "the task explains the unsaved changes before the user starts a draft: " + hovered);
+    Click(window, add);
+    Check(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "and a click on the dimmed button starts none");
     for (auto& action : task.at("actions")) action["map"] = already ? "clip" : "tanh";
     WriteOrderedJson(folder / "task.json", task);
     Check(PollUntil(window, [&] { return asksTanh() == already; }, std::chrono::seconds(5)) && window.Unsaved(),

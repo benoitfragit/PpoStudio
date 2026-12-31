@@ -3,7 +3,7 @@
 #pragma once
 /**
  * @file
- * @brief An independent draft of one row of the Task page. No references into the open project.
+ * @brief An independent draft of one entry of the task: an observation, an action or a reward. No references into the open project.
  */
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/task_actions.hpp"

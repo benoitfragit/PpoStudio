@@ -341,34 +341,21 @@ inline std::string CurriculumPage(std::filesystem::path const& folder)
     return rendered;
 }
 
-/** @brief Select the actual tab by mouse, without relying on fixed font sizes or window coordinates. */
-inline std::string TaskTab(studio::ProjectWindow& window, std::string const& name, ImGuiID* scope = nullptr)
+/** @brief Opens a part of the task by its tab, as the mouse does. @return The text of its page. */
+inline std::string TaskTab(studio::ProjectWindow& window, std::string const& name)
 {
-    window.Show(studio::ProjectWindow::Section::Task);
+    using Section = studio::ProjectWindow::Section;
+    std::map<std::string, Section> const parts{{"Observations", Section::Task}, {"Actions", Section::Actions}, {"Rewards", Section::Rewards}};
+    window.Show(Section::Task);
     Frame(window);
     Frame(window);
-    auto& context = *ImGui::GetCurrentContext();
-    for (int i = 0; i < context.TabBars.GetMapSize(); ++i)
-    {
-        auto* bar = context.TabBars.TryGetMapData(i);
-        if (!bar || bar->CurrFrameVisible != context.FrameCount || bar->Tabs.Size != 3
-            || std::string(ImGui::TabBarGetTabName(bar, &bar->Tabs[0])) != "Observations"
-            || std::string(ImGui::TabBarGetTabName(bar, &bar->Tabs[1])) != "Actions"
-            || std::string(ImGui::TabBarGetTabName(bar, &bar->Tabs[2])) != "Rewards") continue;
-        for (auto& tab : bar->Tabs)
-        {
-            if (ImGui::TabBarGetTabName(bar, &tab) != name) continue;
-            if (scope) *scope = tab.ID;
-            if (bar->VisibleTabId != tab.ID)
-                Click(window, ImVec2(bar->BarRect.Min.x + tab.Offset - bar->ScrollingAnim + tab.Width * 0.5F,
-                    bar->BarRect.GetCenter().y));
-            std::string page;
-            Frame(window, &page);
-            return page;
-        }
-    }
-    Check(false, "Task offers Observations, Actions and Rewards in order: " + name);
-    return {};
+    std::string page;
+    Frame(window, &page);
+    Check(page.find("Observations Actions Rewards") != std::string::npos, "the environment offers Observations, Actions and Rewards in order: " + page);
+    Click(window, window.NavigationEntryCenter(parts.at(name)));
+    Check(window.Shown() == parts.at(name), "a click on its tab opens " + name);
+    Frame(window, &page);
+    return page;
 }
 
 /** @brief Polls the window (as frames do) until `done` holds, at most `limit`. */

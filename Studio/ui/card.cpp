@@ -28,7 +28,7 @@ void BeginCard(char const* id, char const* title, char const* subtitle, char con
     ImGui::PushStyleColor(ImGuiCol_ChildBg, PanelSurface);
     ImGui::PushStyleColor(ImGuiCol_Border, Hairline);
     ImGui::BeginChild(id, ImVec2(0.F, 0.F),
-        ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY);
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened);
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar();
     if (title == nullptr) return;
