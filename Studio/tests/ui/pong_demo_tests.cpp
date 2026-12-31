@@ -183,15 +183,17 @@ void OpenExport(studio::StudioApp& app)
                 io.AddKeyEvent(ImGuiKey_Escape, false);
                 Frame(app);
             };
-            if (dialog && std::string(title) == "Export ONNX")
+            // In a field, then in an open list, Escape leaves that one only: what was typed elsewhere stays.
+            for (char const* const inside : {"##destination", "##source"})
             {
-                // The first field is the list of the sources, under its name.
-                auto const& popups = ImGui::GetCurrentContext()->OpenPopupStack;
-                Click(app, {dialog->Rect().GetCenter().x, dialog->DC.CursorStartPos.y + ImGui::GetTextLineHeightWithSpacing()
-                                                              + ImGui::GetFrameHeight() * 0.5F});
-                Check(popups.Size == 2, "the list of the sources opens");
+                if (!dialog || (std::string(inside) == "##source" && std::string(title) == "Import ONNX")) continue;
+                ImGui::ActivateItemByID(const_cast<ImGuiWindow*>(dialog)->GetID(inside));
+                Frame(app);
+                Frame(app);
+                bool const entered = io.WantTextInput || ImGui::GetCurrentContext()->OpenPopupStack.Size > 1;
                 escape();
-                Check(popups.Size == 1 && dialog->Active, "Escape closes the list and leaves the export open");
+                Check(entered && dialog->Active && !io.WantTextInput && ImGui::GetCurrentContext()->OpenPopupStack.Size == 1,
+                    std::string("Escape in ") + inside + " keeps " + title + " open");
             }
             escape();
             Check(dialog && !dialog->Active && !app.Project()->Unsaved(), "Escape closes without changing the project");

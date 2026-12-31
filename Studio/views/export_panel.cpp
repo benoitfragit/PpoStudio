@@ -216,6 +216,8 @@ bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
     if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
         return false;
 
+    // Escape in a field gives its text back, and does not leave the panel with what was typed in the others.
+    bool const typing = ImGui::GetIO().WantTextInput;
     job_.Poll();
     bool const editing = !job_.Ready() && !job_.Saved() && !job_.Busy();
     if (editing) Form(lastOnnxExport);
@@ -250,7 +252,7 @@ bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
             problem_ = "Could not open this folder. Copy the path above.";
     }
     if (editing || !job_.Busy()) NextButton("Cancel");
-    bool const close = ImGui::Button(job_.Saved() ? "Close" : "Cancel") || CancelPressed();
+    bool const close = ImGui::Button(job_.Saved() ? "Close" : "Cancel") || (!typing && CancelPressed());
     if (close) ImGui::CloseCurrentPopup();
     if (!problem_.empty()) StatusLine(editor::Health::Problem, problem_.c_str());
     if (!job_.Log().empty())
