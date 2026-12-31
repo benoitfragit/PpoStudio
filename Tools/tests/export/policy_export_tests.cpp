@@ -10,7 +10,7 @@
  * activity rule; a task of lines and grids for conv1d, conv2d and pool2d with every padding; a
  * task of sets for every set block (entity_encoder, concat_sets, set_attention, masked_attention
  * with keys and with mask_fill, masked_pool); the team of tests/fixtures/team_graph and the
- * BluePatrol attention actor of tests/fixtures/blue_attention: the actor one agent runs) the test
+ * attention actor of tests/fixtures/blue_attention: the actor one agent runs) the test
  * trains a few updates, exports the header, compiles it with
  * `cc -std=c99 -pedantic -Wall -Wextra -Werror` (and the conversion warnings) together with a second file that includes the
  * declarations alone, runs it on a few hundred observations of a seeded stream cut into
@@ -1236,11 +1236,11 @@ void ActorOfATeam(bool compiler)
 }
 
 /**
- * @brief The BluePatrol attention actor (tests/fixtures/blue_patrol task, blue_attention
+ * @brief A whole attention actor of a team (tests/fixtures/blue_patrol task, blue_attention
  *        networks, with the team critic a team learner needs): sets of red and blue tracks,
  *        entity encoders, attentions and pools, nine agents.
  */
-void BluePatrolAttention(bool compiler)
+void TeamAttention(bool compiler)
 {
     fs::path const folder = Folder("blue_project");
     fs::copy_file(PPOKIT_ATTENTION_TASK, folder / "task.json");
@@ -1254,7 +1254,7 @@ void BluePatrolAttention(bool compiler)
     std::string const header = ProveTeam("blue_attention", project, "blue", compiler);
     Check(tools::UnsupportedExportBlocks(project.graphs.actor).empty() && Contains(header, "blue_priv_masked_attention(")
             && Contains(header, "blue_priv_masked_pool(") && Contains(header, "blue_priv_entity_encoder("),
-        "blue_attention: the BluePatrol attention actor is exported whole");
+        "blue_attention: the attention actor is exported whole");
 }
 
 std::string ExportError(tools::PolicyExportSetup const& setup)
@@ -1327,7 +1327,7 @@ int main()
         SetsAndAttention(compiler);
         ColumnsOfSets(compiler);
         ActorOfATeam(compiler);
-        BluePatrolAttention(compiler);
+        TeamAttention(compiler);
         WrongObservationsAreRefused(compiler);
         ANormalizationFarFromZeroIsReplayed(compiler);
         AnOverflowDoesNotEnterTheSelfTest(compiler);

@@ -39,8 +39,8 @@
  * last. The contraction of a multiply and an add into one FMA is switched off by pragmas as
  * in this build. Compiled for the same processor family and C library (libm's expf, tanhf,
  * expm1f, erff), without -ffast-math, its actions equal those of the network library bit for
- * bit; a compiler the pragmas do not reach needs -ffp-contract=off (tests/policy_export_tests.cpp
- * proves the equality for every exported block and for the BluePatrol attention actor).
+ * bit; a compiler the pragmas do not reach needs -ffp-contract=off (policy_export_tests.cpp
+ * proves the equality for every exported block and for a whole attention actor of a team).
  *
  * Exported: the actor of graphs made of input (a vector group or a set, whose entities are
  * present where their mask feature is above 0.5, as at run time), dense, mlp, concat, select,

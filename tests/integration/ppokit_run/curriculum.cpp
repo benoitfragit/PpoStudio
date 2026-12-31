@@ -639,8 +639,7 @@ void OneStageRunSavesTheStagePassed(fs::path const& root)
 }
 
 /**
- * @brief A curriculum stage that changes the team between two rollouts, as the BlueDefense
- *        stages do: the environment starts a new episode and the team learner is told, whether
+ * @brief A curriculum stage that changes the team between two rollouts: the environment starts a new episode and the team learner is told, whether
  *        the stage changes at an update (budget) or after an evaluation campaign (promotion).
  * @details The team_line environment refuses a step after a stage without a new episode, and
  * its learner refuses a decision that is not the one it observed unless the episode restarted:

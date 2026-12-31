@@ -24,8 +24,8 @@
  * gradient. Each sum keeps its order and is computed whole by one thread: the results are the
  * same bits whatever the processor and the number of threads.
  *
- * Masking by fill value (the `masked_fill` networks the red RLMission weights were trained
- * with): an entity encoder that encodes absent entities too, a maximum that counts them as
+ * Masking by fill value (`masked_fill`, for weights trained elsewhere with that convention):
+ * an entity encoder that encodes absent entities too, a maximum that counts them as
  * the fill value, an attention that adds the fill value to their scores and softmaxes over
  * every entity. With no present entity these networks output what those weights expect
  * (the fill value propagates), where the default masking outputs zeros.
@@ -572,8 +572,7 @@ public:
 
     /**
      * @brief Weights and biases uniform in +/- 1 / sqrt(inputs): the default of rl_tools
-     *        (init_kaiming with a = sqrt(5), as PyTorch), that of the FlightControl3D
-     *        learner. Every dense layer, heads included.
+     *        (init_kaiming with a = sqrt(5), as PyTorch). Every dense layer, heads included.
      */
     template<typename Engine>
     void Initialize(Engine& rng)

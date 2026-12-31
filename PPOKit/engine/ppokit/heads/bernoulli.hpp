@@ -6,7 +6,7 @@
  * @details The actor outputs one logit l per decision. PPO needs its log-probability,
  * its entropy and their derivatives with respect to l. Every expression goes through
  * softplus(x) = log(1 + exp(x)), written so that it never overflows, even for logits
- * far beyond +/-700. Example: a landing gear extension request (FlightControl3D).
+ * far beyond +/-700. Example: a request to extend the landing gear.
  */
 #pragma once
 

@@ -6,8 +6,7 @@
  * @details A reader never observes a missing or partially written artifact.
  * The replacement uses the native atomic-replace primitive of the host OS.
  * Callers choose whether the previous generation is copied to a backup path,
- * because some workflows archive it (FlightControl3D CI uploads
- * `*.previous`). Writers targeting the same file are serialized across
+ * because some workflows archive it. Writers targeting the same file are serialized across
  * processes and always use distinct temporary paths.
  */
 #pragma once
@@ -224,7 +223,7 @@ std::filesystem::path SuffixedPath(std::filesystem::path const& path, char const
  * @param temporary The fully written temporary file.
  * @param path Final location, replaced atomically.
  * @param options Synchronization and backup of the previous file.
- * @param context Short owner name used in error messages, e.g. "FlightControl3D checkpoint".
+ * @param context Short owner name used in error messages, e.g. "policy checkpoint".
  * @throws ArtifactWriteError when synchronization or the atomic replacement fails.
  */
 void CommitTemporaryFile(std::filesystem::path const& temporary, std::filesystem::path const& path,

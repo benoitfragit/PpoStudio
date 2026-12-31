@@ -129,7 +129,7 @@ public:
 
     /**
      * @brief Shows the network without letting it change (a network compiled into its program).
-     * @param reason Shown under the graph, e.g. "FlightControl3D compiles this network".
+     * @param reason Shown under the graph, e.g. "my_game compiles this network".
      */
     void SetReadOnly(std::string reason) { readOnlyReason_ = std::move(reason); }
     /** @brief Temporarily allows or blocks graph changes while a run owns the configuration. */
@@ -436,7 +436,7 @@ private:
     void DrawConvolution(editor::EditorNode const& node, bool grid);
     /** @brief The settings of the blocks of ppokit/graph/blocks_extra.hpp (layer_norm, add...). */
     void DrawExtraParameters(editor::EditorNode const& node, schema::BlockType type);
-    /** @brief Historical entity-mask semantics used by Airspace encoders, pools and attention. */
+    /** @brief How encoders, pools and attention treat absent entities (their mask fill). */
     void DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type);
     /** @brief "Separate keys" of a masked attention: adds or removes its keys port. */
     void DrawAttentionKeys(editor::EditorNode const& node);

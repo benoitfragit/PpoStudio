@@ -223,7 +223,7 @@ PpoSettings SharedSettings()
     PpoSettings settings = SwitchSettings();
     settings.criticLearningRate = settings.actorLearningRate;
     settings.valueCoefficient = 0.5;
-    settings.maxGradientNorm = 0.5; // As the torch PPO of RLMission and RLSNA.
+    settings.maxGradientNorm = 0.5; // As usual in a PPO written with torch.
     return settings;
 }
 

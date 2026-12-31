@@ -3,7 +3,7 @@
 /**
  * @file
  * @brief TeamRollout: per-agent GAE along team steps, destroyed agents, episode ends, and
- *        bit-for-bit identity with the MAPPO formulas of BlueDefense (copied as an oracle).
+ *        bit-for-bit identity with the MAPPO formulas of a former team learner (copied as an oracle).
  */
 #include "ppokit/runtime/team_rollout.hpp"
 
@@ -88,8 +88,8 @@ void FillRandom(Rollout& rollout, std::mt19937& rng)
     }
 }
 
-/** @brief Oracle: the BlueDefense GeneralizedPatrolLearner formulas, verbatim in float. */
-struct BlueOracle final
+/** @brief Oracle: the formulas of a former team learner, verbatim in float. */
+struct FormerTeamOracle final
 {
     struct Transition final
     {
@@ -195,7 +195,7 @@ void BitIdenticalToBlue()
     {
         Rollout rollout(agents, 257, ObservationSize, CriticSize, ActionSize);
         FillRandom(rollout, rng);
-        BlueOracle oracle{{}, agents, 257};
+        FormerTeamOracle oracle{{}, agents, 257};
         for (std::size_t index = 0; index < rollout.Size(); ++index)
         {
             auto const& row = rollout[index];
@@ -230,7 +230,7 @@ void BitIdenticalToBlue()
             same = SameBitsReported(rollout[index].advantage, oracle.transitions[index].advantage,
                        "normalized advantage", index, reportedNormalized) && same;
         }
-        Check(same, "bit-identical to the BlueDefense MAPPO formulas with " + std::to_string(agents) + " agents");
+        Check(same, "bit-identical to the former MAPPO formulas with " + std::to_string(agents) + " agents");
     }
 }
 

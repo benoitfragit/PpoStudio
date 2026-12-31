@@ -5,7 +5,7 @@
  * @brief Probes on the dense layers of an rl_tools MLP: what each layer outputs, and how
  *        much gradient reaches it, during a PPO update.
  * @details The same statistics as the graph probes (ppokit/graph/probes.hpp), for the
- * learners that train rl_tools networks (FlightControl3D, Blue MAPPO). Read-only: the
+ * learners that train rl_tools networks. Read-only: the
  * probes read the layer outputs kept by a training forward and the parameter gradients
  * before an optimizer step; they change no value and use no random number, so a probed
  * update is bit-identical to an unprobed one. Nothing is allocated while observing.

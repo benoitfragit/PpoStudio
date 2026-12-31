@@ -4,7 +4,7 @@
  * @file
  * @brief The promotion rule of every curriculum: a window of episodes, then a success rate.
  * @details Shared by the stage curriculum of train.json (ppokit/runtime/curriculum.hpp)
- * and by examples with their own notion of difficulty (FlightControl3D's levels). Each
+ * and by programs with their own notion of difficulty (levels). Each
  * decision starts a fresh window, whether it promotes or not, so a promotion is judged
  * only on episodes of the level being left.
  */

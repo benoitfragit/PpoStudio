@@ -438,7 +438,7 @@ void RunClockKeepsRehearsalsAcrossPromotions()
 /**
  * @brief Three evaluation stages whose rehearsal ties make the first block of a promoted stage a
  *        rehearsal (a tie goes to the earliest stage), the last one completed by an update budget
- *        when `budget` is nonzero: the shapes of the Cloudbreak transitions 1v0->1v1 and 2v0->3v0.
+ *        when `budget` is nonzero.
  */
 ppokit::runtime::OrchestrationPlan TiedRehearsalsPlan(ppokit::runtime::RehearsalClock clock, std::uint64_t budget)
 {

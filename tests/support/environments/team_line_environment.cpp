@@ -15,8 +15,8 @@
  * first: 0 when ppokit-run calls it before every step but the first).
  *
  * A curriculum stage (payload {"present": N}) changes the number of agents present at the
- * start of the following episodes, as a stage of BlueDefense rebuilds its world with another
- * team. Like that world, the environment then refuses a step before a new episode started.
+ * start of the following episodes, as a game that rebuilds its world with another team. Like
+ * such a game, the environment then refuses a step before a new episode started.
  */
 #include "ppokit/environment/sdk.hpp"
 

@@ -42,8 +42,8 @@ bool SameBits(Scalar left, Scalar right) noexcept
     return std::memcmp(&left, &right, sizeof(Scalar)) == 0;
 }
 
-/** @brief Formula of BlueDefense GeneralizedMissionAdvantage before the migration (float). */
-float BlueReference(float reward, float value, float nextValue, float followingAdvantage, float gamma,
+/** @brief The same advantage as a team learner wrote it before the engine had one, in float. */
+float TeamReference(float reward, float value, float nextValue, float followingAdvantage, float gamma,
     float lambda, bool terminated, bool truncated) noexcept
 {
     float const bootstrap = terminated ? 0.F : nextValue;
@@ -51,8 +51,8 @@ float BlueReference(float reward, float value, float nextValue, float followingA
     return reward + gamma * bootstrap - value + gamma * lambda * trace;
 }
 
-/** @brief Formula of FlightControl3D ComputeAdvantages before the migration (double). */
-double FlightReference(double reward, double value, double nextValue, double followingAdvantage, double gamma,
+/** @brief The same advantage as a learner of one agent wrote it before the engine had one, in double. */
+double SingleReference(double reward, double value, double nextValue, double followingAdvantage, double gamma,
     double lambda, bool terminated, bool truncated) noexcept
 {
     double const delta = reward + (terminated ? 0 : gamma * nextValue) - value;
@@ -240,8 +240,8 @@ int main()
         NearlyConstantAdvantages();
     OrdinaryAdvantagesKeepTheirBits();
     ConstantTargetsExplainNothing();
-    MatchesReferenceBitForBit<float>(BlueReference, "GaeStep<float> reproduces the BlueDefense formula bit for bit");
-    MatchesReferenceBitForBit<double>(FlightReference, "GaeStep<double> reproduces the FlightControl3D formula bit for bit");
+    MatchesReferenceBitForBit<float>(TeamReference, "GaeStep<float> reproduces the former team formula bit for bit");
+    MatchesReferenceBitForBit<double>(SingleReference, "GaeStep<double> reproduces the former formula of one agent bit for bit");
     if (failures != 0)
     {
         std::cerr << failures << " GAE check(s) failed\n";

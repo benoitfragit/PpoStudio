@@ -36,7 +36,7 @@
  * "{project}" stands for the project folder. The executable is looked up in the project
  * folder, then among the programs the build registered (ppokit_register_program), then on
  * the PATH. A command left out is not offered. A command may run another program, e.g. a
- * windowed one for inference: `"inference": {"executable": "FlightControl3D", "arguments": [...]}`.
+ * windowed one for inference: `"inference": {"executable": "my_game", "arguments": [...]}`.
  *
  * Programs that existed before PPOKit keep their own settings file in the project:
  * `"settings": "scenario.json"`. Their network is compiled into them: `"networkEditable": false`
