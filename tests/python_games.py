@@ -11,10 +11,12 @@ The games are small and need only numpy: their spaces are stand-ins for those of
 import argparse
 import hashlib
 import json
+import multiprocessing
 import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -314,6 +316,28 @@ def meet(place):
             time.sleep(0.1)
         os.kill(game, 9)
         self.fail("the game still runs")
+
+    def test_a_game_that_dies_is_told_while_its_helper_still_runs(self):
+        """A program that the game started by a fork has what the game had open: it must not keep the training waiting."""
+        if "fork" not in multiprocessing.get_all_start_methods():
+            self.skipTest("no program is started by a fork here")
+        self.game(LINE + """
+
+def assist():
+    open(f'helper.{os.getpid()}', 'w').close()
+    for output in (1, 2):  # those of the training, which this test reads until their end
+        os.close(output)
+    time.sleep(600)
+""", ("import random\n", "import multiprocessing\nimport os\nimport random\nimport signal\nimport time\n"),
+                  ("        self.pace = pace\n", "        self.pace = pace\n"
+                   "        multiprocessing.get_context('fork').Process(target=assist, daemon=True).start()\n"),
+                  ("        self.steps += 1\n", "        self.steps += 1\n        if self.steps == 5:\n"
+                   "            os.kill(os.getpid(), signal.SIGKILL)\n"))
+        try:
+            self.refuses("the Python program of game.py ended unexpectedly")
+        finally:
+            for helper in self.project.glob("helper.*"):
+                os.kill(int(helper.suffix[1:]), signal.SIGKILL)
 
     def test_a_continuous_action_covers_the_range_of_the_game(self):
         self.write("task.json", dict(TASK, actions={"move": {"head": "gaussian", "names": ["push"], "bounds": [-1, 1],

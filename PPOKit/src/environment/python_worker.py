@@ -470,6 +470,16 @@ def leave_with(parent):
     os._exit(1)
 
 
+# ppokit-run sees that the game is gone when nobody holds these any more.
+channel = [requests, ANSWERS]  # noqa: F821
+
+
+def leave_channel():
+    """In a program that the game started by a fork, which may outlive it."""
+    while channel:  # Once: the programs started by this one may have other files under the same numbers.
+        os.close(channel.pop())
+
+
 def read(stream, size):
     data = stream.read(size)
     if len(data) != size:
@@ -516,6 +526,7 @@ def serve(worker, stream, watching):
 
 if os.name != "nt":  # Windows ends this program itself: see python_process.cpp.
     threading.Thread(target=leave_with, args=(os.getppid(),), daemon=True).start()
+    os.register_at_fork(after_in_child=leave_channel)
 worker = Worker()
 try:
     serve(worker, stream, watching)  # noqa: F821
