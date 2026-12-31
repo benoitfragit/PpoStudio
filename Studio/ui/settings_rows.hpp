@@ -24,9 +24,11 @@ namespace ppokit::studio {
  * @brief Opens a list of settings: one row each, with the explanation on the left, the value
  *        in the middle and the state on the right. Narrow rows stack these in one cell.
  * @param id ImGui identifier of the list.
+ * @param valueInEms Width of the values, in font sizes, when one is wider than a field (two ends of a range, a list of
+ *        numbers); 0 for the usual one.
  * @return False when the list is clipped: draw nothing and do not call EndSettings.
  */
-bool BeginSettings(char const* id);
+bool BeginSettings(char const* id, float valueInEms = 0.F);
 
 /** @brief Closes the list opened by BeginSettings. */
 void EndSettings();

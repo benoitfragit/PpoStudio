@@ -610,11 +610,6 @@ private:
     bool NetworkFileReads();
     /** @brief Opens the network file in place of the drawing; a file that does not read leaves the drawing. */
     void TakeNetworkFile();
-    /**
-     * @brief "Use a curriculum" of a project that declares one.
-     * @return True when the curriculum is used: its stages are then drawn under the switch.
-     */
-    bool DrawCurriculumSwitch();
     /** @brief Switches the curriculum of the project on or off, and says what the next Train does. */
     void SwitchCurriculum(bool enabled);
     void DrawEvaluation();

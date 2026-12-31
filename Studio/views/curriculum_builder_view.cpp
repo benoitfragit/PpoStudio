@@ -1,281 +1,327 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+/**
+ * @file
+ * @brief The edits of a stage: its name and its place, then what passes it, what it sets and its rehearsals.
+ */
 #include "scenario_view.hpp"
 
-#include "ppokit/runtime/curriculum_draft.hpp"
-#include "page_keys.hpp"
+#include "form_panel.hpp"
 #include "studio_theme.hpp"
+
+#include <imgui.h>
 
 #include <algorithm>
 #include <cstdio>
-#include <imgui.h>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace ppokit::studio {
 namespace {
+
 using Json = editor::SettingsJson;
 using editor::StageEdit;
 
-bool Choose(char const* label, std::string& value, std::vector<std::string> const& choices, char const* empty = "Suite passes")
+constexpr char RenameTitle[] = "Rename the stage";
+constexpr char RemoveTitle[] = "###remove-stage";
+/** @brief Room between two actions of a stage, as a share of the space between two words. */
+constexpr float ActionGapScale = 0.5F;
+/** @brief Width of a list of names, in font sizes: the whole column of the values. */
+constexpr float ListWidthInEms = 12.F;
+/** @brief What a stage that waits for a whole suite is said to wait for. */
+constexpr char SuitePasses[] = "Suite passes";
+/** @brief Rule of a stage just given another way to be judged. */
+constexpr int FirstWindow = 50;
+constexpr double FirstShare = 0.8;
+constexpr int FirstUpdates = 20;
+
+/** @brief One choice of a list: what the file holds, and what the page calls it. */
+struct Choice final
 {
+    std::string value;
+    std::string label;
+};
+
+/** @brief The choices of a list of names of the project: each is called by its name. */
+std::vector<Choice> Named(std::vector<std::string> const& names)
+{
+    std::vector<Choice> choices;
+    for (std::string const& name : names) choices.push_back({name, name});
+    return choices;
+}
+
+/** @brief The list of a row of settings. @return True when `value` changed. */
+bool Choose(char const* id, std::string& value, std::vector<Choice> const& choices)
+{
+    auto const held = std::find_if(choices.begin(), choices.end(), [&](Choice const& choice) { return choice.value == value; });
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ListWidthInEms);
+    if (!ImGui::BeginCombo(id, held == choices.end() ? value.c_str() : held->label.c_str())) return false;
     bool changed = false;
-    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x * .55F, ImGui::GetFontSize() * 18.F));
-    if (ImGui::BeginCombo(label, value.empty() ? empty : value.c_str()))
+    for (Choice const& choice : choices)
     {
-        for (auto const& choice : choices)
-        {
-            if (ImGui::Selectable(choice.empty() ? empty : choice.c_str(), choice == value))
-            {
-                value = choice;
-                changed = true;
-            }
-        }
-        ImGui::EndCombo();
+        if (!ImGui::Selectable(choice.label.c_str(), choice.value == value) || choice.value == value) continue;
+        value = choice.value;
+        changed = true;
     }
+    ImGui::EndCombo();
     return changed;
 }
 
-bool Count(char const* label, Json& object, std::string const& key, std::uint64_t initial)
+/** @brief The number of a row of settings, kept in the file under `key`. */
+void Count(char const* id, Json& object, std::string const& key, std::uint64_t initial)
 {
     auto value = object.value(key, initial);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
-    if (!ImGui::InputScalar(label, ImGuiDataType_U64, &value)) return false;
-    object[key] = value;
-    return true;
+    if (ImGui::InputScalar(id, ImGuiDataType_U64, &value)) object[key] = value;
 }
 
-bool Button(char const* label, bool enabled = true)
+/** @brief The ways a stage sets a parameter that are not a value of it: not at all, one number, two ends, or as the file has it. */
+constexpr char NotSet[] = "";
+constexpr char OneNumber[] = "/number";
+constexpr char OneRange[] = "/range";
+constexpr char AsWritten[] = "/other";
+
+/** @brief How a stage sets a parameter: one of the ways above, or the value itself for a parameter with a list of them. */
+std::string HowSet(schema::TaskSchema const& task, schema::ScenarioParameter const& parameter, Json const& payload)
 {
-    auto const& style = ImGui::GetStyle();
-    auto const width = ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.F;
-    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
-        ImGui::SameLine();
-    ImGui::BeginDisabled(!enabled);
-    bool const pressed = ImGui::Button(label);
-    ImGui::EndDisabled();
-    return pressed;
+    auto const value = payload.find(parameter.name);
+    if (value == payload.end()) return NotSet;
+    if (parameter.type == schema::ParameterType::Enum && value->is_string()) return value->get<std::string>();
+    bool const number = parameter.type == schema::ParameterType::Float || parameter.type == schema::ParameterType::Int;
+    if (number && value->is_number()) return OneNumber;
+    return number && editor::ShapeOfStageValue(task, parameter.name, *value).range ? OneRange : AsWritten;
 }
+
+/** @brief The ways a stage can set a parameter, with the one it uses now. */
+std::vector<Choice> WaysToSet(schema::ScenarioParameter const& parameter, std::string const& now)
+{
+    std::vector<Choice> ways{{NotSet, "As configured"}};
+    if (parameter.type == schema::ParameterType::Enum)
+        for (Choice& value : Named(parameter.values)) ways.push_back(std::move(value));
+    else if (parameter.type == schema::ParameterType::Bool || now == AsWritten) ways.push_back({AsWritten, "Set here"});
+    if (parameter.type == schema::ParameterType::Float || parameter.type == schema::ParameterType::Int)
+    {
+        ways.push_back({OneNumber, "One number"});
+        ways.push_back({OneRange, "A range"});
+    }
+    return ways;
+}
+
+/** @brief Sets a parameter another way: the number it held becomes both ends of a range, the first end the number. */
+void SetParameter(Json& payload, schema::ScenarioParameter const& parameter, std::string const& how)
+{
+    if (how == NotSet)
+    {
+        payload.erase(parameter.name);
+        return;
+    }
+    if (parameter.type == schema::ParameterType::Enum)
+    {
+        payload[parameter.name] = how;
+        return;
+    }
+    auto const held = payload.find(parameter.name);
+    Json value = held == payload.end() ? editor::InitialStageValue(parameter) : *held;
+    if (how == OneRange && value.is_number()) value = Json::array({value, value});
+    else if (how == OneNumber && value.is_array() && !value.empty()) value = Json(value.front());
+    payload[parameter.name] = std::move(value);
+}
+
+/** @brief Why a metric is judged as it is, or where its suite says so. */
+char const* MetricHelp(std::string const& metric)
+{
+    if (metric.empty())
+        return "Set conditions under Evaluation > Suite settings > Pass if. A suite with no conditions passes on its first run.";
+    if (editor::IsRateMetric(metric)) return "Enter the minimum rate above, from 0 to 1. For 80 %, enter 0.8.";
+    return "Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Suite settings > Pass if.";
+}
+
+/** @brief The rule of a stage that becomes judged on `source`: the numbers of the former one mean nothing there. */
+void StartRule(Json& rule, std::string const& source, std::vector<std::string> const& flags, std::vector<std::string> const& suites)
+{
+    for (auto key : {"suite", "metric", "window", "updates", "threshold"}) rule.erase(key);
+    rule["source"] = source;
+    if (source == "episode")
+    {
+        rule["metric"] = flags.front();
+        rule["window"] = FirstWindow;
+        rule["threshold"] = FirstShare;
+    }
+    else if (source == "evaluation") rule["suite"] = suites.front();
+    else rule["updates"] = FirstUpdates;
+}
+
 } // namespace
 
-void ScenarioView::CheckStageRules()
+float ScenarioView::StageActionsWidth()
 {
-    draftProblem_.clear();
-    stageSuites_.reset();
-    if (!task_ || !externalPlan_ || !editor::IsCommonCurriculum(externalCurriculum_)) return;
-    try
-    {
-        stageSuites_.emplace(project_.Evaluations(), task_->metrics);
-        draftProblem_ = editor::CurriculumPlanProblem(*externalPlan_, *task_, &savedExternalCurriculum_);
-        if (draftProblem_.empty()) draftProblem_ = editor::StageEvaluationProblem(*externalPlan_, &*stageSuites_);
-    }
-    catch (std::exception const& error)
-    {
-        draftProblem_ = error.what();
-    }
+    constexpr int Actions = 5;
+    return ImGui::GetFrameHeight() * Actions + ImGui::GetStyle().ItemSpacing.x * ActionGapScale * (Actions - 1);
 }
 
-bool ScenarioView::SetCurriculumDraft(Json draft, std::size_t selected)
+void ScenarioView::DrawStageActions(std::size_t index)
 {
-    if (!CurriculumEditable() || !task_ || !editor::IsCommonCurriculum(externalCurriculum_)) return false;
-    try
+    struct Action final
     {
-        auto plan = runtime::ParseCurriculumDraft(draft);
-        if (selected >= plan.stages.size()) throw std::invalid_argument("Select an existing stage.");
-        draftProblem_ = editor::CurriculumPlanProblem(plan, *task_, &savedExternalCurriculum_);
-        if (draftProblem_.empty())
-            draftProblem_ = editor::StageEvaluationProblem(plan, stageSuites_ ? &*stageSuites_ : nullptr);
-        externalPlan_ = std::move(plan);
-        externalCurriculum_.swap(draft);
-        externalDirty_ = externalCurriculum_ != savedExternalCurriculum_;
-        selectedStage_ = selected;
-        status_.clear();
-        return true;
+        char const* id;
+        StudioIcon icon;
+        char const* help;
+        bool possible;
+    };
+    std::size_t const count = CurriculumStageCount();
+    bool const first = index == 0;
+    bool const last = index + 1 == count;
+    Action const actions[] = {
+        {"##stage-rename", StudioIcon::Edit, "Rename", true},
+        {"##stage-duplicate", StudioIcon::Copy, "Duplicate", true},
+        {"##stage-earlier", StudioIcon::Up, first ? "It is the first stage." : "Move up", !first},
+        {"##stage-later", StudioIcon::Unfolded, last ? "It is the last stage." : "Move down", !last},
+        {"##stage-remove", StudioIcon::Remove, count > 1 ? "Remove" : "A curriculum has at least one stage.", count > 1},
+    };
+    std::optional<StudioIcon> pressed;
+    for (Action const& action : actions)
+    {
+        if (&action != std::begin(actions)) ImGui::SameLine(0.F, ImGui::GetStyle().ItemSpacing.x * ActionGapScale);
+        char const* const help = editingAllowed_ ? action.help : ReadOnlyWhileRunning;
+        if (IconButton(action.id, action.icon, help, editingAllowed_ && action.possible)) pressed = action.icon;
     }
-    catch (std::exception const& error)
+    if (pressed == StudioIcon::Edit)
     {
-        status_ = error.what();
-        statusIsError_ = true;
-        return false;
-    }
-}
-
-bool ScenarioView::ChangeStage(StageEdit edit, std::size_t index, std::string const& name)
-{
-    if (!CurriculumEditable() || !task_ || !editor::IsCommonCurriculum(externalCurriculum_)) return false;
-    try
-    {
-        Json draft = externalCurriculum_;
-        auto const selected = editor::ChangeStage(draft, index, edit, *task_, name);
-        return SetCurriculumDraft(std::move(draft), selected);
-    }
-    catch (std::exception const& error)
-    {
-        status_ = error.what();
-        statusIsError_ = true;
-        return false;
-    }
-}
-
-void ScenarioView::DrawStageTools(std::size_t index)
-{
-    auto const count = CurriculumStageCount();
-    if (ImGui::Button("Add stage")) { ChangeStage(StageEdit::Add, index); return; }
-    ItemTooltip("Insert a stage after this one, using the task defaults.");
-    if (Button("Duplicate")) { ChangeStage(StageEdit::Duplicate, index); return; }
-    ItemTooltip("Copy this stage, including its scenario, rule and rehearsal weights.");
-    if (Button("More actions")) ImGui::OpenPopup("Stage actions");
-    bool rename = false, remove = false;
-    if (ImGui::BeginPopup("Stage actions"))
-    {
-        rename = ImGui::MenuItem("Rename");
-        if (ImGui::MenuItem("Earlier", nullptr, false, index > 0)) ChangeStage(StageEdit::Earlier, index);
-        if (ImGui::MenuItem("Later", nullptr, false, index + 1 < count)) ChangeStage(StageEdit::Later, index);
-        ImGui::Separator();
-        remove = ImGui::MenuItem("Remove", nullptr, false, count > 1);
-        ImGui::EndPopup();
-    }
-    // Both dialogs belong to the inspector. The menu closes as soon as an item is chosen.
-    if (rename)
-    {
-        auto const& name = externalPlan_->stages[index].name;
+        std::string const& name = externalPlan_->stages[index].name;
         std::snprintf(stageName_.data(), stageName_.size(), "%s", name.size() < stageName_.size() ? name.c_str() : "");
-        ImGui::OpenPopup("Stage name");
+        status_.clear();
+        OpenDialog(RenameTitle);
     }
-    if (ImGui::BeginPopup("Stage name"))
+    else if (pressed == StudioIcon::Remove) OpenDialog(RemoveTitle);
+    else if (pressed == StudioIcon::Copy) ChangeStage(StageEdit::Duplicate, index);
+    else if (pressed == StudioIcon::Up) ChangeStage(StageEdit::Earlier, index);
+    else if (pressed == StudioIcon::Unfolded) ChangeStage(StageEdit::Later, index);
+    DrawRenameDialog(index);
+    DrawRemoveDialog(index);
+}
+
+void ScenarioView::DrawRenameDialog(std::size_t index)
+{
+    if (!BeginDialog(RenameTitle)) return;
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(-1.F);
+    bool const entered = ImGui::InputText("##stage-name", stageName_.data(), stageName_.size(),
+        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    // The line of a refusal is there from the start: the buttons stay under the hand.
+    if (statusIsError_ && !status_.empty()) StatusInLine(editor::Health::Watch, status_, {}, ImGui::GetContentRegionAvail().x);
+    else ImGui::Dummy(ImVec2(0.F, ImGui::GetTextLineHeight()));
+    bool const named = stageName_[0] != '\0';
+    FormAnswer const answer = FormButtons({"Rename", StudioIcon::Edit, named ? nullptr : "Type its name first.", named});
+    if (answer == FormAnswer::Cancel)
     {
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        bool const enter = ImGui::InputText("Name", stageName_.data(), stageName_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-        if ((ImGui::Button("Apply name") || enter || AnswerPressed()) && ChangeStage(StageEdit::Rename, index, stageName_.data()))
-            ImGui::CloseCurrentPopup();
-        if (Button("Cancel") || CancelPressed()) ImGui::CloseCurrentPopup();
-        if (statusIsError_ && !status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
-        ImGui::EndPopup();
+        status_.clear();
+        CloseDialog();
     }
-    if (remove) ImGui::OpenPopup("Stage removal");
-    if (ImGui::BeginPopup("Stage removal"))
-    {
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.F);
-        ImGui::Text("Remove '%s' and its rehearsal weights?", externalPlan_->stages[index].name.c_str());
-        ImGui::PopTextWrapPos();
-        if (ImGui::Button("Remove stage") || AnswerPressed())
-        {
-            ChangeStage(StageEdit::Remove, index);
-            ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-            return;
-        }
-        if (Button("Cancel")) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    ImGui::Spacing();
+    else if ((answer == FormAnswer::Accept || (entered && named)) && ChangeStage(StageEdit::Rename, index, stageName_.data())) CloseDialog();
+    EndDialog();
+}
+
+void ScenarioView::DrawRemoveDialog(std::size_t index)
+{
+    // The dialog is one frame late to a stage that was the last: it is about one that exists.
+    index = std::min(index, CurriculumStageCount() - 1);
+    std::string const title = "Remove '" + externalPlan_->stages[index].name + "'?" + RemoveTitle;
+    if (!BeginDialog(title.c_str())) return;
+    MutedWrapped("Its rule, its values and its rehearsal weights go with it.");
+    FormAnswer const answer = FormButtons({"Remove", StudioIcon::Remove});
+    if (answer == FormAnswer::Accept) ChangeStage(StageEdit::Remove, index);
+    if (answer != FormAnswer::None) CloseDialog();
+    EndDialog();
 }
 
 void ScenarioView::DrawStageRuleOptions(std::size_t index)
 {
-    auto const& stage = externalCurriculum_.at("stages")[index];
+    // A copy: a list opened below can replace the whole draft.
+    Json const stage = externalCurriculum_.at("stages")[index];
     Json rule = stage.at("promotion");
-    std::vector<std::string> flags, suites;
+    std::vector<std::string> flags;
+    std::vector<std::string> suites;
     for (auto const& metric : task_->metrics)
         if (metric.kind == schema::MetricKind::Flag) flags.push_back(metric.name);
     if (stageSuites_)
         for (auto const& suite : stageSuites_->Suites())
             if (suite.duringTraining) suites.push_back(suite.name);
-    std::vector<std::string> sources{"updates"};
-    if (!flags.empty()) sources.push_back("episode");
-    if (!suites.empty()) sources.push_back("evaluation");
+    if (!BeginSettings("rule-options")) return;
+    ImGui::BeginDisabled(!editingAllowed_);
+    DrawRuleSource(rule, flags, suites);
+    bool advance = stage.value("auto_advance", true);
+    SettingLabel("Advance automatically", "Off: the training stays at this stage, and the following ones do not run.");
+    bool const changedAdvance = ImGui::Checkbox("##advance", &advance);
+    double seconds = stage.value("max_seconds", 0.);
+    SettingLabel("Time limit", "Stops the training after this time at the stage. 0: no limit.");
+    bool const changedTime = NumberField("##seconds", seconds, "%.8g");
+    SettingUnit("s");
+    ImGui::EndDisabled();
+    EndSettings();
+    if (!changedTime && !changedAdvance && rule == stage.at("promotion")) return;
+    Json draft = externalCurriculum_;
+    auto& changed = draft.at("stages")[index];
+    changed["promotion"] = std::move(rule);
+    if (changedAdvance) changed["auto_advance"] = advance;
+    if (changedTime) changed["max_seconds"] = seconds;
+    SetCurriculumDraft(std::move(draft), index);
+}
+
+void ScenarioView::DrawRuleSource(Json& rule, std::vector<std::string> const& flags, std::vector<std::string> const& suites)
+{
+    std::vector<Choice> sources{{"updates", "Updates"}};
+    if (!flags.empty()) sources.push_back({"episode", "Episodes"});
+    if (!suites.empty()) sources.push_back({"evaluation", "Evaluation"});
     std::string source = rule.at("source");
-    if (Choose("Advance on", source, sources) && rule.at("source") != source)
-    {
-        for (auto key : {"suite", "metric", "window", "updates", "threshold"}) rule.erase(key);
-        rule["source"] = source;
-        if (source == "episode")
-        {
-            rule["metric"] = flags.front();
-            rule["window"] = 50;
-            rule["threshold"] = 0.8;
-        }
-        else if (source == "evaluation") rule["suite"] = suites.front();
-        else rule["updates"] = 20;
-    }
-    if (suites.empty()) HelpMark("Under Evaluation > Suite settings, enable During training and save a suite.");
+    SettingLabel("Judged on", suites.empty() ? "For an evaluation, switch on During training for a suite under Evaluation > Suite settings."
+                                             : "What passes the stage: its episodes, an evaluation, or a number of updates.");
+    if (Choose("##source", source, sources)) StartRule(rule, source, flags, suites);
     if (source == "episode")
     {
         std::string metric = rule.value("metric", "");
-        if (Choose("Success flag", metric, flags)) rule["metric"] = metric;
+        SettingLabel("Success flag", "The metric that says that an episode succeeded.");
+        if (Choose("##flag", metric, Named(flags))) rule["metric"] = metric;
     }
-    if (source == "evaluation" && stageSuites_)
-    {
-        std::string suite = rule.value("suite", "");
-        if (Choose("Suite", suite, suites, "Any training suite")) rule["suite"] = suite;
-        auto metrics = stageSuites_->MetricNames();
-        metrics.insert(metrics.begin(), "");
-        std::string metric = rule.value("metric", "");
-        if (Choose("Metric", metric, metrics))
-        {
-            if (metric.empty()) { rule.erase("metric"); rule.erase("threshold"); }
-            else rule["metric"] = metric;
-        }
-        if (metric.empty())
-            HelpMark("Set conditions under Evaluation > Suite settings > Pass if. A suite with no conditions passes on its first run.");
-        else if (editor::IsRateMetric(metric))
-            HelpMark("Enter the minimum rate above, from 0 to 1. For 80 %, enter 0.8.");
-        else
-            HelpMark("Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Suite settings > Pass if.");
-    }
-    bool advance = stage.value("auto_advance", true);
-    bool const changedAdvance = ImGui::Checkbox("Advance automatically", &advance);
-    if (index + 1 < CurriculumStageCount()) HelpMark("The following stages will not run until this is enabled.");
-    double seconds = stage.value("max_seconds", 0.);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
-    bool const changedTime = NumberField("Time limit in seconds", seconds, "%.8g");
-    HelpMark("Stop training after this many seconds on this stage. Zero disables the limit.");
-    if (changedTime || changedAdvance || rule != stage.at("promotion"))
-    {
-        Json draft = externalCurriculum_;
-        auto& changed = draft.at("stages")[index];
-        changed["promotion"] = std::move(rule);
-        if (changedAdvance) changed["auto_advance"] = advance;
-        if (changedTime) changed["max_seconds"] = seconds;
-        SetCurriculumDraft(std::move(draft), index);
-    }
+    if (source != "evaluation" || !stageSuites_) return;
+    std::string suite = rule.value("suite", "");
+    std::vector<Choice> tested{{"", "Any training suite"}};
+    for (Choice& choice : Named(suites)) tested.push_back(std::move(choice));
+    SettingLabel("Suite", nullptr);
+    if (Choose("##suite", suite, tested)) rule["suite"] = suite;
+    std::vector<Choice> metrics{{"", SuitePasses}};
+    for (Choice& choice : Named(stageSuites_->MetricNames())) metrics.push_back(std::move(choice));
+    std::string metric = rule.value("metric", "");
+    SettingLabel("Metric", MetricHelp(metric));
+    if (!Choose("##metric", metric, metrics)) return;
+    rule["metric"] = metric;
+    if (!metric.empty()) return;
+    rule.erase("metric");
+    rule.erase("threshold");
 }
 
 void ScenarioView::DrawStageParameters(std::size_t index)
 {
-    auto const& stage = externalCurriculum_.at("stages")[index];
-    Json payload = stage.value("payload", Json::object());
+    Json const before = externalCurriculum_.at("stages")[index].value("payload", Json::object());
+    Json payload = before;
+    if (!BeginSettings("parameters")) return;
+    ImGui::BeginDisabled(!editingAllowed_);
     for (auto const& parameter : task_->scenario)
     {
-        auto const& key = parameter.name;
-        ImGui::PushID(key.c_str());
-        bool enabled = payload.contains(key);
-        if (ImGui::Checkbox(editor::FieldCaption(key).c_str(), &enabled))
-        {
-            if (enabled) payload[key] = editor::InitialStageValue(parameter);
-            else payload.erase(key);
-        }
-        if (enabled && parameter.type == schema::ParameterType::Enum && payload[key].is_string())
-        {
-            auto value = payload.at(key).get<std::string>();
-            if (Choose("Value", value, parameter.values)) payload[key] = value;
-        }
-        if (enabled && (parameter.type == schema::ParameterType::Float || parameter.type == schema::ParameterType::Int))
-        {
-            auto& value = payload.at(key);
-            bool range = editor::ShapeOfStageValue(*task_, key, value).range;
-            if ((range || value.is_number()) && ImGui::Checkbox("Send a range", &range))
-            {
-                auto const old = value;
-                value = range ? Json::array({old, old}) : old.at(0);
-            }
-        }
+        std::string how = HowSet(*task_, parameter, payload);
+        SettingLabel(editor::FieldCaption(parameter.name).c_str(), nullptr);
+        ImGui::PushID(parameter.name.c_str());
+        if (Choose("##how", how, WaysToSet(parameter, how))) SetParameter(payload, parameter, how);
+        ItemTooltip("What the stage sets: its numbers are edited above. The environment decides whether it takes a range.");
         ImGui::PopID();
     }
-    if (payload != stage.value("payload", Json::object()))
-    {
-        Json draft = externalCurriculum_;
-        draft.at("stages")[index]["payload"] = std::move(payload);
-        SetCurriculumDraft(std::move(draft), index);
-    }
+    ImGui::EndDisabled();
+    EndSettings();
+    if (payload == before) return;
+    Json draft = externalCurriculum_;
+    draft.at("stages")[index]["payload"] = std::move(payload);
+    SetCurriculumDraft(std::move(draft), index);
 }
 
 void ScenarioView::DrawRehearsals(std::size_t index)
@@ -284,43 +330,52 @@ void ScenarioView::DrawRehearsals(std::size_t index)
     for (auto key : {"block_updates", "rehearsal_clock", "rehearsal_every_blocks"})
         if (externalCurriculum_.contains(key)) settings[key] = externalCurriculum_.at(key);
     auto const saved = settings;
-    Count("Updates per block", settings, "block_updates", 20);
-    HelpMark("A block is a group of training updates. These settings apply to all stages.");
+    if (!BeginSettings("rehearsals")) return;
+    ImGui::BeginDisabled(!editingAllowed_);
+    SettingLabel("Updates per block", "A block is a group of training updates. The same for all the stages.");
+    Count("##updates", settings, "block_updates", 20);
+    bool const updates = settings.value("block_updates", 20ULL) > 0;
+    SettingState(SettingMark::None, updates ? nullptr : "at least 1");
     std::string clock = settings.value("rehearsal_clock", "stage");
-    if (Choose("Count from", clock, {"stage", "run"})) settings["rehearsal_clock"] = clock;
-    Count("Every N blocks", settings, "rehearsal_every_blocks", 0);
-    HelpMark("Zero disables regular rehearsals. Otherwise rotate among earlier stages every N blocks.");
-    if (settings.value("block_updates", 20ULL) == 0 || settings.value("rehearsal_every_blocks", 0ULL) == 1)
-    {
-        MutedWrapped("Use at least one update per block and a period of zero or at least two.");
-        return;
-    }
-    auto const& stage = externalCurriculum_.at("stages")[index];
-    Json weights = stage.value("rehearsal_weights", Json(nullptr));
+    SettingLabel("Count the blocks from", "From the start of each stage, or of the whole training. The same for all the stages.");
+    if (Choose("##clock", clock, {{"stage", "Stage start"}, {"run", "Training start"}})) settings["rehearsal_clock"] = clock;
+    SettingLabel("Rehearse every", "Plays one of the earlier stages again, in turn. 0: never. The same for all the stages.");
+    Count("##every", settings, "rehearsal_every_blocks", 0);
+    SettingUnit("blocks");
+    bool const period = settings.value("rehearsal_every_blocks", 0ULL) != 1;
+    SettingState(SettingMark::None, period ? nullptr : "0, or at least 2");
+    Json const before = externalCurriculum_.at("stages")[index].value("rehearsal_weights", Json(nullptr));
+    Json weights = before;
+    DrawRehearsalWeights(index, weights);
+    ImGui::EndDisabled();
+    EndSettings();
+    if (!updates || !period || (settings == saved && weights == before)) return;
+    Json draft = externalCurriculum_;
+    draft.update(settings);
+    if (weights.is_null()) draft.at("stages")[index].erase("rehearsal_weights");
+    else draft.at("stages")[index]["rehearsal_weights"] = std::move(weights);
+    SetCurriculumDraft(std::move(draft), index);
+}
+
+void ScenarioView::DrawRehearsalWeights(std::size_t index, Json& weights) const
+{
     bool weighted = !weights.is_null();
-    if (ImGui::Checkbox("Custom weights for this stage", &weighted))
+    SettingLabel("Weights of this stage", "How the blocks are shared with the earlier stages, in place of the period above.\n"
+                                          "0 skips an earlier stage; this one has at least 1.");
+    if (ImGui::Checkbox("##weighted", &weighted))
     {
         if (weighted) weights = {{externalPlan_->stages[index].name, 1}};
         else weights = nullptr;
     }
-    HelpMark("Weights replace the regular period. Use zero to skip an earlier stage and at least one for this stage.");
-    if (weighted)
+    if (weights.is_null()) return;
+    for (std::size_t stage = 0; stage <= index; ++stage)
     {
-        for (std::size_t i = 0; i <= index; ++i)
-        {
-            auto const& name = externalPlan_->stages[i].name;
-            ImGui::PushID(static_cast<int>(i));
-            Count(name.c_str(), weights, name, 0);
-            ImGui::PopID();
-        }
-    }
-    if (settings != saved || weights != stage.value("rehearsal_weights", Json(nullptr)))
-    {
-        Json draft = externalCurriculum_;
-        draft.update(settings);
-        if (weighted) draft.at("stages")[index]["rehearsal_weights"] = std::move(weights);
-        else draft.at("stages")[index].erase("rehearsal_weights");
-        SetCurriculumDraft(std::move(draft), index);
+        std::string const& name = externalPlan_->stages[stage].name;
+        ImGui::PushID(static_cast<int>(stage));
+        SettingLabel(name.c_str(), nullptr);
+        Count("##weight", weights, name, 0);
+        ImGui::PopID();
     }
 }
+
 } // namespace ppokit::studio

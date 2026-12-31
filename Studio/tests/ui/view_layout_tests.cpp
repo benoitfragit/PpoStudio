@@ -44,6 +44,14 @@ bool Has(std::string const& text, std::string const& part)
     return text.find(part) != std::string::npos;
 }
 
+/** @brief How many times `part` occurs in `text`. */
+int Occurrences(std::string const& text, std::string const& part)
+{
+    int count = 0;
+    for (std::size_t found = text.find(part); found != std::string::npos; found = text.find(part, found + part.size())) ++count;
+    return count;
+}
+
 /** @brief Middle of the item just drawn. */
 ImVec2 ItemCenter()
 {
@@ -92,12 +100,15 @@ void DimmedButtonsHaveAnOutline()
     Check(button(true, true) == 0, "one that can be pressed is a plain block");
 }
 
-/** @brief The text of the frame drawn with the pointer at `point`: its tooltip included. */
-std::string Hover(std::function<void()> const& content, ImVec2 point)
+/** @brief Frames after which a tooltip that waits a little is there. */
+constexpr int PatientFrames = 30;
+
+/** @brief The text of the last of `frames` frames drawn with the pointer at `point`: its tooltip included. */
+std::string Hover(std::function<void()> const& content, ImVec2 point, int frames = 2)
 {
     ImGui::GetIO().AddMousePosEvent(point.x, point.y);
-    Frame(content);
-    std::string const text = Frame(content);
+    std::string text;
+    for (int frame = 0; frame < frames; ++frame) text = Frame(content);
     ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
     Frame(content);
     return text;
@@ -211,6 +222,58 @@ void StatusLineSaysTheStateInPlainWords()
     Check(Has(text, "Ready to train."), "a status line shows its sentence");
     Check(Has(text, "network.json cannot be opened.") && Has(text, "Open the file and fix line 12."),
         "a status line shows what is wrong and what to do");
+}
+
+/** @brief A state on one line: what is under it does not move when the words get longer, and nothing of them is lost. */
+void AStateKeepsItsLine()
+{
+    std::string const refusal = "Not saved: stage 'far' sets the distance from 0.5 to 9, and the task allows 0.2 to 1.5.";
+    std::string sentence;
+    std::string detail;
+    ImVec2 middle{};
+    ImVec2 under{};
+    auto const draw = [&]() {
+        studio::StatusInLine(editor::Health::Watch, sentence, detail, 200.F);
+        middle = ItemCenter();
+        ImGui::Button("under");
+        under = ItemCenter();
+    };
+    sentence = "Not started yet.";
+    Frame(draw);
+    float const rest = under.y;
+    sentence = refusal;
+    std::string const text = Frame(draw);
+    Check(under.y == rest && Has(text, refusal), "a long state takes the line of a short one: " + text);
+    Check(middle.x * 2.F < 230.F, "it ends where it was told to");
+    Check(Occurrences(Hover(draw, middle, PatientFrames), refusal) == 2, "and it is whole in its tooltip");
+    sentence = "Far";
+    detail = refusal;
+    Frame(draw);
+    Check(under.y == rest && Occurrences(Hover(draw, middle, PatientFrames), refusal) == 2, "so is its detail");
+}
+
+/** @brief A list whose values are wider than a field gives them their room, and keeps the names in their column. */
+void WideValuesHaveTheirRoom()
+{
+    constexpr float RangeInEms = 16.F;
+    float valueRoom = 0.F;
+    float valueStart = 0.F;
+    auto const list = [&](float valueInEms) {
+        Frame([&]() {
+            if (!studio::BeginSettings("ranges", valueInEms)) return;
+            studio::SettingLabel("Distance", nullptr);
+            valueStart = ImGui::GetCursorScreenPos().x;
+            valueRoom = ImGui::GetContentRegionAvail().x;
+            studio::SettingState(studio::SettingMark::Changed);
+            studio::EndSettings();
+        });
+    };
+    list(0.F);
+    float const usualStart = valueStart;
+    Check(valueRoom < RangeInEms * ImGui::GetFontSize(), "a list of fields has the usual column of values");
+    list(RangeInEms);
+    Check(valueRoom >= RangeInEms * ImGui::GetFontSize() - 0.5F && valueStart == usualStart,
+        "a list of ranges has a wider one, that starts at the same place");
 }
 
 void SettingsSayDefaultOrOfferReset()
@@ -703,6 +766,8 @@ int Run()
     HeaderActionsFitANarrowWindow();
     SectionSubtitleFitsTheColumn();
     StatusLineSaysTheStateInPlainWords();
+    AStateKeepsItsLine();
+    WideValuesHaveTheirRoom();
     SettingsSayDefaultOrOfferReset();
     SettingsFitAfterResize();
     AdvancedSettingsFoldAndUnfold();

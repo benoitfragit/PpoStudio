@@ -328,12 +328,22 @@ void MonoText(char const* text, ImVec4 color)
     PopMonoFont();
 }
 
-void TitleText(char const* text, float scale)
+void PushTitleFont(float scale)
 {
     // Without a loaded heading font (headless tests) ImGui keeps the current font.
     ImGui::PushFont(headingFont, ImGui::GetStyle().FontSizeBase * scale);
-    ImGui::TextUnformatted(text);
+}
+
+void PopTitleFont()
+{
     ImGui::PopFont();
+}
+
+void TitleText(char const* text, float scale)
+{
+    PushTitleFont(scale);
+    ImGui::TextUnformatted(text);
+    PopTitleFont();
 }
 
 bool AccentButton(char const* label)

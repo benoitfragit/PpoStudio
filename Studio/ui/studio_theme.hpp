@@ -62,6 +62,11 @@ void PopMonoFont();
 /** @brief One line of text in the monospace font. */
 void MonoText(char const* text, ImVec4 color);
 
+/** @brief Switches to the heading font, for a title drawn otherwise than by TitleText; closed by PopTitleFont. */
+void PushTitleFont(float scale = 1.F);
+/** @brief Closes PushTitleFont. */
+void PopTitleFont();
+
 /**
  * @brief One line of text in the heading font.
  * @param text Text, one line.

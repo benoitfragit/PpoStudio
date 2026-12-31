@@ -10,6 +10,53 @@ namespace {
 
 using namespace window_tests;
 
+/** @brief Whether the list of the stages of the reach project says where a training stands. */
+bool Marked(std::string const& page)
+{
+    for (char const* stage : {"near", "far"})
+        for (char const* mark : {" done", " now"})
+            if (page.find(std::string(stage) + mark) != std::string::npos) return true;
+    return false;
+}
+
+/** @brief The text of the frame drawn with the pointer at rest on `point`: its tooltip, which waits a little, comes with it. */
+template<typename View>
+std::string TooltipAt(View& view, ImVec2 point)
+{
+    constexpr int PatientFrames = 40;
+    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+    for (int frame = 0; frame < PatientFrames; ++frame) Frame(view);
+    std::string text;
+    Frame(view, &text);
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(view);
+    return text;
+}
+
+/** @brief Whether a dialog, a menu or a list is open. */
+bool PopupOpen()
+{
+    return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+}
+
+/** @brief While a program runs the actions of the stages keep their places, and a click on one changes nothing. */
+template<typename Host>
+void NothingEditedWhileRunning(Host& running)
+{
+    std::vector<std::string> const stages = running.view.CurriculumStageNames();
+    for (char const* id : {"+ Add", "##stage-rename", "##stage-duplicate", "##stage-later", "##stage-remove"})
+    {
+        ImVec2 const action = FindItem(running, id);
+        Check(action.x >= 0.F, std::string("while a program runs the action keeps its place: ") + id);
+        if (action.x < 0.F) continue;
+        Check(TooltipAt(running, action).find("Read only while a program runs.") != std::string::npos,
+            std::string("it says why it is not offered: ") + id);
+        Click(running, action);
+        Check(running.view.CurriculumStageNames() == stages && !running.view.Dirty() && !PopupOpen(),
+            std::string("a click on it changes nothing: ") + id);
+    }
+}
+
 /**
  * @brief The curriculum ppokit-run executes is a list of stages; the page says where the
  *        training stands in it, and nothing about the file but the link that opens it.
@@ -22,11 +69,9 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
     schema::SaveProject(project);
 
     std::string page = CurriculumPage(folder);
-    Check(InOrder(page, {"[ 1  near ]", "[ 2  far ]", "Stage 1 \xC2\xB7 near"})
-            && page.find(" \xC2\xB7 now") == std::string::npos,
+    Check(InOrder(page, {"Stages", "+ Add", "1 near", "2 far", "near Stage 1"}) && !Marked(page),
         "the stages are listed in training order; before a training none is marked: " + page);
     Check(page.find("Moves on when { 80 } % of { 50 } episodes succeed.") != std::string::npos
-            && page.find("This stage sets") != std::string::npos
             && page.find("| Start distance | from { 0.2 } to { 0.5 } |") != std::string::npos
             && page.find("{ 1.5 }") == std::string::npos && page.find("| Source |") == std::string::npos,
         "the selected stage says its promotion rule as a sentence and shows only what it sets: the two ends of a "
@@ -35,13 +80,27 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
             && page.find("ppokit.curriculum/1") == std::string::npos && page.find("| Id |") == std::string::npos
             && page.find("reach-distance") == std::string::npos,
         "what only the file format needs (its schema, its id) is not on the page: " + page);
-    Check(page.find("Not started yet.") != std::string::npos, "before a training, the page says nothing has progressed");
-    Check(page.find("[x] Use a curriculum") != std::string::npos && page.find("[ Revert ] [ Save ]") != std::string::npos,
-        "the page has its header, with Revert and Save, and its switch: " + page);
-    Check(page.find("Open the file") != std::string::npos && page.find("curriculum.json") == std::string::npos
+    Check(page.find("Not started yet. [x] Use a curriculum") != std::string::npos,
+        "before a training, the line of the state says that nothing has progressed, with the switch at its end: " + page);
+    Check(page.find("Revert") == std::string::npos && page.find("Save") == std::string::npos,
+        "Revert and Save are not there while there is nothing to save: " + page);
+    Check(page.find("curriculum.json") == std::string::npos && page.find("Open the file") == std::string::npos
             && page.find("Copy the path") == std::string::npos && page.find("Read the file again") == std::string::npos
             && page.find("\nFile") == std::string::npos,
-        "of the file the page keeps one link, at its end, and no section: " + page);
+        "the page says nothing of the file: " + page);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(studio::ProjectWindow::Section::Curriculum);
+        Frame(window);
+        // The page keeps one action on the file, in the menu of the rare ones.
+        Click(window, studio::ViewActionCenter(2));
+        std::string menu;
+        Frame(window, &menu);
+        Check(menu.find("Open the file") != std::string::npos && menu.find("Read the file again") == std::string::npos,
+            "the menu \"...\" opens the file: " + menu);
+        Press(window, ImGuiKey_Escape);
+        Check(!PopupOpen(), "Escape closes the menu");
+    }
 
     // Curriculum switched off: the header, the switch and the explanation; the stages are kept but not shown.
     {
@@ -49,9 +108,10 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         schema::SetCurriculumEnabled(switched, false);
     }
     page = CurriculumPage(folder);
-    Check(page.find("[ ] Use a curriculum") != std::string::npos
-            && page.find("1  near") == std::string::npos && page.find("Moves on") == std::string::npos,
-        "a curriculum switched off shows only its switch: " + page);
+    Check(InOrder(page, {"No curriculum: Train uses the environment as it is.", "[ Use a curriculum ]"})
+            && page.find("1 near") == std::string::npos && page.find("Moves on") == std::string::npos
+            && page.find("Not started yet.") == std::string::npos,
+        "a curriculum switched off shows only the sentence that says so and its button: " + page);
     {
         auto switched = schema::LoadProject(folder);
         schema::SetCurriculumEnabled(switched, true);
@@ -66,17 +126,16 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
             "auto_advance": true, "max_seconds": 0.0},
         "last_evaluation": "", "reason": "Maintained: 22/31 successes; validation requires 80% over 50 episodes."})"));
     page = CurriculumPage(folder);
-    Check(page.find("Stage 2 of 2: far 71 % success over 31 of 50 episodes\n") != std::string::npos
+    Check(page.find("Stage 2 of 2: far 71 % success over 31 of 50 episodes [x] Use a curriculum\n") != std::string::npos
             && page.find("Current window") == std::string::npos && page.find("Last decision") == std::string::npos
             && page.find("Show the progress file") == std::string::npos,
         "where the training stands is one line: the stage and the share of its episodes that succeed: " + page);
     Check(page.find("The curriculum is completed when { 80 } % of { 50 } episodes succeed.") != std::string::npos
             && page.find("Moves on") == std::string::npos,
         "nothing follows the last stage: its rule says what completes the curriculum: " + page);
-    Check(InOrder(page, {"[ 1  near ]", "[ 2  far \xC2\xB7 now ]"})
-            && page.find("Stage 2 \xC2\xB7 far training is at this stage") != std::string::npos
+    Check(InOrder(page, {"1 near done", "2 far now", "far Stage 2"})
             && page.find("| Start distance | from { 0.5 } to { 1.5 } |") != std::string::npos && page.find("{ 0.2 }") == std::string::npos,
-        "the stage training is at is marked in the list and shown first: " + page);
+        "the stage training is at is marked in the list, as the one it passed, and shown first: " + page);
     {
         studio::ProjectWindow window(folder, {RunnerProgram()});
         window.Show(studio::ProjectWindow::Section::Curriculum);
@@ -87,11 +146,10 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         if (first.x >= 0.F) Click(window, first);
         std::string chosen;
         Frame(window, &chosen);
-        Check(chosen.find("Stage 1 \xC2\xB7 near") != std::string::npos
-                && chosen.find("[ 2  far \xC2\xB7 now ]") != std::string::npos
+        Check(chosen.find("near Stage 1") != std::string::npos && chosen.find("far Stage 2") == std::string::npos
+                && chosen.find("2 far now") != std::string::npos
                 && chosen.find("| Start distance | from { 0.2 } to { 0.5 } |") != std::string::npos
-                && chosen.find("Moves on when { 80 } % of { 50 } episodes succeed.") != std::string::npos
-                && chosen.find("training is at this stage") == std::string::npos,
+                && chosen.find("Moves on when { 80 } % of { 50 } episodes succeed.") != std::string::npos,
             "another stage can be looked at: " + chosen);
         Check(!window.Unsaved(), "looking at a stage changes nothing");
     }
@@ -103,22 +161,23 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         status["window"] = {{"episodes", 0}, {"successes", 0}};
         WriteOrderedJson(folder / "checkpoints" / "curriculum-status.json", status);
         page = CurriculumPage(folder);
-        Check(page.find("Completed: all 2 stages passed\n") != std::string::npos && page.find(" \xC2\xB7 now") == std::string::npos
-                && page.find("Stage 2 of 2") == std::string::npos && page.find("training is at this stage") == std::string::npos,
+        Check(page.find("Completed: all 2 stages passed [x] Use a curriculum\n") != std::string::npos
+                && InOrder(page, {"1 near done", "2 far done"}) && page.find("far now") == std::string::npos
+                && page.find("Stage 2 of 2") == std::string::npos,
             "a completed curriculum says it is completed, not that a stage is in progress: " + page);
 
         status["plan"] = "another-plan";
         WriteOrderedJson(folder / "checkpoints" / "curriculum-status.json", status);
         page = CurriculumPage(folder);
         Check(page.find("does not match this curriculum") != std::string::npos
-                && page.find("Completed:") == std::string::npos && page.find("2 / 2 passed") == std::string::npos,
+                && page.find("Completed:") == std::string::npos && !Marked(page),
             "a different plan with the same length cannot mark the stages passed: " + page);
         status["plan"] = "reach-distance";
         status["completed"] = false;
         status["count"] = 3;
         WriteOrderedJson(folder / "checkpoints" / "curriculum-status.json", status);
         page = CurriculumPage(folder);
-        Check(page.find("does not match this curriculum") != std::string::npos && page.find(" \xC2\xB7 now") == std::string::npos,
+        Check(page.find("does not match this curriculum") != std::string::npos && !Marked(page),
             "a status with another stage count cannot select a current stage: " + page);
 
         status["count"] = 2;
@@ -128,7 +187,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         WriteOrderedJson(folder / "checkpoints" / "curriculum-status.json", status);
         page = CurriculumPage(folder);
         Check(page.find("does not match this curriculum") != std::string::npos
-                && page.find("Completed:") == std::string::npos && page.find("2 / 2 passed") == std::string::npos,
+                && page.find("Completed:") == std::string::npos && !Marked(page),
             "only the final stage can complete a plan: " + page);
     }
 
@@ -136,8 +195,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         nlohmann::ordered_json::parse(R"({"schema": "another/1", "stage": 3})"));
     page = CurriculumPage(folder);
     Check(page.find("not a curriculum status") != std::string::npos && page.find(" of 2: ") == std::string::npos
-            && page.find(" \xC2\xB7 now") == std::string::npos
-            && page.find("[ 1  near ]") != std::string::npos,
+            && !Marked(page) && page.find("1 near") != std::string::npos,
         "an unknown progress file is said to be unknown, never read as a stage; the stages stay shown: " + page);
 
     // A file that reads but that ppokit-run would refuse: the page and the menu say so, with its message.
@@ -152,7 +210,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         Frame(window, &text);
         Check(text.find("ppokit-run would refuse this curriculum.") != std::string::npos
                 && text.find("invalid episode criterion of stage 'near'") != std::string::npos
-                && text.find("[ 1  near ]") == std::string::npos,
+                && text.find("1 near") == std::string::npos,
             "a curriculum ppokit-run would refuse is reported with its message: " + text);
         Check(window.IssueText(studio::ProjectWindow::Section::Curriculum).find("ppokit-run would refuse this curriculum.") == 0,
             "and the Curriculum entry of the menu carries the problem");
@@ -242,6 +300,8 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
         "refused again: " + window.Status());
     Check(view.SetExternalScalar("/stages/1/payload/start_distance/1", 1.5), "the value is corrected");
     Check(view.SetExternalScalar("/stages/1/promotion/window", std::uint64_t{45}), "and another one changed");
+    // Save is in the header once a frame has shown the change.
+    Frame(window);
     Click(window, studio::ViewActionCenter(1));
     Frame(window, &page);
     Check(!window.Unsaved() && view.Status() == "Curriculum saved." && window.Status().empty()
@@ -268,6 +328,7 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
         Check(view.SetExternalScalar("/stages/0/payload/start_distance/0", 0.7) && !window.SaveAll()
                 && view.Status() == "Not saved: Stage 'near' sets Start distance from 0.7 to 0.2: the first number cannot be above the second.",
             "that value is checked once the page changes it: " + view.Status());
+        Frame(window);
         Click(window, studio::ViewActionCenter(0));
         WriteOrderedJson(file, expected);
         std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(6));
@@ -285,6 +346,7 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
         Check(!window.SaveAll() && view.Status() == "Not saved: the file changed on disk. Press Revert, then change it again."
                 && ReadOrderedJson(file) == other,
             "a file changed by another program is not overwritten, and the way out is said: " + view.Status());
+        Frame(window);
         Click(window, studio::ViewActionCenter(0));
         window.Scenario().SelectCurriculumStage(0);
         Frame(window, &page);
@@ -315,7 +377,6 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
         studio::ScenarioView view;
         void Draw()
         {
-            view.DrawCurriculumHeader();
             view.DrawCurriculum();
         }
     };
@@ -336,35 +397,37 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
     Frame(running, &page);
     Check(page.find("Read only while a program runs.") != std::string::npos, "in the same words during a training: " + page);
 
-    // At a narrow width, the stage selector is still usable during a run.
+    // At a narrow width, the list of the stages stands above the one chosen, and is still usable during a run.
     auto& io = ImGui::GetIO();
     ImVec2 const originalSize = io.DisplaySize;
     io.DisplaySize = ImVec2(480.F, 720.F);
     Frame(running);
-    ImVec2 const picker = FindItem(running, "##stage-picker");
-    Check(picker.x >= 0.F, "a compact stage picker fits the narrow window");
-    if (picker.x >= 0.F)
+    ImVec2 const first = FindItem(running, "###stage-0");
+    Check(first.x >= 0.F, "the first stage can be inspected during training");
+    if (first.x >= 0.F)
     {
-        Click(running, picker);
-        ImVec2 const first = FindItem(running, "###stage-0");
-        Check(first.x >= 0.F, "the first stage can be inspected during training");
-        if (first.x >= 0.F) Click(running, first);
+        Click(running, first);
         Frame(running, &page);
-        Check(page.find("Stage 1 \xC2\xB7 near") != std::string::npos && page.find("Add stage") == std::string::npos
-                && page.find("Duplicate") == std::string::npos && !running.view.Dirty(),
-            "inspecting another stage during training cannot edit it: " + page);
+        Check(page.find("near Stage 1") != std::string::npos && page.find("{ ") == std::string::npos && !running.view.Dirty(),
+            "inspecting another stage during training offers no field: " + page);
     }
     io.DisplaySize = originalSize;
+    NothingEditedWhileRunning(running);
 
     // Hovering the name of a value says what the task allows, never where the value is in the file.
     RunningHost hovered{studio::ScenarioView(project)};
     hovered.view.SelectCurriculumStage(1);
     Frame(hovered);
-    float const fieldX = FindItem(hovered, "Add stage").x + 45.F;
+    // The names stand at the left of the card of the stage.
+    float nameX = -1.F;
+    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::string(window->Name).find("/stage_") != std::string::npos)
+            nameX = window->Pos.x + window->WindowPadding.x + ImGui::GetFontSize();
+    Check(nameX > 0.F, "the stage chosen has a card");
     std::string tips;
     for (float y = 0.F; y < 420.F; y += 6.F)
     {
-        ImGui::GetIO().AddMousePosEvent(fieldX, y);
+        ImGui::GetIO().AddMousePosEvent(nameX, y);
         // A tooltip waits a little.
         for (int frame = 0; frame < 30; ++frame)
         {
@@ -425,6 +488,9 @@ void TrainAfterCurriculumChange(std::filesystem::path const& into)
     // The rule of the stage is changed in the page: the save says what the next Train does.
     window.Show(Section::Curriculum);
     Frame(window);
+    Frame(window, &text);
+    Check(InOrder(ViewText(text), {"Stage 2 of 2: far", "stage updates completed", "1 near done", "2 far now", "Earlier stages", "[ Check earlier stages ]"}),
+        "the page says where the training stands, and offers to play the stage it passed again: " + ViewText(text));
     // A training from scratch continues nothing: the save then promises nothing about a stage.
     window.Launching().start = studio::LaunchSettings::Start::Fresh;
     Check(window.Scenario().SetExternalScalar("/stages/1/promotion/updates", std::uint64_t{3}) && window.SaveAll()
@@ -452,8 +518,8 @@ void TrainAfterCurriculumChange(std::filesystem::path const& into)
         + window.Scenario().Status());
     Check(ViewText(text).find("Saved. Train restarts at stage 2 (far).") != std::string::npos
             && ViewText(text).find("The curriculum changed.") == std::string::npos
-            && ViewText(text).find(" \xC2\xB7 now") == std::string::npos && ViewText(text).find("Stage 2 of 2: far") == std::string::npos
-            && ViewText(text).find("Stage 2 \xC2\xB7 far") != std::string::npos,
+            && !Marked(ViewText(text)) && ViewText(text).find("Stage 2 of 2: far") == std::string::npos
+            && ViewText(text).find("far Stage 2") != std::string::npos,
         "the page says it once, shows that stage, and no longer the standing of the curriculum as it was: " + ViewText(text));
     Check(window.Launch(schema::ProjectCommand::Train)
             && window.Status() == "Training. The curriculum changed: stage 2 (far) starts again with the trained agent.",
@@ -648,7 +714,8 @@ void CurriculumChosenByTheCommand(std::filesystem::path const& into)
     Frame(window, &text);
     std::string const page = ViewText(text);
     Check(page.find("Train restarts") == std::string::npos, "the page announces no restart: " + page);
-    Check(page.find("does not match") == std::string::npos && page.find("1 / 2 passed") != std::string::npos,
+    Check(page.find("does not match") == std::string::npos && page.find("1 near done") != std::string::npos
+            && page.find("far done") == std::string::npos,
         "only the stage included by the command is marked as passed: " + page);
     Check(window.Scenario().SetExternalScalar("/stages/1/promotion/window", std::uint64_t{40}) && window.SaveAll()
             && window.Scenario().Status() == "Curriculum saved.",
@@ -723,7 +790,7 @@ void BrokenCurriculumFile(std::filesystem::path const& into)
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     Frame(window);
     Frame(window, &text);
-    Check(ViewText(text).find("cannot be read") == std::string::npos && ViewText(text).find("[ 1  near ]") != std::string::npos
+    Check(ViewText(text).find("cannot be read") == std::string::npos && ViewText(text).find("1 near") != std::string::npos
             && window.Status().empty(),
         "once the file reads again, neither the page nor the status says it does not: [" + window.Status() + "] " + ViewText(text));
     Check(window.Launch(schema::ProjectCommand::Train), "and Train starts: " + window.Status());
@@ -764,34 +831,31 @@ void BuildCurriculumInStudio(std::filesystem::path const& folder)
     auto& view = window.Scenario();
     std::string text;
     Frame(window, &text);
-    for (auto action : {"Add stage", "Duplicate", "More actions", "Rehearsals"})
-        Check(text.find(action) != std::string::npos, std::string("stage editor offers ") + action);
-    ImVec2 const more = FindItem(window, "More actions");
-    Check(more.x >= 0.F, "the stage menu is reachable");
-    if (more.x >= 0.F)
+    for (auto part : {"+ Add", "Promotion and evaluation", "Choose parameters", "Rehearsals"})
+        Check(text.find(part) != std::string::npos, std::string("stage editor offers ") + part);
+    // Each action of the stage is an icon at the end of its title, named by its tooltip.
+    for (auto const& [id, help] : std::map<std::string, std::string>{{"##stage-rename", "Rename"}, {"##stage-duplicate", "Duplicate"},
+             {"##stage-later", "Move down"}, {"##stage-remove", "Remove"}})
     {
-        Click(window, more);
-        Frame(window, &text);
-        for (auto action : {"Rename", "Earlier", "Later", "Remove"})
-            Check(text.find(action) != std::string::npos, std::string("stage menu offers ") + action);
-        Click(window, ImVec2(1.F, 1.F));
-        Check(!window.Unsaved(), "dismissing the stage menu changes nothing");
+        ImVec2 const icon = FindItem(window, id.c_str());
+        Check(icon.x >= 0.F, "the action is reachable: " + help);
+        if (icon.x >= 0.F) Check(TooltipAt(window, icon).find(help) != std::string::npos, "its tooltip names it: " + help);
     }
+    Check(!window.Unsaved(), "looking for an action changes nothing");
     Check(view.ChangeStage(StageEdit::Rename, 0, "narrow"), "choose a meaningful name for the first stage");
-    ImVec2 const duplicate = FindItem(window, "Duplicate");
-    Check(duplicate.x >= 0.F, "the duplicate button is reachable");
+    ImVec2 const duplicate = FindItem(window, "##stage-duplicate");
     if (duplicate.x >= 0.F) Click(window, duplicate);
     Frame(window, &text);
-    Check(text.find("2  narrow-2") != std::string::npos, "the duplicate carries the original stage name");
+    Check(text.find("2 narrow-2") != std::string::npos, "the duplicate carries the original stage name: " + text);
     Check(view.ChangeStage(StageEdit::Duplicate, 0), "copy the original again");
     Frame(window, &text);
-    Check(InOrder(text, {"2  narrow-3", "3  narrow-2"}), "the next copy avoids an existing stage name");
+    Check(InOrder(text, {"2 narrow-3", "3 narrow-2"}), "the next copy avoids an existing stage name");
     Check(view.ChangeStage(StageEdit::Remove, 1) && view.ChangeStage(StageEdit::Rename, 1, "middle")
             && view.ChangeStage(StageEdit::Later, 1) && view.ChangeStage(StageEdit::Remove, 1)
             && view.ChangeStage(StageEdit::Add, 1), "edit a stage without leaving Studio");
     Check(window.Unsaved() && ReadOrderedJson(file) == initial, "stages remain a draft until Save");
     Frame(window, &text);
-    Check(text.find("2  middle") != std::string::npos && text.find("3  stage1") != std::string::npos,
+    Check(text.find("2 middle") != std::string::npos && text.find("3 stage1") != std::string::npos,
         "an unsaved stage appears in the list");
     Check(window.SaveAll(), "save edited stages");
     auto const plan = runtime::LoadOrchestrationPlan(file);
@@ -982,12 +1046,13 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     std::string const countLabel = ppokit::editor::FieldCaption("activeCount");
     std::string text;
     Frame(page, &text);
-    Check(text.find("[ Revert ] [ Save ]") != std::string::npos && text.find(teamTitle) != std::string::npos
+    Check(text.find("Find a setting") != std::string::npos && text.find(teamTitle) != std::string::npos
             && text.find(countLabel) != std::string::npos,
         "the Environment page lists the settings the environment lets edit, by group: " + text);
     Check(text.find("unsaved") == std::string::npos && text.find("Reset") == std::string::npos
-            && text.find("The whole file") == std::string::npos && text.find("Show the whole file") != std::string::npos,
-        "nothing is changed, and the whole file stays behind its link");
+            && text.find("[ Save ]") == std::string::npos
+            && text.find("The whole file") != std::string::npos && text.find("Environment module") == std::string::npos,
+        "nothing is changed, and the whole file stays folded");
     std::uint64_t const count = original["blueDefense"]["blueTeam"]["activeCount"].get<std::uint64_t>();
     Check(view.SetScalar("/blueDefense/blueTeam/activeCount", count + 1) && view.UnsavedScenarioChanges() == 1,
         "one value changed is one unsaved change");
@@ -1120,6 +1185,93 @@ void ControlSSavesTheCurriculum(std::filesystem::path const& folder)
     Check(ReadText(file) == written, "nothing is written while a program runs");
 }
 
+/** @brief The curriculum is switched on by the button of its page and off by the small switch of its line, and the file follows. */
+void SwitchedFromItsPage(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto const used = [&folder] { return schema::LoadProject(folder).RunsCommonCurriculum(); };
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    std::string page;
+    Frame(window, &page);
+    ImVec2 const field = FirstTextField(window);
+    ImVec2 const off = FindItem(window, "Use a curriculum");
+    Check(used() && off.x > ImGui::GetIO().DisplaySize.x * 0.5F && off.y < field.y,
+        "the switch is at the right end of the line above the stages: " + page);
+    Check(TooltipAt(window, off).find("Train follows the stages, from easy to hard.") != std::string::npos, "its tooltip explains it");
+    Click(window, off);
+    Frame(window, &page);
+    Check(!used() && InOrder(page, {"No curriculum: Train uses the environment as it is.", "[ Use a curriculum ]"})
+            && page.find("Stages") == std::string::npos,
+        "switched off, the page says it in one sentence: " + page);
+    ImVec2 const on = FindItem(window, "Use a curriculum");
+    Check(on.x > 0.F && TooltipAt(window, on).find("the stages and the progress are kept.") != std::string::npos,
+        "the button has the explanation in its tooltip");
+    if (on.x > 0.F) Click(window, on);
+    Frame(window, &page);
+    ImVec2 const back = FirstTextField(window);
+    Check(used() && page.find("1 near") != std::string::npos && back.x == field.x && back.y == field.y,
+        "switched on again, the stages are back where they were: " + page);
+
+    // A program that runs keeps the curriculum it was started with.
+    struct PageAlone final
+    {
+        studio::ScenarioView view;
+        int asked = 0;
+        void Draw() { asked += view.DrawCurriculum() ? 1 : 0; }
+    };
+    for (bool const enabled : {true, false})
+    {
+        schema::Project project = schema::LoadProject(folder);
+        project.curriculumEnabled = enabled;
+        PageAlone alone{studio::ScenarioView(project)};
+        alone.view.SetEditingAllowed(false);
+        Frame(alone);
+        ImVec2 const locked = FindItem(alone, "Use a curriculum");
+        Check(locked.x > 0.F && TooltipAt(alone, locked).find("Stop the running program to change this.") != std::string::npos,
+            "while a program runs the switch says why it is locked");
+        Click(alone, locked);
+        Check(alone.asked == 0, "and a click on it asks for nothing");
+        alone.view.SetEditingAllowed(true);
+        Click(alone, locked);
+        Check(alone.asked == 1, "once the program ended, one click asks once");
+    }
+}
+
+/** @brief What the page says of the training stands on one line: it changes without moving a field of the page. */
+void TheStateMovesNothing(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto project = schema::LoadProject(folder);
+    project.externalCurriculumProgress = "checkpoints/curriculum-status.json";
+    schema::SaveProject(project);
+    std::filesystem::create_directories(folder / "checkpoints");
+    auto const file = folder / "checkpoints" / "curriculum-status.json";
+    auto const fieldAfter = [&](char const* status) {
+        if (status) WriteOrderedJson(file, nlohmann::ordered_json::parse(status));
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(studio::ProjectWindow::Section::Curriculum);
+        Frame(window);
+        Frame(window);
+        return FirstTextField(window);
+    };
+    ImVec2 const before = fieldAfter(nullptr);
+    Check(before.x > 0.F, "the page has a field");
+    for (char const* status : {R"({"schema": "another/1", "stage": 3})",
+             R"({"schema": "ppokit.curriculum-status/1", "plan": "reach-distance", "stage": "near", "active_stage": "near",
+                 "index": 0, "count": 2, "completed": false, "window": {"episodes": 31, "successes": 22},
+                 "updates": {"stage_start": 0, "last": 12},
+                 "criterion": {"source": "episode", "threshold": 0.8, "window": 50, "updates": 0, "suite": "", "metric": "success",
+                     "auto_advance": true, "max_seconds": 0.0},
+                 "last_evaluation": "", "reason": ""})"})
+    {
+        ImVec2 const after = fieldAfter(status);
+        Check(after.x == before.x && after.y == before.y,
+            "the fields stay where they were: " + std::to_string(before.y) + " then " + std::to_string(after.y));
+    }
+}
+
 /** @brief A curriculum that is not saved is called a curriculum: in the question asked before leaving, and by its own page alone. */
 void NamesTheUnsavedCurriculum(std::filesystem::path const& folder)
 {
@@ -1157,6 +1309,8 @@ void Checks(std::filesystem::path const& root)
     BuildCurriculumInStudio(root / "build_curriculum");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
     ControlSSavesTheCurriculum(root / "control_s");
+    SwitchedFromItsPage(root / "switched_from_its_page");
+    TheStateMovesNothing(root / "state_moves_nothing");
     NamesTheUnsavedCurriculum(root / "unsaved_curriculum");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");

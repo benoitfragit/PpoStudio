@@ -76,6 +76,12 @@ struct ViewProblem final
 void StatusLine(editor::Health health, char const* sentence, char const* detail = nullptr);
 
 /**
+ * @brief The same on one line of `width` pixels, however long the words are: what is under it stays where it is when the
+ *        state changes. What does not fit ends with "..." and is whole in its tooltip.
+ */
+void StatusInLine(editor::Health health, std::string const& sentence, std::string const& detail, float width);
+
+/**
  * @brief Puts the next item on the line of the last one when it fits there; else it starts the next line.
  * @param width Width of the next item, in pixels.
  * @param gap Space before it, in pixels; negative for the usual one.

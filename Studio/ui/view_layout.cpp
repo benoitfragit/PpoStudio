@@ -22,8 +22,21 @@ namespace {
 constexpr float StatusDotInEms = 0.42F;
 /** @brief Thickness of a thin bar, in font sizes. */
 constexpr float ThinBarInEms = 0.25F;
+/** @brief Room under which the detail of a state is left out of its line, in font sizes. */
+constexpr float SmallestDetailInEms = 4.F;
 /** @brief How long a link that copied something reads "Copied". */
 constexpr double CopiedSeconds = 2.0;
+
+/** @brief The colored dot before a state, as an item of the height of the text. */
+void DrawStatusDot(editor::Health health)
+{
+    float const em = ImGui::GetFontSize();
+    float const diameter = em * StatusDotInEms;
+    ImVec2 const corner = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(diameter, em));
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(corner.x + diameter * 0.5F, corner.y + em * 0.5F),
+        diameter * 0.5F, ImGui::GetColorU32(HealthColor(health)));
+}
 
 } // namespace
 
@@ -101,13 +114,8 @@ ImVec2 ItemCenter()
 
 void StatusLine(editor::Health health, char const* sentence, char const* detail)
 {
-    float const em = ImGui::GetFontSize();
-    float const diameter = em * StatusDotInEms;
-    ImVec2 const corner = ImGui::GetCursorScreenPos();
-    float const lineEnd = corner.x + ImGui::GetContentRegionAvail().x;
-    ImGui::Dummy(ImVec2(diameter, em));
-    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(corner.x + diameter * 0.5F, corner.y + em * 0.5F),
-        diameter * 0.5F, ImGui::GetColorU32(HealthColor(health)));
+    float const lineEnd = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    DrawStatusDot(health);
     ImGui::SameLine();
     float const textStart = ImGui::GetCursorPosX();
     ImGui::PushTextWrapPos(0.F);
@@ -133,6 +141,21 @@ void StatusLine(editor::Health health, char const* sentence, char const* detail)
     ImGui::TextUnformatted(detail);
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
+}
+
+void StatusInLine(editor::Health health, std::string const& sentence, std::string const& detail, float width)
+{
+    float const end = ImGui::GetCursorScreenPos().x + width;
+    DrawStatusDot(health);
+    ImGui::SameLine();
+    PushTitleFont();
+    TrimmedText(sentence.c_str(), end - ImGui::GetCursorScreenPos().x, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    PopTitleFont();
+    if (detail.empty()) return;
+    ImGui::SameLine();
+    float const room = end - ImGui::GetCursorScreenPos().x;
+    // Less than a word: the sentence says enough, and its line stays clean.
+    if (room > ImGui::GetFontSize() * SmallestDetailInEms) TrimmedText(detail.c_str(), room, MutedText);
 }
 
 bool CopyLink(char const* label, std::string const& text)

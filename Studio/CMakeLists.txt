@@ -30,7 +30,13 @@ add_library(ppokit_studio_view STATIC
     views/select_panel.cpp
     views/team_critic_panel.cpp
     views/scenario_view.cpp
+    views/environment_settings_view.cpp
+    views/learner_settings_view.cpp
+    views/curriculum_view.cpp
+    views/curriculum_stage_view.cpp
     views/curriculum_builder_view.cpp
+    views/stage_check_view.cpp
+    views/stage_list.cpp
     views/evaluation_view.cpp
     views/export_panel.cpp
     views/time_machine_view.cpp

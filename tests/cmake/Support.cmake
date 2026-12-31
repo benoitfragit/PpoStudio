@@ -60,6 +60,14 @@ target_link_libraries(reach_serial_environment PRIVATE PPOKit::Core)
 target_compile_definitions(reach_serial_environment PRIVATE PPOKIT_TEST_SERIAL_INSTANCES=1)
 ppokit_bind_task_contract(TARGET reach_serial_environment TASK "${_reach_task}" HEADER reach_layout.hpp)
 set_target_properties(reach_serial_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+# And one that lets the settings of its simulation be changed from the Studio.
+add_library(reach_scenario_environment SHARED
+    support/environments/reach_environment.cpp support/environments/scenario_editor.cpp)
+add_dependencies(reach_scenario_environment generate_reach)
+target_include_directories(reach_scenario_environment PRIVATE "${_ppokit_reach}")
+target_link_libraries(reach_scenario_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
+ppokit_bind_task_contract(TARGET reach_scenario_environment TASK "${_reach_task}" HEADER reach_layout.hpp)
+set_target_properties(reach_scenario_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
 # And with a world too large for a frame of the live view.
 add_library(reach_wide_environment SHARED support/environments/reach_environment.cpp)
 add_dependencies(reach_wide_environment generate_reach)

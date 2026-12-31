@@ -3276,8 +3276,7 @@ void ProjectWindow::DrawCurriculum()
     if (BeginViewColumn("curriculum"))
     {
         RefreshCurriculum();
-        scenario_.DrawCurriculumHeader();
-        if (DrawCurriculumSwitch()) scenario_.DrawCurriculum();
+        if (std::optional<bool> const use = scenario_.DrawCurriculum()) SwitchCurriculum(*use);
     }
     EndViewColumn();
 }
@@ -3303,23 +3302,6 @@ void ProjectWindow::SwitchCurriculum(bool enabled)
     {
         Report(std::string("The curriculum switch was not saved: ") + error.what(), true);
     }
-}
-
-bool ProjectWindow::DrawCurriculumSwitch()
-{
-    bool enabled = project_.curriculumEnabled;
-    bool const running = Running();
-    ImGui::BeginDisabled(running);
-    if (ImGui::Checkbox("Use a curriculum", &enabled)) SwitchCurriculum(enabled);
-    ImGui::EndDisabled();
-    if (running) ItemTooltip("Stop the running program to change this.");
-    else ItemTooltip("On: Train follows the stages below, from easy to hard.\n"
-                "Off: Train runs standard training on the environment as configured. The stages and the "
-                "progress already made stay saved: switching the curriculum on again continues at the same "
-                "stage.\n"
-                "Evaluation, BEST, checkpoints, resume and inference work the same either way.");
-    ImGui::Spacing();
-    return project_.curriculumEnabled;
 }
 
 void ProjectWindow::DrawTraining()

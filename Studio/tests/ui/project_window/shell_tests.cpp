@@ -552,8 +552,17 @@ void ProgramSettingsProject(std::filesystem::path const& into)
         "a project without a curriculum file has no Curriculum page: " + curriculum);
     window.Show(Section::Environment);
     window.Scenario().SetWholeFileShown(true);
+    // The groups of the file are open; what they hold opens on demand. A window as high as the page has them all in sight.
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const usual = io.DisplaySize;
+    io.DisplaySize.y = 4000.F;
+    Frame(window);
+    Frame(window);
+    OpenGroup(window, {"/training"}, "/training/startScale");
+    OpenGroup(window, {"/training", "/training/startScale"}, "/training/startScale/stages");
     std::string environment;
     Frame(window, &environment);
+    io.DisplaySize = usual;
     Check(environment.find("| Name | Gear up share | Heading offset degrees | Kind | Other settings |") != std::string::npos
             && environment.find("| runway-heading-offset | 0 | [0, 10] | approach | Bearing degrees [0, 0]") != std::string::npos,
         "the stages of the start scale are a table: the fields they all have in columns, the others on the same row: "
@@ -664,10 +673,10 @@ void ShippedProjectNavigation()
             project.name + ": all the parts of the task are reachable");
         window.Show(Section::Environment);
         Frame(window, &rendered);
-        // Its Save, and either the settings to edit or the reason why there are none.
-        Check(window.Shown() == Section::Environment && rendered.find("[ Revert ] [ Save ]") != std::string::npos
+        // Either the settings to edit or the reason why there are none.
+        Check(window.Shown() == Section::Environment
                 && (rendered.find("Find a setting") != std::string::npos
-                    || (rendered.find("Read only") != std::string::npos
+                    || (rendered.find("read only") != std::string::npos
                         && rendered.find("the scenario is read-only") != std::string::npos)),
             project.name + ": the Environment view edits the settings, or says why it cannot: " + rendered);
         window.Scenario().SetWholeFileShown(true);
@@ -681,10 +690,9 @@ void ShippedProjectNavigation()
             // The last stage does not move on: it completes the curriculum.
             Check(window.Shown() == Section::Curriculum && project.RunsCommonCurriculum()
                 && std::filesystem::exists(project.root / project.externalCurriculum)
-                && rendered.find("[x] Use a curriculum") != std::string::npos && rendered.find("[ 1  ") != std::string::npos
+                && rendered.find("[x] Use a curriculum") != std::string::npos && rendered.find("Stages") != std::string::npos
                 && (rendered.find("Moves on when") != std::string::npos
-                    || rendered.find("The curriculum is completed when") != std::string::npos)
-                && rendered.find("Open the file") != std::string::npos,
+                    || rendered.find("The curriculum is completed when") != std::string::npos),
                 project.name + ": common external curriculum source is visible and executable: " + rendered);
         else
             // Without a curriculum the page is not offered: the task is shown in its place.
@@ -795,48 +803,37 @@ void EscapeCancelsAndEnterAnswers(std::filesystem::path const& into)
         Frame(window);
         studio::ScenarioView& view = window.Scenario();
         std::size_t const stages = view.CurriculumStageCount();
-        ImVec2 const more = FindItem(window, "More actions");
-        Click(window, more);
-        Check(has(Shown(window), "Rename"), "the menu of the stage is open");
-        Press(window, ImGuiKey_Escape);
-        Check(!has(Shown(window), "Rename"), "Escape closes the menu of a stage");
-
-        // Its entries, one under the other, from the top of the menu.
-        auto const choose = [&](char const* entry) {
-            Click(window, more);
-            for (ImGuiWindow const* popup : ImGui::GetCurrentContext()->Windows)
-            {
-                if (!popup->Active || (popup->Flags & ImGuiWindowFlags_Popup) == 0) continue;
-                ImGuiID const wanted = ImHashStr(entry, 0, popup->ID);
-                for (float y = popup->Pos.y + 2.F; y < popup->Pos.y + popup->Size.y; y += 4.F)
-                {
-                    ImVec2 const point(popup->Pos.x + popup->Size.x * 0.5F, y);
-                    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
-                    Frame(window);
-                    if (ImGui::GetCurrentContext()->HoveredId != wanted) continue;
-                    Click(window, point);
-                    return;
-                }
-            }
-            Check(false, std::string("the menu has the entry ") + entry);
-        };
-        choose("Rename");
-        Check(has(Shown(window), "Apply name"), "Rename asks for the name");
+        ImVec2 const rename = FindItem(window, "##stage-rename");
+        ImVec2 const remove = FindItem(window, "##stage-remove");
+        Check(rename.x > 0.F && remove.x > 0.F, "the actions of the stage are at the end of its title");
+        Click(window, rename);
+        Check(has(Shown(window), "Rename the stage"), "Rename asks for the name");
         for (char const letter : {'x', 'y'})
         {
             ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(letter));
             Frame(window);
         }
+        // As in every field of the Studio: the first Escape gives back the text it had, the next one closes the dialog.
         Press(window, ImGuiKey_Escape);
-        Check(!has(Shown(window), "Apply name") && !window.Unsaved(), "one Escape gives the new name up, even from its field");
+        Press(window, ImGuiKey_Escape);
+        Check(!has(Shown(window), "Rename the stage") && !window.Unsaved(), "Escape gives the new name up");
 
-        choose("Remove");
-        Check(has(Shown(window), "and its rehearsal weights?"), "Remove asks first");
-        Press(window, ImGuiKey_Escape);
-        Check(!has(Shown(window), "and its rehearsal weights?") && view.CurriculumStageCount() == stages, "Escape keeps the stage");
-        choose("Remove");
+        Click(window, rename);
+        ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>('z'));
+        Frame(window);
         Press(window, ImGuiKey_Enter);
-        Check(!has(Shown(window), "and its rehearsal weights?") && view.CurriculumStageCount() + 1 == stages, "Enter removes it");
+        Check(!has(Shown(window), "Rename the stage") && view.CurriculumStageNames().front() == "z" && window.Unsaved(),
+            "Enter in the field gives the name typed: " + view.CurriculumStageNames().front());
+        Click(window, studio::ViewActionCenter(0));
+        Check(!window.Unsaved(), "Revert gives the stage its name back");
+
+        Click(window, remove);
+        Check(has(Shown(window), "its rehearsal weights go with it."), "Remove asks first");
+        Press(window, ImGuiKey_Escape);
+        Check(!has(Shown(window), "its rehearsal weights go with it.") && view.CurriculumStageCount() == stages, "Escape keeps the stage");
+        Click(window, remove);
+        Press(window, ImGuiKey_Enter);
+        Check(!has(Shown(window), "its rehearsal weights go with it.") && view.CurriculumStageCount() + 1 == stages, "Enter removes it");
         view.Reload();
     }
     {
@@ -932,10 +929,14 @@ void TypingMovesNothing(std::filesystem::path const& folder)
     ImVec2 const after = FirstTextField(window);
     Check(std::fabs(after.y - before.y) < 1.F && std::fabs(after.x - before.x) < 1.F,
         "the fields stay where they were: " + std::to_string(before.y) + " then " + std::to_string(after.y));
-    Click(window, studio::ViewActionCenter(1));
     std::string text;
     Frame(window, &text);
-    Check(!window.Unsaved() && text.find("Curriculum saved.") < text.find("[ Revert ]"),
+    Check(InOrder(text, {"Task Curriculum", "Unsaved changes", "[ Revert ]", "[ Save ]", "Not started yet."}),
+        "Revert and Save come in the header with the first change: " + text);
+    Click(window, studio::ViewActionCenter(1));
+    Frame(window, &text);
+    Check(!window.Unsaved() && InOrder(text, {"Task Curriculum", "Curriculum saved.", "Not started yet."})
+            && text.find("[ Save ]") == std::string::npos,
         "what Save answers stands in the header, where \"Unsaved changes\" was: " + text);
     ImVec2 const saved = FirstTextField(window);
     Check(std::fabs(saved.y - before.y) < 1.F && std::fabs(saved.x - before.x) < 1.F,

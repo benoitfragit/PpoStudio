@@ -314,6 +314,35 @@ inline ImVec2 FindItem(View& view, char const* label, ImGuiID scope = 0)
     return found;
 }
 
+/**
+ * @brief Opens, as the mouse does, a group folded in the form of a settings file.
+ * @param above JSON pointers of the groups that hold it, outermost first.
+ * @param path JSON pointer of the group to open.
+ */
+template<typename View>
+inline void OpenGroup(View& view, std::vector<std::string> const& above, std::string const& path)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 3.F; y < io.DisplaySize.y; y += 8.F)
+    {
+        for (float x = 5.F; x < io.DisplaySize.x; x += 40.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view);
+            ImGuiWindow const* const window = ImGui::GetCurrentContext()->HoveredWindow;
+            if (window == nullptr || ImGui::GetCurrentContext()->HoveredId == 0) continue;
+            ImGuiID scope = window->ID;
+            for (std::string const& group : above) scope = ImHashStr(group.c_str(), 0, scope);
+            if (ImGui::GetCurrentContext()->HoveredId != ImHashStr(("###" + path).c_str(), 0, ImHashStr("fold", 0, scope))) continue;
+            Click(view, ImVec2(x, y));
+            return;
+        }
+    }
+    io.AddMousePosEvent(-1.F, -1.F);
+    Frame(view);
+    Check(false, "the form has the group " + path);
+}
+
 /** @brief Whether the parts stand in `text` in that order. */
 inline bool InOrder(std::string const& text, std::vector<std::string> const& parts)
 {

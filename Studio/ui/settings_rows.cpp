@@ -32,11 +32,12 @@ constexpr float SettingRowPaddingInEms = 0.55F;
 
 } // namespace
 
-bool BeginSettings(char const* id)
+bool BeginSettings(char const* id, float valueInEms)
 {
     float const em = ImGui::GetFontSize();
+    float const valueColumn = std::max(valueInEms, ValueColumnInEms);
     // Two internal boundaries, each with padding on both sides.
-    float const minimumWidth = em * (MinimumLabelInEms + ValueColumnInEms + StateColumnInEms)
+    float const minimumWidth = em * (MinimumLabelInEms + valueColumn + StateColumnInEms)
         + 4.F * ImGui::GetStyle().CellPadding.x;
     bool const stacked = ImGui::GetContentRegionAvail().x < minimumWidth;
     bool const open = ImGui::BeginTable(id, stacked ? 1 : 3, ImGuiTableFlags_BordersInnerH);
@@ -52,7 +53,7 @@ bool BeginSettings(char const* id)
     // The value is beside its name, whatever the width of the page: the eye does not cross an empty line.
     float const room = ImGui::GetContentRegionAvail().x - minimumWidth;
     ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthFixed, em * MinimumLabelInEms + std::min(room, em * (LabelColumnInEms - MinimumLabelInEms)));
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, em * ValueColumnInEms);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, em * valueColumn);
     ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch);
     return true;
 }

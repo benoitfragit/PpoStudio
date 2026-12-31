@@ -95,6 +95,11 @@ ppokit_add_project_window_tests(PPOKitStudioProjectCurriculumTests curriculum_te
 ppokit_add_project_window_tests(PPOKitStudioProjectTrainingTests training_tests.cpp)
 ppokit_add_project_window_tests(PPOKitStudioProjectNetworkTests network_tests.cpp)
 ppokit_add_project_window_tests(PPOKitStudioProjectReplayTests replay_tests.cpp)
+# The settings of a simulation, with an environment that lets them be changed.
+ppokit_add_project_window_tests(PPOKitStudioProjectSettingsTests settings_tests.cpp)
+target_compile_definitions(PPOKitStudioProjectSettingsTests PRIVATE
+    PPOKIT_SCENARIO_ENVIRONMENT="$<TARGET_FILE:reach_scenario_environment>")
+add_dependencies(PPOKitStudioProjectSettingsTests reach_scenario_environment)
 
 # The start screen, headless: its tiles, the guide of a new project, the templates, and what Create writes for each.
 add_executable(PPOKitStudioStartTests start_view_tests.cpp)

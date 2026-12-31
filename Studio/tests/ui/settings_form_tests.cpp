@@ -42,6 +42,7 @@ public:
     }
     bool CanEdit(std::string const& pointer) const override { return editable_.count(pointer) != 0; }
     bool TakesDecimals(std::string const&) const override { return decimals; }
+    bool Locked() const override { return locked; }
     void Set(std::string const& pointer, SettingsJson value) override
     {
         edits.emplace_back(pointer, value);
@@ -50,6 +51,7 @@ public:
 
     std::vector<std::pair<std::string, SettingsJson>> edits;
     bool decimals = false;
+    bool locked = false;
 
 private:
     SettingsJson& document_;
@@ -101,6 +103,30 @@ bool Has(std::string const& text, char const* part)
     return text.find(part) != std::string::npos;
 }
 
+/**
+ * @brief Opens, as the mouse does, a group folded inside another one.
+ * @param above JSON pointer of the group of the file that holds it.
+ * @param path JSON pointer of the group to open.
+ */
+void Open(FormHost const& host, char const* above, char const* path)
+{
+    ImGuiID const inside = ImHashStr("fold", 0, ImHashStr(above, 0, ImGui::FindWindowByName("form")->ID));
+    ImGuiID const wanted = ImHashStr((std::string("###") + path).c_str(), 0, inside);
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 4.F; y < io.DisplaySize.y; y += 8.F)
+    {
+        for (float x = 20.F; x < 200.F; x += 20.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(host);
+            if (ImGui::GetCurrentContext()->HoveredId != wanted) continue;
+            Click(host, ImVec2(x, y));
+            return;
+        }
+    }
+    Check(false, std::string("the form has the group ") + path);
+}
+
 SettingsJson Sample()
 {
     return SettingsJson::parse(R"({
@@ -121,16 +147,19 @@ void ReadOnlyFormSaysEverything()
     Check(Has(text, "| Levels | 6 |") && Has(text, "| Promotion rate | 0.92 |") && Has(text, "| Enabled | yes |")
             && Has(text, "| First distance meters | [1500, 3000] |") && Has(text, "| Note | - |"),
         "plain values are rows, with captions as words: " + text);
-    Check(Has(text, "### Gates (2) ###") && Has(text, "| Id | Blue | Auto advance | Threshold percent | Spawn | Agents |")
+    Check(Has(text, "Gates 2\n") && Has(text, "| Id | Blue | Auto advance | Threshold percent | Spawn | Agents |")
             && Has(text, "| 1v0 | 1 | yes | 75 | zone [0, 1] | - |") && Has(text, "| 2v0 | 2 | yes | 80 | - | 1 entry |"),
         "a list of records is a table, a missing field a dash: " + text);
-    Check(Has(text, "### Entities (2) ###") && Has(text, "| Name | Type | Side |")
+    Check(Has(text, "Entities 2\n") && Has(text, "| Name | Type | Side |")
             && Has(text, "| objective | Objective | Friend |") && Has(text, "| red | Mobile | Hostile |"),
         "an object of records is a table whose rows are named by their keys: " + text);
-    Check(Has(text, "### Window (2) ###") && Has(text, "| Episodes | 7 |") && Has(text, "| Stops | 5 |"),
+    Check(Has(text, "Window 2\n") && Has(text, "| Episodes | 7 |") && Has(text, "| Stops | 5 |"),
         "another object is a titled group: " + text);
-    Check(Has(text, "2  2v0: Agents (1)") && Has(text, "| Role |") && Has(text, "| leader |"),
-        "what a cell only counts is shown in full under the table: " + text);
+    Check(Has(text, "2  2v0: Agents 1\n") && !Has(text, "| leader |"), "what a cell only counts has its group under the table, folded: " + text);
+    Open(host, "/gates", "/gates/1/agents");
+    std::string const opened = Frame(host);
+    Check(Has(opened, "2  2v0: Agents 1\n") && Has(opened, "| Role |") && Has(opened, "| leader |"),
+        "a click on its title shows it in full: " + opened);
     Check(!Has(text, "1  1v0: Spawn"), "what a cell says in full is not repeated");
     Check(!Has(text, "{ ") && !Has(text, "[x]"), "a read-only form has no widget");
 }
@@ -150,8 +179,10 @@ void WidgetsOnlyWhereAllowed()
         "a short list is edited value by value, the others staying text: " + text);
     Check(Has(text, "| 1v0 | 1 | yes | 75 |") && Has(text, "| 2v0 | 2 | yes | { 80 } |"),
         "in a table, only the allowed cell is a field: " + text);
-    Check(Has(text, "1  1v0: Spawn (1)") && Has(text, "| Zone | { 0 } 1 |"),
-        "an allowed value inside a summed-up cell gets a form of its own under the table: " + text);
+    Open(host, "/gates", "/gates/0/spawn");
+    std::string const opened = Frame(host);
+    Check(Has(opened, "1  1v0: Spawn 1\n") && Has(opened, "| Zone | { 0 } 1 |"),
+        "an allowed value inside a summed-up cell gets a form of its own under the table: " + opened);
     Check(access.edits.empty(), "drawing changes nothing");
 }
 
@@ -191,6 +222,49 @@ void AClickReachesTheOwner()
     std::string const text = Frame(host);
     Check(Has(text, "| 1v0 | 1 | yes | 75 |") && Has(text, "| 2v0 | 2 | [ ] | 80 |"),
         "the form then shows the new value, and the other record is untouched: " + text);
+}
+
+/** @brief While a program reads the file its fields stay in their places, and a click changes none. */
+void LockedFieldsStay()
+{
+    SettingsJson document = Sample();
+    RecordingAccess access(document, {"/levels", "/enabled", "/gates/1/autoAdvance", "/gates/0/spawn/zone/0"});
+    FormHost host{&document, &access, {}};
+    Frame(host);
+    std::string const free = Frame(host);
+    access.locked = true;
+    Frame(host);
+    Check(Frame(host) == free && Has(free, "| Levels | { 6 } |"), "the same fields are shown: " + Frame(host));
+    ImVec2 const usual = ImGui::GetIO().DisplaySize;
+    ImGui::GetIO().DisplaySize = ImVec2(700.F, 500.F);
+    ClickUntilEdited(host, access);
+    ImGui::GetIO().DisplaySize = usual;
+    Check(access.edits.empty() && document == Sample(), "no click changes a value");
+}
+
+/** @brief The values of every group stand in one column, whatever the length of the names. */
+void OneColumnOfValues()
+{
+    SettingsJson document = SettingsJson::parse(R"({"a": {"x": 1}, "b": {"a much longer name of a setting": 2}, "c": 3})");
+    RecordingAccess access(document, {"/a/x", "/b/a much longer name of a setting", "/c"});
+    FormHost host{&document, &access, {}};
+    Frame(host);
+    std::set<float> starts;
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 4.F; y < 260.F; y += 8.F)
+    {
+        for (float x = 4.F; x < 600.F; x += 4.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(host);
+            if (ImGui::GetMouseCursor() != ImGuiMouseCursor_TextInput) continue;
+            starts.insert(x);
+            break;
+        }
+    }
+    io.AddMousePosEvent(-1.F, -1.F);
+    // The groups are set back from the title above them: two columns at most, of the file and of its groups.
+    Check(!starts.empty() && starts.size() <= 2, "the fields start in as many places: " + std::to_string(starts.size()));
 }
 
 /** @brief A file that says 1 for 1.0: its owner alone knows that 1.5 may be typed there. */
@@ -322,6 +396,8 @@ int Run()
     ReadOnlyFormSaysEverything();
     WidgetsOnlyWhereAllowed();
     AClickReachesTheOwner();
+    LockedFieldsStay();
+    OneColumnOfValues();
     AWholeNumberMayTakeDecimals();
     RootsOfEveryShape();
     EditableSettingsAreGrouped();

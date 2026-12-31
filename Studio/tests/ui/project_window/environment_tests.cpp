@@ -210,7 +210,7 @@ void AddCurriculumFromTask(std::filesystem::path const& folder)
     Click(window, add);
     Frame(window, &page);
     Check(window.Shown() == Section::Curriculum && page.find("Curriculum") != std::string::npos
-            && page.find("1  stage1") != std::string::npos && schema::LoadProject(folder).RunsCommonCurriculum(),
+            && page.find("1 stage1") != std::string::npos && schema::LoadProject(folder).RunsCommonCurriculum(),
         "one click creates the enabled plan and opens its first stage: " + page);
     (void)TaskTab(window, "Observations");
     page = OpenHeaderMenu(window);
