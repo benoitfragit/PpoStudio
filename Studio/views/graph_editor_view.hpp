@@ -103,7 +103,11 @@ public:
     /** @brief Whether the only thing to save is the file removed by another program. */
     bool FileRemoved() const noexcept { return fileRemoved_; }
     /** @brief What the page says under its status, until its next change or save. */
-    void ShowMessage(std::string message) { message_ = std::move(message); }
+    void ShowMessage(std::string message)
+    {
+        message_ = std::move(message);
+        refusal_ = false;
+    }
     /** @brief True once after the user chose the file over the drawing: the caller opens the file. */
     bool TakeFileRequest() noexcept { return std::exchange(fileAsked_, false); }
     /**
@@ -462,6 +466,12 @@ private:
 
     /** @brief Applies a document change: revalidates and marks the canvas for repositioning. */
     void Changed();
+    /** @brief Says under the graph why something was not done. */
+    void Refuse(std::string why)
+    {
+        message_ = std::move(why);
+        refusal_ = true;
+    }
     /** @brief Compares the document with what was last saved; a document back to it has nothing unsaved. */
     void RefreshDirty();
     /**
@@ -607,6 +617,8 @@ private:
     };
     std::optional<PendingNumber> pendingNumber_;
     std::string message_;
+    /** @brief message_ says why something was not done: it is drawn in the amber of what is to fix. */
+    bool refusal_ = false;
     /** @brief Why the network cannot be changed; empty when it can. */
     std::string readOnlyReason_;
     bool editingAllowed_ = true;

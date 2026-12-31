@@ -2160,7 +2160,7 @@ void GraphEditorView::DrawSelection(editor::EditorNode const& node)
         }
         else
         {
-            message_ = "Indices: write non-negative integers separated by commas, e.g. 0, 3, 4";
+            Refuse("Indices: write non-negative integers separated by commas, e.g. 0, 3, 4");
         }
     }
     Explain("Values kept from the input, in output order, e.g. 0, 3, 4. Of a set: columns.");
@@ -2358,7 +2358,7 @@ void GraphEditorView::CommitPendingNumber()
     }
     if (!pending.refusal.empty())
     {
-        message_ = pending.refusal;
+        Refuse(pending.refusal);
         return;
     }
     Apply("changed " + pending.node,
@@ -2687,7 +2687,7 @@ void GraphEditorView::DrawStatus()
     }
     if (!message_.empty())
     {
-        ImGui::TextDisabled("%s", message_.c_str());
+        ImGui::TextColored(refusal_ ? FaultText() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", message_.c_str());
     }
 }
 
@@ -2833,12 +2833,12 @@ bool GraphEditorView::Save()
 {
     if (ReadOnly())
     {
-        message_ = "Save refused: stop the active run before changing network.json.";
+        Refuse("Save refused: stop the active run before changing network.json.");
         return false;
     }
     if (ChangedOnDisk())
     {
-        message_ = "Not saved: " + files_.graph.filename().string() + " changed on disk. Save again to replace it.";
+        Refuse("Not saved: " + files_.graph.filename().string() + " changed on disk. Save again to replace it.");
         return false;
     }
     try
@@ -2861,13 +2861,13 @@ bool GraphEditorView::Save()
         fileRemoved_ = false;
         changes_.clear();
         undoneChanges_.clear();
-        message_ = "Saved " + files_.graph.filename().string()
-            + (validation_.valid ? "" : " as a draft: it cannot train until its problem is fixed.");
+        ShowMessage("Saved " + files_.graph.filename().string()
+            + (validation_.valid ? "" : " as a draft: it cannot train until its problem is fixed."));
         return true;
     }
     catch (std::exception const& error)
     {
-        message_ = std::string("Save failed: ") + error.what();
+        Refuse(std::string("Save failed: ") + error.what());
         return false;
     }
 }
@@ -2879,7 +2879,7 @@ void GraphEditorView::KeepWithoutFile()
     changes_ = {files_.graph.filename().string() + " was removed"};
     RefreshDirty();
     fileRemoved_ = true;
-    message_ = files_.graph.filename().string() + " was removed: the drawing is kept. Save writes it again.";
+    ShowMessage(files_.graph.filename().string() + " was removed: the drawing is kept. Save writes it again.");
 }
 
 void GraphEditorView::Change(std::string const& what, std::function<void(editor::GraphDocument&)> const& change)
@@ -2921,7 +2921,7 @@ bool GraphEditorView::Apply(std::string description, Operation&& operation)
     }
     catch (std::invalid_argument const& error)
     {
-        message_ = error.what();
+        Refuse(error.what());
         return false;
     }
     message_.clear();

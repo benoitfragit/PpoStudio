@@ -1758,6 +1758,19 @@ void TakesTheTextOfAFieldLeft(HeadlessImGui& imgui, schema::TaskSchema const& ta
     Click(imgui, view, empty);
     Check(Wired(view, "input_1", "dense_1") && !view.Dirty(), "Escape gives the name up: " + view.UnsavedChangesText());
 
+    // A name that cannot be one: the reason in plain words, and the block keeps its name.
+    Retype(imgui, view, name, "1st");
+    Click(imgui, view, empty);
+    std::string said = imgui.FrameText(view);
+    Check(Wired(view, "input_1", "dense_1") && said.find("Use letters, numbers and underscores. Start with a letter or underscore.") != std::string::npos
+            && said.find("PPOKit") == std::string::npos,
+        "a name that starts with a digit is refused: " + said);
+    Retype(imgui, view, name, "dense_2");
+    Click(imgui, view, empty);
+    said = imgui.FrameText(view);
+    Check(Wired(view, "input_1", "dense_1") && said.find("This name is already used. Choose another name.") != std::string::npos,
+        "the name of another block is refused: " + said);
+
     view.OpenSettings(kept);
     Settle(imgui, view);
     ImVec2 const indices = PanelTextField(imgui, view, 1);

@@ -727,11 +727,11 @@ void GraphDocument::RenameNode(Network network, std::string const& name, std::st
     RequireNode(network, name);
     if (!IsIdentifier(newName))
     {
-        throw std::invalid_argument("PPOKit editor: '" + newName + "' is not an identifier (letters, digits, '_')");
+        throw std::invalid_argument("Use letters, numbers and underscores. Start with a letter or underscore.");
     }
     if (newName != name && HasNode(At(network), newName))
     {
-        throw std::invalid_argument("PPOKit editor: a node is already named '" + newName + "'");
+        throw std::invalid_argument("This name is already used. Choose another name.");
     }
     Record();
     NetworkDocument& target = Mutable(network);
