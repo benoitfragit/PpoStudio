@@ -19,6 +19,7 @@
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/editor/recent_projects.hpp"
 
 #include <imgui.h>
 #include <imnodes.h>
@@ -3035,10 +3036,11 @@ void GraphEditorView::DrawLibraries()
     ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 3.F);
     bool const entered = ImGui::InputTextWithHint("##library", "library name or path", libraryBuffer_.data(),
         libraryBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    hotspots_.library = ItemCenter();
     ImGui::SameLine();
     if ((ImGui::SmallButton("Add") || entered) && libraryBuffer_[0] != '\0')
     {
-        std::string const reference = libraryBuffer_.data();
+        std::string const reference = editor::TypedPath(libraryBuffer_.data()).u8string();
         Apply("added library " + reference, [&]() { document_.AddComponentLibrary(reference); });
         libraryBuffer_[0] = '\0';
     }

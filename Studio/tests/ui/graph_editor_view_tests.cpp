@@ -10,6 +10,8 @@
 #include "graph_editor_view.hpp"
 #include "studio_theme.hpp"
 
+#include "ppokit/editor/recent_projects.hpp"
+
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imnodes.h>
@@ -1979,6 +1981,23 @@ void DrawsComponents(HeadlessImGui& imgui)
 }
 #endif
 
+/** @brief A library typed in the Blocks panel: `~` is the home folder, as in the other paths of Studio. */
+void ReadsTheHomeFolderOfALibrary(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    for (studio::GraphEditorView::OfferedCategory const& family : view.OfferedBlocks())
+        view.SetCategoryCollapsed(family.title, family.title != "Custom");
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().library);
+    imgui.Type(view, "~/games/lib");
+    imgui.Press(view, ImGuiKey_Enter);
+    std::string const expected = editor::TypedPath("~/games/lib").u8string();
+    std::vector<std::string> const& references = view.Document().ComponentReferences();
+    Check(references == std::vector<std::string>{expected}, "~ is the home folder: " + (references.empty() ? "nothing added" : references.front()));
+}
+
 int main()
 {
     try
@@ -2018,6 +2037,7 @@ int main()
         ZoomsAboutTheMiddle(imgui, blue);
         OpensAtAReadableSize(imgui, blue);
         TitlesAreReadable(imgui, blue);
+        ReadsTheHomeFolderOfALibrary(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

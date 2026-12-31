@@ -260,6 +260,7 @@ public:
         ImVec2 close{};
         ImVec2 useFile{};
         ImVec2 teamCritic{};
+        ImVec2 library{};
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
