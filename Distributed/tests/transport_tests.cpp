@@ -314,10 +314,11 @@ void SomeoneInTheMiddle(protection::Protection const& protection)
 
 void Strangers(protection::Protection const& protection)
 {
-    auto const said = [&](std::function<void(ByteStream&)> const& stranger) {
+    // `patience` is short only for those who exhaust it: the others may be late, on a computer that works.
+    auto const said = [&](std::chrono::milliseconds patience, std::function<void(ByteStream&)> const& stranger) {
         auto [main, other] = MemoryStreams();
         ChannelSettings settings = Quick();
-        settings.handshake = 300ms;
+        settings.handshake = patience;
         auto answered = std::async(std::launch::async, [&, end = std::move(main)]() mutable {
             try { Answer(std::move(end), Main, [](auto const&) { return std::optional<PairingCode>(Code); }, {}, protection, settings); return std::string("reached"); }
             catch (std::exception const& failure) { return std::string(failure.what()); }
@@ -326,18 +327,18 @@ void Strangers(protection::Protection const& protection)
         return answered.get();
     };
     std::string const late = "the other computer took too long to say who it is";
-    Check(said([](ByteStream&) {}) == late, "who says nothing is left");
-    Check(said([](ByteStream& stream) {
+    Check(said(300ms, [](ByteStream&) {}) == late, "who says nothing is left");
+    Check(said(300ms, [](ByteStream& stream) {
         // One byte at a time, always in time for the next one: the whole still has an end.
         Bytes const slow{40, 0, 0, 0, 'P', 'P', 'K', 'W', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         try { for (std::uint8_t const& byte : slow) { stream.Write(&byte, 1, 1s); std::this_thread::sleep_for(20ms); } }
         catch (StreamClosed const&) {}
     }) == late, "who says it too slowly too");
     std::string const foreign = "the other computer does not speak as PPOStudio does";
-    Check(said([](ByteStream& stream) { Bytes const huge(4, 0xFF); stream.Write(huge.data(), 4, 1s); }) == foreign, "a huge greeting is refused before it is read");
-    Check(said([](ByteStream& stream) { std::string const web = "GET / HTTP/1.1\r\n\r\n"; stream.Write(reinterpret_cast<std::uint8_t const*>(web.data()), web.size(), 1s); }) == foreign,
+    Check(said(20s, [](ByteStream& stream) { Bytes const huge(4, 0xFF); stream.Write(huge.data(), 4, 1s); }) == foreign, "a huge greeting is refused before it is read");
+    Check(said(20s, [](ByteStream& stream) { std::string const web = "GET / HTTP/1.1\r\n\r\n"; stream.Write(reinterpret_cast<std::uint8_t const*>(web.data()), web.size(), 1s); }) == foreign,
         "a browser is refused");
-    Check(said([](ByteStream& stream) { Bytes const other{4, 0, 0, 0, 'a', 'b', 'c', 'd'}; stream.Write(other.data(), other.size(), 1s); }) == "this is not a message of PPOStudio",
+    Check(said(20s, [](ByteStream& stream) { Bytes const other{4, 0, 0, 0, 'a', 'b', 'c', 'd'}; stream.Write(other.data(), other.size(), 1s); }) == "this is not a message of PPOStudio",
         "so is anything else");
 }
 
@@ -365,7 +366,7 @@ void Silence(protection::Protection const& protection)
     CheckRefused<ChannelClosed>([&] { ends.worker->AllowMessages(1); for (;;) ends.worker->Send(Bytes(1U << 20U)); }, "no longer answers", "and so is a writer");
 
     ChannelSettings alive = Quick();
-    alive.silence = 500ms;
+    alive.silence = 1000ms;
     Ends quiet = Direct(protection, alive);
     std::this_thread::sleep_for(1200ms);
     Check(!quiet.main->Closed() && !quiet.worker->Closed(), "a computer that has nothing to say is still there");
@@ -376,10 +377,13 @@ void SlowReader(protection::Protection const& protection)
 {
     ChannelSettings settings = Quick();
     settings.queued = 100000;
-    settings.silence = 500ms;
+    settings.silence = 800ms;
     Ends ends = Direct(protection, settings);
     std::atomic<int> sent{0};
-    std::thread writer([&] { for (int count = 0; count < 60; ++count) { ends.main->Send(Bytes(60000, static_cast<std::uint8_t>(count))); ++sent; } });
+    std::thread writer([&] {
+        try { for (int count = 0; count < 60; ++count) { ends.main->Send(Bytes(60000, static_cast<std::uint8_t>(count))); ++sent; } }
+        catch (ChannelClosed const& closed) { Check(false, std::string("nobody is thought dead: ") + closed.what()); }
+    });
     std::this_thread::sleep_for(900ms);
     Check(sent < 60, "a writer waits for a slow reader");
     bool all = true;

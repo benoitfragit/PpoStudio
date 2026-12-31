@@ -68,7 +68,13 @@ public:
         process_ = std::make_unique<ChildProcess>(program_, arguments, fs::path(), ChildProcess::Streams::Console);
         Check(Await([&] { return !Code().empty(); }), "the worker draws a code");
     }
-    void Kill() { process_.reset(); }
+    /** @brief It has ended once this returns: the next one refuses to start while its folder is taken. */
+    void Kill()
+    {
+        process_->Kill();
+        Check(Await([&] { return ExitCode().has_value(); }), "a worker that is killed ends");
+        process_.reset();
+    }
     std::optional<int> ExitCode() { return process_->ExitCode(); }
 
     std::string Code() const
@@ -187,15 +193,25 @@ void OtherPrograms(std::uint16_t port)
         }
     });
     {
-        ComputersSeen const seen = ComputerWatch().Look(1s);
+        ComputerWatch watch;
+        ComputersSeen seen;
+        Await([&] {
+            seen = watch.Look(100ms);
+            return StateOf(seen, "PC-Ancien") != ComputerState::Offline && StateOf(seen, "PC-Windows") != ComputerState::Offline
+                && StateOf(seen, "PC-Voisin") != ComputerState::Offline;
+        });
         Check(StateOf(seen, "PC-Ancien") == ComputerState::OtherVersion, "another version is told");
         Check(StateOf(seen, "PC-Windows") == ComputerState::OtherVariant, "another system is told");
         Check(StateOf(seen, "PC-Voisin") == ComputerState::NotAdded, "a computer that was not added is shown");
         Check(std::all_of(seen.computers.begin(), seen.computers.end(), [](WatchedComputer const& computer) { return !computer.advice.empty(); }), "with what to do");
         NetworkComputers computers;
-        std::vector<std::string> notes;
-        Check(computers.Gather(1s, notes).empty(), "none of them helps");
-        Check(Has(notes, "PC-Ancien does not help. It has PPOStudio 0.1.0") && Has(notes, "PC-Windows does not help. It runs windows-x86"), "the job says why");
+        bool helped = false;
+        Check(Await([&] {
+            std::vector<std::string> notes;
+            helped = helped || !computers.Gather(100ms, notes).empty();
+            return Has(notes, "PC-Ancien does not help. It has PPOStudio 0.1.0") && Has(notes, "PC-Windows does not help. It runs windows-x86");
+        }), "the job says why");
+        Check(!helped, "none of them helps");
     }
     stop = true;
     announcer.join();
@@ -239,18 +255,21 @@ void SilentConnections(std::uint16_t port)
     coordinator::Hub hub(std::move(settings));
     std::vector<std::unique_ptr<transport::ByteStream>> silent;
     for (std::size_t count = 0; count < coordinator::Hub::MaximumPending; ++count) silent.push_back(transport::Connect({0x7F000001U, hub.Port()}, 2s));
-    std::this_thread::sleep_for(500ms);
-    std::size_t open = 0;
-    for (auto const& stream : silent)
-    {
+    auto const isOpen = [](std::unique_ptr<transport::ByteStream> const& stream) {
         std::uint8_t byte = 0;
         try
         {
             stream->Read(&byte, 1, 0ms);
-            ++open;
+            return true;
         }
-        catch (transport::StreamClosed const&) {}
-    }
+        catch (transport::StreamClosed const&)
+        {
+            return false;
+        }
+    };
+    // They are taken in order: once the last one is closed, the fate of each is known.
+    Await([&] { return !isOpen(silent.back()); });
+    auto const open = static_cast<std::size_t>(std::count_if(silent.begin(), silent.end(), isOpen));
     Check(open == coordinator::Hub::MaximumPendingFromOne, "an address does not take every place (" + std::to_string(open) + ")");
 }
 
@@ -340,7 +359,12 @@ void ComputersOfANetwork(fs::path const& self, fs::path const& worker, fs::path 
         Check(Await([&] { return StateOf(watch.Look(200ms), "PC-Salon") == ComputerState::Busy; }), "Studio sees that it works");
         {
             NetworkComputers others;
-            Check(others.Gather(1500ms, notes).empty() && Has(notes, "already helps"), "another main program is told that it is busy");
+            bool helped = false;
+            Check(Await([&] {
+                notes.clear();
+                helped = helped || !others.Gather(1500ms, notes).empty();
+                return Has(notes, "already helps");
+            }) && !helped, "another main program is told that it is busy");
             notes.clear();
         }
 

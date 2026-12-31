@@ -280,7 +280,7 @@ constexpr std::size_t LongUpdateMinibatch = 1;
 
 constexpr std::size_t LongUpdateEpochs = 100;
 
-/** @brief Time left to a run whose journal exists to reach its loop, and to a signal to be handled. */
+/** @brief Time left to a run to do what it should not, or to a bench to go further than its copy: nothing fails when it is too short. */
 constexpr std::chrono::milliseconds SignalSettle(300);
 
 } // namespace
@@ -297,23 +297,25 @@ void SecondSignalEndsTheRun(fs::path const& root)
     training["ppo"]["minibatch"] = LongUpdateMinibatch;
     training["ppo"]["epochs"] = LongUpdateEpochs;
     WriteJson(project / "training.json", training);
+    // The first signal finds the training at the last step of its collection: it is in its loop, where it hears signals.
+    std::ofstream(project / "hold-step.fixture") << LongUpdateRollout;
     pid_t const child = StartRunner({"train", "--updates", "100000", "--save-every", "100000", "--fresh", "--project",
             project.string()}, root / "signal-twice.txt");
-    bool started = false;
-    for (int poll = 0; poll < ChildPolls && !started; ++poll)
-    {
-        started = fs::exists(project / "checkpoints" / "metrics.jsonl");
-        if (!started) std::this_thread::sleep_for(ChildPoll);
-    }
-    Check(child > 0 && started, "a training with a very long update starts");
-    std::this_thread::sleep_for(SignalSettle);
+    Check(child > 0 && WaitForFile(project / "held.txt"), "a training with a very long update starts");
     kill(child, SIGINT);
+    bool answered = false;
+    for (int poll = 0; poll < ChildPolls && !answered; ++poll)
+    {
+        answered = Contains(ReadText(root / "signal-twice.txt"), "Stopping after this update (Ctrl+C again to kill)");
+        if (!answered) std::this_thread::sleep_for(ChildPoll);
+    }
+    std::ofstream(project / "release.txt") << "";
+    Check(answered, "the first signal is answered at once, before the update in progress ends");
+    // Time for a run that would stop there to do it.
     std::this_thread::sleep_for(SignalSettle);
     int code = 0;
     Check(!ChildEnded(child, code) && JournaledUpdates(project) == 0,
         "the first signal waits for the update in progress");
-    Check(Contains(ReadText(root / "signal-twice.txt"), "Stopping after this update (Ctrl+C again to kill)"),
-        "the first signal is answered at once, before the update in progress ends");
     kill(child, SIGINT);
     Outcome const ended = FinishRunner(child, root / "signal-twice.txt");
     Check(ended.code == -1 && !Contains(ended.output, "Stopped on request"),
