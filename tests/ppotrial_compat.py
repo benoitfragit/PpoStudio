@@ -17,14 +17,22 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 
-# Project, suite, completed episodes, historical training update (if resumed).
+# Example, suite, completed episodes, update of the training state it publishes (None without one).
 CASES = {
     "BluePatrol": ("BlueDefense", "validation", 8, 5250),
     "T6": ("FlightControl3D", "validation", 20, 870),
     "PC7": ("FlightControl3D", "validation", 20, None),
-    "RLMission": ("Airspace", "campaign", 100, None),
-    "RLSNA": ("Airspace", "campaign", 100, None),
+    "RLMission": ("Airspace", "campaign", 100, 127),
+    "RLSNA": ("Airspace", "campaign", 100, 888),
+    "Cloudbreak": ("Cloudbreak", "validation", 26, 1259),
+    "CloudbreakPilot": ("Cloudbreak", "validation", 26, 1080),
 }
+# Its task declares no world to record.
+WITHOUT_REPLAY = {"CloudbreakPilot"}
+# Its curriculum is completed: a resumed training has nothing left to do with it.
+WITHOUT_CURRICULUM = {"CloudbreakPilot"}
+# Eval's exit code when a gate of the suite is not met. The report is compared all the same.
+GATE_NOT_MET = 3
 
 
 def require(condition, message):
@@ -36,9 +44,10 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run(*args):
+def run(*args, accepted=(0,)):
     print("+", *args, flush=True)
-    subprocess.run(args, check=True)
+    code = subprocess.run(args).returncode
+    require(code in accepted, f"Exit code {code}: {' '.join(map(str, args))}")
 
 
 def extract(repo, revision, dest):
@@ -66,10 +75,11 @@ def install(root):
 def consumer(root, trial, studio):
     build = root / "build"
     run("cmake", "-S", trial, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-        "-DPPO_BUILD_DESKTOP=OFF", "-DPPO_BUILD_CLOUDBREAK=OFF", "-DPPO_BUILD_WORLD=ON",
+        "-DPPO_BUILD_DESKTOP=OFF", "-DPPO_BUILD_CLOUDBREAK=ON", "-DPPO_BUILD_WORLD=ON",
         "-DPPO_BUILD_FLIGHT_CONTROL=ON", "-DPPO_BUILD_CORE_TESTS=ON",
         "-DPPO_BUILD_CHECKPOINT_TESTS=ON", f"-DPPO_PPOSTUDIO_DIR={studio}")
-    run("cmake", "--build", build, "--target", "PPOKitPublishedModelsTests")
+    # The network of Cloudbreak has layers of its visualiser.
+    run("cmake", "--build", build, "--target", "PPOKitPublishedModelsTests", "cloudbreak_visualiser")
     tests = ["ctest", "--test-dir", build, "-C", "Release", "-R",
              "^PPOKitPublishedModels_(" + "|".join(CASES) + ")$"]
     run(*tests, "-N")
@@ -91,38 +101,46 @@ def checkpoint(path, update):
     return header, hashlib.sha256(payload).hexdigest()
 
 
+def fixed_seed(project, config):
+    """Keeps the environment seed of a FlightControl3D training the same on both disposable copies."""
+    scenario = project / config["settings"]
+    settings = json.loads(scenario.read_text())
+    require(settings["training"]["randomizeEnvironmentSeed"] is True, f"Unexpected scenario in {project}")
+    settings["training"]["randomizeEnvironmentSeed"] = False
+    scenario.write_text(json.dumps(settings, indent=2))
+
+
 def exercise(trial, programs):
     results = {}
     cli = programs / "ppokit-run"
     graph = programs / "ppokit_graph_network.so"
     for name, (example, suite, count, update) in CASES.items():
         project = trial / "Examples" / example / "projects" / name
-        require(digest(project / graph.name) == digest(graph), f"Wrong graph in {project}")
         config = json.loads((project / "project.json").read_text())
+        network = project / (config["libraries"]["network"] + graph.suffix)
+        require(digest(network) == digest(graph), f"Wrong graph in {project}")
         folder = project / config["checkpoints"].get("root", "checkpoints")
         policy = folder / "best/policy.ppokit"
         report = folder / f"evaluation_{suite}.json"
         replay = report.with_suffix(".ppkr")
         for path in (report, replay):
             path.unlink(missing_ok=True)
-        run(cli, "eval", "--project", project, "--best", "--suite", suite, "--replay")
+        recorded = name not in WITHOUT_REPLAY
+        run(cli, "eval", "--project", project, "--best", "--suite", suite, *(["--replay"] if recorded else []),
+            accepted=(0, GATE_NOT_MET))
         data = json.loads(report.read_text())
         require(Path(data.pop("policy_file")).resolve() == policy.resolve() and
                 data["policy_sha256"] == digest(policy), f"Wrong BEST for {name}")
-        require(len(data["episodes"]) == count and replay.stat().st_size > 0,
+        require(len(data["episodes"]) == count and (not recorded or replay.stat().st_size > 0),
                 f"Incomplete evaluation for {name}")
-        results[name] = (data, digest(replay))
+        results[name] = (data, digest(replay) if recorded else None)
         if update is not None:
             latest = folder / "latest"
             checkpoint(latest / "training.ppokit", update)
-            if name == "T6":
-                # Keep the environment seed deterministic on both disposable copies.
-                scenario = project / "scenario.json"
-                settings = json.loads(scenario.read_text())
-                require(settings["training"]["randomizeEnvironmentSeed"] is True, "Unexpected T6 profile")
-                settings["training"]["randomizeEnvironmentSeed"] = False
-                scenario.write_text(json.dumps(settings, indent=2))
-            run(cli, "train", "--project", project, "--resume", "--updates", "1", "--threads", "1")
+            if example == "FlightControl3D":
+                fixed_seed(project, config)
+            run(cli, "train", "--project", project, "--resume", "--updates", "1", "--threads", "1",
+                *(["--no-curriculum"] if name in WITHOUT_CURRICULUM else []))
             for kind in ("policy", "training"):
                 results[name + "/" + kind] = checkpoint(latest / (kind + ".ppokit"), update + 1)
     return results
@@ -172,7 +190,8 @@ def main():
         runs.append(exercise(trial, studio / "bin"))
     for key in runs[0]:
         require(runs[0][key] == runs[1][key], f"Compatibility mismatch: {key}")
-    print("Matched five BEST reports and replays and two resumed checkpoint pairs")
+    resumed = sum(update is not None for *_, update in CASES.values())
+    print(f"Matched {len(CASES)} BEST reports and {resumed} resumed checkpoint pairs")
 
 
 if __name__ == "__main__":
