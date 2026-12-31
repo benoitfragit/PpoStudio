@@ -6,6 +6,8 @@
  */
 #include "ppokit/artifacts/sha256.hpp"
 
+#include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <stdexcept>
 
@@ -30,6 +32,21 @@ constexpr std::array<std::uint32_t, 8> kInitial{
 constexpr std::uint32_t RotateRight(std::uint32_t value, unsigned bits) noexcept
 {
     return (value >> bits) | (value << (32U - bits));
+}
+
+/**
+ * @brief One round, on the eight words named as in the standard.
+ * @details Only `d` and `h` get a new value: the caller names the words anew for the next round, and none has to move.
+ * @param added The constant and the message word of the round.
+ */
+inline void Round(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t& d, std::uint32_t e, std::uint32_t f,
+    std::uint32_t g, std::uint32_t& h, std::uint32_t added) noexcept
+{
+    std::uint32_t const choose = g ^ (e & (f ^ g));
+    std::uint32_t const majority = (a & b) | (c & (a | b));
+    std::uint32_t const first = h + (RotateRight(e, 6) ^ RotateRight(e, 11) ^ RotateRight(e, 25)) + choose + added;
+    d += first;
+    h = first + (RotateRight(a, 2) ^ RotateRight(a, 13) ^ RotateRight(a, 22)) + majority;
 }
 
 /** @brief Size of the chunks a file is read in. */
@@ -57,25 +74,18 @@ void Sha256::Compress(std::uint8_t const* block) noexcept
             RotateRight(words[index - 2], 17) ^ RotateRight(words[index - 2], 19) ^ (words[index - 2] >> 10U);
         words[index] = words[index - 16] + s0 + words[index - 7] + s1;
     }
-    std::array<std::uint32_t, 8> work = state_;
-    for (std::size_t round = 0; round < 64; ++round)
+    auto work = state_;
+    auto& [a, b, c, d, e, f, g, h] = work;
+    for (std::size_t index = 0; index < 64; index += 8)
     {
-        std::uint32_t const e = work[4];
-        std::uint32_t const a = work[0];
-        std::uint32_t const sum1 = RotateRight(e, 6) ^ RotateRight(e, 11) ^ RotateRight(e, 25);
-        std::uint32_t const choose = (e & work[5]) ^ (~e & work[6]);
-        std::uint32_t const first = work[7] + sum1 + choose + kRound[round] + words[round];
-        std::uint32_t const sum0 = RotateRight(a, 2) ^ RotateRight(a, 13) ^ RotateRight(a, 22);
-        std::uint32_t const majority = (a & work[1]) ^ (a & work[2]) ^ (work[1] & work[2]);
-        std::uint32_t const second = sum0 + majority;
-        work[7] = work[6];
-        work[6] = work[5];
-        work[5] = work[4];
-        work[4] = work[3] + first;
-        work[3] = work[2];
-        work[2] = work[1];
-        work[1] = work[0];
-        work[0] = first + second;
+        Round(a, b, c, d, e, f, g, h, kRound[index] + words[index]);
+        Round(h, a, b, c, d, e, f, g, kRound[index + 1] + words[index + 1]);
+        Round(g, h, a, b, c, d, e, f, kRound[index + 2] + words[index + 2]);
+        Round(f, g, h, a, b, c, d, e, kRound[index + 3] + words[index + 3]);
+        Round(e, f, g, h, a, b, c, d, kRound[index + 4] + words[index + 4]);
+        Round(d, e, f, g, h, a, b, c, kRound[index + 5] + words[index + 5]);
+        Round(c, d, e, f, g, h, a, b, kRound[index + 6] + words[index + 6]);
+        Round(b, c, d, e, f, g, h, a, kRound[index + 7] + words[index + 7]);
     }
     for (std::size_t index = 0; index < 8; ++index)
     {
@@ -87,9 +97,21 @@ void Sha256::Update(void const* data, std::size_t size) noexcept
 {
     auto const* bytes = static_cast<std::uint8_t const*>(data);
     messageBytes_ += size;
-    for (std::size_t index = 0; index < size; ++index)
+    while (size != 0)
     {
-        block_[blockSize_++] = bytes[index];
+        // A whole block is read where it is.
+        if (blockSize_ == 0 && size >= block_.size())
+        {
+            Compress(bytes);
+            bytes += block_.size();
+            size -= block_.size();
+            continue;
+        }
+        std::size_t const taken = std::min(size, block_.size() - blockSize_);
+        std::memcpy(block_.data() + blockSize_, bytes, taken);
+        blockSize_ += taken;
+        bytes += taken;
+        size -= taken;
         if (blockSize_ == block_.size())
         {
             Compress(block_.data());

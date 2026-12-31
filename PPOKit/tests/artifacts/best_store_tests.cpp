@@ -92,6 +92,25 @@ void Sha256Vectors(fs::path const& root)
         "a file is hashed like its bytes, across read chunks");
     Check(Throws([&] { ppokit::artifacts::Sha256OfFile(root / "absent.txt"); }, "cannot open"),
         "hashing a missing file is an error");
+
+    // Every place where a message may end or be cut in a block. The digest of these digests comes from Python's hashlib.
+    std::string digests;
+    bool same = true;
+    for (std::size_t size = 0; size < 300; ++size)
+    {
+        std::string message(size, '\0');
+        for (std::size_t index = 0; index < size; ++index) message[index] = static_cast<char>((index * 7 + size) & 0xFFU);
+        std::string const digest = Sha256Hex(message);
+        digests += digest;
+        for (std::size_t piece : {1U, 63U, 64U, 65U, 130U})
+        {
+            ppokit::artifacts::Sha256 hasher;
+            for (std::size_t at = 0; at < size; at += piece) hasher.Update(message.data() + at, std::min(piece, size - at));
+            same = same && hasher.HexDigest() == digest;
+        }
+    }
+    Check(Sha256Hex(digests) == "def85da8f53f8ad58eda585dce61c0d7bfbb3da6924badae49d32d11288c576f", "SHA-256 of messages of 0 to 299 bytes");
+    Check(same, "a message given in pieces has the same digest");
 }
 
 EvaluationSuite Suite()
