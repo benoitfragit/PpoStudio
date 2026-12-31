@@ -129,7 +129,7 @@ private:
     /** @brief One tab per suite, then "+ Add suite". */
     void DrawSuiteTabs();
     /** @brief The BEST, the last evaluation on demand and the campaigns of the journal, latest first. */
-    void DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal);
+    void DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal, std::string const& whyNot);
     /** @brief Reads the last match of the suite again when its file changed. */
     void RefreshMatch(std::string const& suite);
     /** @brief Match scores are independent of ordinary evaluation and BEST selection. */

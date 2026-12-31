@@ -467,7 +467,7 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
                 DrawRules(suite);
                 ImGui::EndDisabled();
             }
-            else DrawResults(suite, journal);
+            else DrawResults(suite, journal, whyNot);
             ApplySuiteChange();
         }
     }
@@ -589,7 +589,7 @@ std::optional<editor::ExportAction> EvaluationView::DrawExportButtons(Hotspots* 
     return selected;
 }
 
-void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal)
+void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal, std::string const& whyNot)
 {
     auto const file = eval::EvaluationReportPath(checkpoints_, suite.name);
     if (file.empty())
@@ -623,7 +623,8 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
     {
         if (match_.summary.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty() && bestError_.empty()
             && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name))
-            StatusLine(editor::Health::Unknown, "Not played yet.", "Choose Evaluate now to run this suite.");
+            StatusLine(editor::Health::Unknown, "Not played yet.",
+                whyNot.empty() ? "Choose Evaluate now to run this suite." : whyNot.c_str());
     }
     else
     {

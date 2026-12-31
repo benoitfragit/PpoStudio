@@ -49,14 +49,14 @@ void Check(bool condition, std::string const& description)
 bool evaluateAsked = false;
 
 /** @brief Draws one frame of the page; returns its text, as ImGui logs it. */
-std::string Frame(EvaluationView& view, ppokit::runtime::RunLog const* journal)
+std::string Frame(EvaluationView& view, ppokit::runtime::RunLog const* journal, std::string const& whyNot = {})
 {
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin("evaluation", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::LogToBuffer(2);
-    evaluateAsked = view.Draw(journal, true) || evaluateAsked;
+    evaluateAsked = view.Draw(journal, whyNot.empty(), whyNot) || evaluateAsked;
     std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
     ImGui::LogFinish();
     ImGui::End();
@@ -275,6 +275,19 @@ void SavedFromTheKeyboard(fs::path const& root)
     auto const reverted = Frame(view, nullptr);
     Check(!view.Dirty() && view.Document().Suites()[0].name == "landing_night" && Has(reverted, "Pass if"),
         "Revert stays on the settings: " + reverted);
+}
+
+/** @brief Without a result the page says what to do, which is what the dimmed button says when it cannot be pressed. */
+void NotPlayedYet(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    Check(view.Save(), "the suite is saved: " + view.Status());
+    auto const trained = Frame(view, nullptr);
+    Check(Has(trained, "Not played yet.") && Has(trained, "Choose Evaluate now to run this suite."), "it can be played: " + trained);
+    auto const never = Frame(view, nullptr, "Train first.");
+    Check(Has(never, "Not played yet.") && Has(never, "Train first.") && !Has(never, "Choose Evaluate now"),
+        "before any training, it cannot: " + never);
 }
 
 /** @brief Exercise a real ImPlot context as well as the ImGui-only frames in Run. */
@@ -805,6 +818,7 @@ int Run()
     OneConditionPerMetric(root / "one_condition");
     TrainingResults(root / "training_results");
     SavedFromTheKeyboard(root / "keyboard");
+    NotPlayedYet(root / "not_played");
     fs::remove_all(root, ignored);
     ImGui::DestroyContext();
     if (failures != 0)
