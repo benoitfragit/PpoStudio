@@ -237,6 +237,7 @@ void CurriculumStatusFollowsTheRun(fs::path const& root);
 
 // inspection.cpp
 void EvaluationReplay(fs::path const& root);
+void InterruptedRecordingKeepsTheFormer(fs::path const& root);
 void SingleAgentProbes(fs::path const& root);
 void XrayCommandIsTheOneOfTheProject(fs::path const& root);
 void HistoryAndTimeline(fs::path const& root);

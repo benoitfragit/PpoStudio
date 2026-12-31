@@ -27,6 +27,7 @@
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/editor/evaluation_replay.hpp"
+#include "ppokit/editor/process.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/view/replay.hpp"
 #include "ppokit/view/xray.hpp"
@@ -101,6 +102,55 @@ void EvaluationReplay(fs::path const& root)
     Outcome const noWorld = Run("eval --replay" + teamAt);
     Check(noWorld.code == 2 && Contains(noWorld.output, "this task declares none"),
         "a task without world section cannot be replayed: " + noWorld.output);
+}
+
+/**
+ * @brief A recording that is stopped or killed leaves the former replay, its X-ray and its report
+ *        as they were; the next one takes their place and removes what a killed one left.
+ */
+void InterruptedRecordingKeepsTheFormer(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "interrupted-recording", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const folder = project / "checkpoints";
+    Outcome const trained = Run("train --fresh --updates 2" + at);
+    Outcome const recorded = Run("eval --suite smoke --replay --xray" + at);
+    std::map<std::string, std::string> const former = Fingerprint(folder);
+    Check(trained.code == 0 && recorded.code == 0 && former.count("evaluation_smoke.ppkr") == 1
+            && former.count("evaluation_smoke.xray") == 1,
+        "a replay and its X-ray are recorded: " + trained.output + recorded.output);
+
+    // As the studio does it, in a campaign too long to end by itself: the pause tells that it plays.
+    Json longer = ReadJson(project / "eval" / "smoke.json");
+    longer["episodes"] = 100000;
+    WriteJson(project / "eval" / "smoke.json", longer);
+    auto const interrupt = [&](bool killed) {
+        ppokit::ipc::Supervisor supervisor;
+        ppokit::editor::Process process;
+        process.Start(Runner(), {"eval", "--suite", "smoke", "--replay", "--xray", "--project", project.string(),
+            "--control", supervisor.Endpoint()}, project);
+        supervisor.Request(ppokit::ipc::Command::Pause);
+        bool const paused = PollUntil(supervisor,
+            [&] { return supervisor.LastState() == ppokit::ipc::State::Paused; }, std::chrono::seconds(60));
+        if (killed) process.Kill();
+        else supervisor.Request(ppokit::ipc::Command::Stop);
+        bool const ended = PollUntil(supervisor, [&] { return !process.Running(); }, std::chrono::seconds(60));
+        std::string output;
+        for (std::string const& line : process.TakeLines()) output += line + "\n";
+        Check(paused && ended && !Contains(output, "Replay of"), "the recording is interrupted: " + output);
+    };
+    interrupt(false);
+    Check(Fingerprint(folder) == former, "a recording that is stopped leaves the former one, and no file of its own");
+    interrupt(true);
+    std::map<std::string, std::string> const left = Fingerprint(folder);
+    Check(std::all_of(former.begin(), former.end(),
+              [&](auto const& file) { return left.count(file.first) == 1 && left.at(file.first) == file.second; }),
+        "a recording that is killed leaves the former one");
+    WriteSuite(project, "smoke", ">= 0", 1000, {}, false);
+    Outcome const again = Run("eval --suite smoke --replay --xray" + at);
+    Check(again.code == 0 && Fingerprint(folder) == former,
+        "the next recording takes the place of the former one and removes what the killed one left: " + again.output);
 }
 
 /** @brief Single-agent graph probes are opt-in per invocation and use absolute update numbers. */

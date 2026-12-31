@@ -209,6 +209,7 @@ int main()
         TeamCurriculumChangesTheTeam(root);
         PlayAndEvalAtAStage(root);
         EvaluationReplay(root);
+        InterruptedRecordingKeepsTheFormer(root);
         CopiesATeacher(root);
         ImprovesACopy(root);
         OneEnvironmentIsUnchanged(root);

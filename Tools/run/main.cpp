@@ -3115,17 +3115,64 @@ std::unique_ptr<view::ReplayWriter> OpenReplayAt(RunSetup const& setup, fs::path
 }
 
 /**
- * @brief The recorder of a campaign's world frames when eval was asked for one (--replay),
- *        beside the report of the suite.
+ * @brief The replay of a campaign and its X-ray while they are recorded: beside the former ones, under names of their own.
+ * @details A recording that does not reach its end (a stop, a failure) removes them, and leaves the former ones whole.
+ * What a killed one leaves is written over by the next recording: the lock of the report lets one record at a time.
+ */
+class StagedRecording final
+{
+public:
+    /** @param replay Where a complete recording goes. */
+    explicit StagedRecording(fs::path replay) : published_(std::move(replay)), staged_(published_.parent_path() / ".stage-")
+    {
+        staged_ += published_.filename();
+    }
+    StagedRecording(StagedRecording const&) = delete;
+    StagedRecording& operator=(StagedRecording const&) = delete;
+    ~StagedRecording()
+    {
+        std::error_code ignored;
+        fs::remove(staged_, ignored);
+        fs::remove(view::XrayPathFor(staged_), ignored);
+    }
+
+    /** @brief The replay to write; the X-ray goes beside it (view::XrayPathFor). */
+    fs::path const& Replay() const noexcept { return staged_; }
+
+    /**
+     * @brief Puts the complete recording in place of the former one. Its files must be closed: Windows renames no open file.
+     * @throws std::filesystem::filesystem_error when a former file stays held, on Windows, by a program that reads it.
+     */
+    void Publish() const
+    {
+        // The former X-ray goes first: it describes other frames than the new replay.
+        fs::path const xray = view::XrayPathFor(published_);
+        std::error_code const held = artifacts::RetryWhileHeld(
+            [&xray] {
+                std::error_code failure;
+                fs::remove(xray, failure);
+                return failure;
+            },
+            &artifacts::HeldForAMoment);
+        if (held) throw fs::filesystem_error("cannot replace the X-ray", xray, held);
+        artifacts::RenameWhileHeld(staged_, published_);
+        if (fs::exists(view::XrayPathFor(staged_))) artifacts::RenameWhileHeld(view::XrayPathFor(staged_), xray);
+    }
+
+private:
+    fs::path published_;
+    fs::path staged_;
+};
+
+/**
+ * @brief The recorder of a campaign's world frames at `file`, when eval was asked for one (--replay).
  * @throws UsageError when the task has no world section: there is nothing to record.
  */
-std::unique_ptr<view::ReplayWriter> OpenReplay(RunSetup const& setup, Options const& options,
-    eval::EvaluationSuite const& suite)
+std::unique_ptr<view::ReplayWriter> OpenReplay(RunSetup const& setup, fs::path const& file)
 {
-    if (!options.replay) return nullptr;
     if (!setup.task.world)
         throw UsageError("--replay records the world groups of task.json, and this task declares none (\"world\")");
-    return OpenReplayAt(setup, ReplayPath(ReportPath(setup, options, suite.name)));
+    return OpenReplayAt(setup, file);
 }
 
 /** @brief The decision X-ray of one replay: the shadow of the played policy and the file it fills. */
@@ -3268,9 +3315,12 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         std::optional<runtime::WriterLock> reportLock;
         auto const output = setup.project.Checkpoints() / ".evaluation" / suite.name / "report";
         if (options.replay) reportLock.emplace(std::vector<fs::path>{output});
-        auto replay = OpenReplay(setup, options, suite);
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
-        XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
+        // Declared before the writers of its files: they are closed when it removes them.
+        std::optional<StagedRecording> recording;
+        if (options.replay) recording.emplace(replayFile);
+        auto replay = recording ? OpenReplay(setup, recording->Replay()) : nullptr;
+        XrayRecording xray = replay ? OpenXray(setup, options.xray, policyFile, recording->Replay()) : XrayRecording{};
         CampaignPlayers players{*actor, observers, opponent.get()};
         players.recording.replay = replay.get();
         players.recording.xray = xray.Probe();
@@ -3323,7 +3373,12 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         std::string const text = result.dump(2) + "\n";
         artifacts::WriteFileAtomically(
             file, [&](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{}, "evaluation report");
-        if (options.replay) editor::SaveEvaluationReplaySource(file, selected.digest);
+        if (recording)
+        {
+            xray = {};
+            recording->Publish();
+            editor::SaveEvaluationReplaySource(file, selected.digest);
+        }
         passed = passed && report.Passed();
     }
     if (passed)
