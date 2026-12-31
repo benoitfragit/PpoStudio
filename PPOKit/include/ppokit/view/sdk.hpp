@@ -59,7 +59,7 @@
 namespace ppokit::view {
 
 /**
- * @brief Sends the inputs of an observer as frames, to "host" (default 127.0.0.1) on
+ * @brief Sends the inputs of an observer as frames to this computer (127.0.0.1), on
  *        "port", at most "rate" frames per second. Nothing is allocated per step.
  */
 class FrameSender final
