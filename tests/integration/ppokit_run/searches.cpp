@@ -1327,6 +1327,80 @@ void CompletedCurriculaAreScored(fs::path const& root)
         "says where: " + searched.output);
 }
 
+/**
+ * @brief A stage that waits for an evaluation is left when the suite passes during training. The
+ *        runs of a sweep and of a search play these evaluations, so they train the stages that
+ *        `train` trains; the runs of any other project only evaluate at their end, as before.
+ */
+void SearchesPlayTheEvaluationsACurriculumWaitsFor(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "promoted-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 2, {}, false);
+    auto const stages = [&](Json const& promotion) {
+        Json const last{{"source", "updates"}, {"updates", 100}};
+        WriteCurriculum(project, Json::array({{{"name", "near"}, {"payload", Json::object()}, {"promotion", promotion}},
+            {{"name", "middle"}, {"payload", Json::object()}, {"promotion", promotion}},
+            {{"name", "far"}, {"payload", Json::object()}, {"promotion", last}}}));
+    };
+    stages({{"source", "evaluation"}, {"suite", "smoke"}, {"threshold", 1.0}});
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const spec = root / "promoted.json";
+    Json document{{"schema", "ppokit.sweep/1"}, {"updates", 4}, {"seeds", {1}}, {"suite", "smoke"}, {"rank_by", "mean_return"}};
+    auto const sweep = [&](std::string const& options = {}) {
+        WriteJson(spec, document);
+        return Run("sweep --spec \"" + spec.string() + "\"" + options + at);
+    };
+    Outcome const swept = sweep();
+    Check(Run("train --updates 4 --fresh" + at).code == 0 && PublishedCurriculum(project).at("stage") == "far", "train passes the stages");
+    fs::path const run = root / "promoted.sweep" / "base__base__seed1";
+    Check(swept.code == 0 && SameRun(project, run / "project"), "sweep: a run trains the stages that train trains: " + swept.output);
+
+    // Runs made without these evaluations trained other stages: they are not completed by new ones.
+    Json result = ReadJson(run / "result.json");
+    result["request"].erase("evaluates_during_training");
+    WriteJson(run / "result.json", result);
+    Outcome const former = sweep(" --resume");
+    Check(former.code == 1 && Contains(former.output, "older version") && Contains(former.output, "\"output\""),
+        "sweep: the runs of an older version are refused: " + former.output);
+    result.erase("request");
+    WriteJson(run / "result.json", result);
+    Check(sweep(" --resume").code == 1, "sweep: so are those that do not say what they were asked");
+
+    Outcome const searched = Run("tune --budget-updates 9 --seeds 2 --parallel 4" + at);
+    Outcome const first = Run("train --until-update 1 --fresh" + at);
+    Check(first.code == 0 && Run("train --until-update 3 --resume" + at).code == 0 && Run("train --until-update 9 --resume" + at).code == 0
+            && searched.code == 0 && SameRun(project, project / "checkpoints" / "tune" / "runs" / "current__seed1" / "project"),
+        "tune: a candidate trains the stages that train trains: " + searched.output);
+
+    stages({{"source", "updates"}, {"updates", 1}});
+    document["output"] = "counted.sweep";
+    Outcome const counted = sweep();
+    fs::path const other = root / "counted.sweep" / "base__base__seed1";
+    Check(counted.code == 0 && !ReadJson(other / "result.json").at("request").contains("evaluates_during_training")
+            && JournaledCampaigns(other / "project") == std::vector<std::string>{"smoke@4"},
+        "sweep: a curriculum that waits for no evaluation is swept as before: " + counted.output);
+
+    // One that cannot be read stops both before they touch anything.
+    WriteText(project / "curriculum.json", "{");
+    document["output"] = "unread.sweep";
+    std::string const summary = ReadText(project / "checkpoints" / "tune" / "summary.json");
+    Outcome const unread = sweep();
+    Outcome const unsearched = Run("tune --budget-updates 9 --seeds 2 --parallel 4" + at);
+    Check(unread.code == 1 && Contains(unread.output, "curriculum.json") && !fs::exists(root / "unread.sweep" / "base") && unsearched.code == 1
+            && Contains(unsearched.output, "curriculum.json") && ReadText(project / "checkpoints" / "tune" / "summary.json") == summary,
+        "a curriculum that cannot be read is said at once: " + unread.output + unsearched.output);
+
+    // One that no copy holds is refused with its key, as any other file that project.json names.
+    fs::rename(project / "curriculum.json", project / "checkpoints" / "curriculum.json");
+    Json manifest = ReadJson(project / "project.json");
+    manifest["externalCurriculum"] = "checkpoints/curriculum.json";
+    WriteJson(project / "project.json", manifest);
+    Outcome const left = Run("tune --budget-updates 9 --seeds 2 --parallel 4" + at);
+    Check(left.code == 1 && Contains(left.output, "\"externalCurriculum\"") && Contains(left.output, "leaves out")
+            && ReadText(project / "checkpoints" / "tune" / "summary.json") == summary,
+        "tune: a curriculum that the copy leaves out is refused, the key named: " + left.output);
+}
+
 namespace {
 
 /** @brief A curriculum whose only stage never promotes, and whose time limit ends the training after one update. */

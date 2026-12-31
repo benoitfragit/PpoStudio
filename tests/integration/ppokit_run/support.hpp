@@ -264,6 +264,7 @@ void CopiesStayInside(fs::path const& root);
 void Tune(fs::path const& root);
 void CopiesLeaveOutRunsAndBuildTrees(fs::path const& root);
 void CompletedCurriculaAreScored(fs::path const& root);
+void SearchesPlayTheEvaluationsACurriculumWaitsFor(fs::path const& root);
 void ShortRunsCountAsFailed(fs::path const& root);
 void SearchesHoldTheirFolder(fs::path const& root);
 void SweepsReadTheReachedUpdateOfAnyNetwork(fs::path const& root);

@@ -7,6 +7,7 @@
 #include "ppokit/editor/process.hpp"
 #include "ppokit/editor/program_failure.hpp"
 #include "ppokit/editor/settings_layout.hpp"
+#include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -58,12 +59,22 @@ char const* SettingsSection(Json const& training)
     return named.Section();
 }
 
-Json RunRequest(TrialRules const& spec, SweepRun const& run)
+bool EvaluatesDuringTraining(TrialRules const& rules, schema::Project const& project)
+{
+    if (rules.RanksSpeed()) return true;
+    if (!project.RunsCommonCurriculum()) return false;
+    runtime::OrchestrationPlan const plan = runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum);
+    return std::any_of(plan.stages.begin(), plan.stages.end(), [](runtime::OrchestrationStage const& stage) {
+        return stage.autoAdvance && stage.promotion.source == runtime::PromotionSource::Evaluation;
+    });
+}
+
+Json RunRequest(TrialRules const& spec, SweepRun const& run, bool evaluates)
 {
     Json request{{"updates", spec.updates}, {"suite", spec.suite}, {spec.section, run.settings->values},
         {"rewards", run.weights->values}};
-    // Without its evaluations during training, a finished run cannot tell when it passed.
-    if (spec.RanksSpeed()) request["evaluates_during_training"] = true;
+    // Without its evaluations during training, a finished run cannot tell when it passed, or trained other stages.
+    if (evaluates) request[EvaluatesKey] = true;
     return request;
 }
 
@@ -75,7 +86,7 @@ bool StoppedBeforeTheBudget(Json const& result, std::uint64_t budget)
 
 namespace {
 
-/** @brief `--evaluate-every` of the trainings of a sweep and of a search: no campaign during training. */
+/** @brief `--evaluate-every` of the trainings that play no campaign before their end (EvaluatesDuringTraining). */
 constexpr char const* NoTrainingCampaign = "1000000000";
 
 /** @brief How the training of a copy ended, read once it has exited with code 0. */
@@ -242,16 +253,17 @@ void Execute(TrialProgram const& program, fs::path const& base, TrialRules const
     PrepareCopy(base, run);
     auto const started = std::chrono::steady_clock::now();
     std::string const copy = ProjectIn(run.Copy(), base).string();
+    schema::Project const copied = schema::LoadProject(copy);
+    bool const evaluates = EvaluatesDuringTraining(spec, copied);
     std::vector<std::string> arguments{"train", "--project", copy, "--fresh", "--updates", std::to_string(spec.updates),
         "--threads", std::to_string(TrainingThreads(program, spec))};
-    if (!spec.RanksSpeed()) arguments.insert(arguments.end(), {"--evaluate-every", NoTrainingCampaign});
+    if (!evaluates) arguments.insert(arguments.end(), {"--evaluate-every", NoTrainingCampaign});
     AddRewardWeights(run, arguments);
     int const trained = RunLogged(program, arguments, run.folder, run.Log());
     RequireEndedByItself(trained, "training");
     double const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     Json result{{"run", run.name}, {"settings", run.settings->name}, {"weights", run.weights->name},
-        {"seed", run.seed}, {"request", RunRequest(spec, run)}, {"train_exit", trained}, {"train_seconds", seconds}};
-    schema::Project const copied = schema::LoadProject(copy);
+        {"seed", run.seed}, {"request", RunRequest(spec, run, evaluates)}, {"train_exit", trained}, {"train_seconds", seconds}};
     if (trained == 0)
     {
         TrainingEnd const end = ReadTrainingEnd(copied);
@@ -319,16 +331,16 @@ editor::TuneSeedScore ExecuteTuneRun(TrialProgram const& program, fs::path const
         PrepareCopy(base, run);
     }
     std::string const copy = ProjectIn(run.Copy(), base).string();
-    int const trained = RunLogged(program,
-        {"train", "--project", copy, first ? "--fresh" : "--resume", "--until-update", std::to_string(rules.updates),
-            "--threads", std::to_string(TrainingThreads(program, rules)), "--evaluate-every", NoTrainingCampaign},
-        run.folder, run.Log());
+    schema::Project const copied = schema::LoadProject(copy);
+    std::vector<std::string> arguments{"train", "--project", copy, first ? "--fresh" : "--resume", "--until-update",
+        std::to_string(rules.updates), "--threads", std::to_string(TrainingThreads(program, rules))};
+    if (!EvaluatesDuringTraining(rules, copied)) arguments.insert(arguments.end(), {"--evaluate-every", NoTrainingCampaign});
+    int const trained = RunLogged(program, arguments, run.folder, run.Log());
     RequireEndedByItself(trained, "training");
     if (trained != 0)
     {
         return score;
     }
-    schema::Project const copied = schema::LoadProject(copy);
     TrainingEnd const end = ReadTrainingEnd(copied);
     if (StoppedShort(end, rules.updates))
     {

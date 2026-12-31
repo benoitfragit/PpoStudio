@@ -99,8 +99,22 @@ struct TrialProgram final
 /** @brief This program, to start it again for each run of a sweep. */
 std::filesystem::path SelfPath(char const* argv0);
 
-/** @brief What a run was asked, kept in its result.json: a later --resume compares only like with like. */
-Json RunRequest(TrialRules const& rules, SweepRun const& run);
+/**
+ * @brief Whether the trainings of a trial play the evaluations of the project: a ranking by speed reads them, and a
+ *        curriculum whose stage waits for one would otherwise not train the stages that `train` trains.
+ * @param project The project of the base snapshot, or a copy of it.
+ * @throws std::exception when its curriculum cannot be read.
+ */
+bool EvaluatesDuringTraining(TrialRules const& rules, schema::Project const& project);
+
+/**
+ * @brief What a run was asked, kept in its result.json: a later --resume compares only like with like.
+ * @param evaluates EvaluatesDuringTraining.
+ */
+Json RunRequest(TrialRules const& rules, SweepRun const& run, bool evaluates);
+
+/** @brief The key of a request whose run evaluated during training (EvaluatesDuringTraining); absent otherwise. */
+inline constexpr char const* EvaluatesKey = "evaluates_during_training";
 
 /**
  * @brief Whether the result of a sweep run is of a training that ended with exit code 0 before

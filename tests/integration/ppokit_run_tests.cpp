@@ -178,6 +178,7 @@ int main()
         Tune(root);
         CopiesLeaveOutRunsAndBuildTrees(root);
         CompletedCurriculaAreScored(root);
+        SearchesPlayTheEvaluationsACurriculumWaitsFor(root);
         CompletionDuringARehearsal(root);
         ShortRunsCountAsFailed(root);
         SweepsReadTheReachedUpdateOfAnyNetwork(root);

@@ -842,34 +842,43 @@ bool TriedItsSettings(Json const& result, std::uint64_t updates)
     return !StoppedBeforeTheBudget(result, updates) && (evaluated == 0 || evaluated == GatesNotPassed);
 }
 
-/** @brief Whether the finished run of `result` was asked the same as `run`, whatever the order of the keys. */
-bool AskedTheSame(Json const& result, SweepSpec const& spec, SweepRun const& run)
+/**
+ * @brief Whether the finished run of `result` was asked the same as `run`, whatever the order of the keys.
+ * @param evaluates Whether the runs of the sweep evaluate during training (EvaluatesDuringTraining).
+ */
+bool AskedTheSame(Json const& result, SweepSpec const& spec, SweepRun const& run, bool evaluates)
 {
     nlohmann::json asked = result.at("request");
     // A run that also evaluated during training trained the same way: it has its final score too.
-    if (!spec.RanksSpeed() && asked.is_object()) asked.erase("evaluates_during_training");
-    return asked == nlohmann::json(RunRequest(spec, run));
+    if (!evaluates && asked.is_object()) asked.erase(EvaluatesKey);
+    return asked == nlohmann::json(RunRequest(spec, run, evaluates));
 }
 
 /**
  * @brief Refuses to publish or compare finished runs that another version of the spec asked for.
+ * @param evaluates Whether the runs of the sweep evaluate during training (EvaluatesDuringTraining).
  * @throws std::runtime_error naming the first run made with other updates, suite or values.
  * @return How many finished runs do not record their request (written by an older version).
  */
-std::size_t CheckFinishedRuns(SweepSpec const& spec, std::vector<SweepRun> const& runs)
+std::size_t CheckFinishedRuns(SweepSpec const& spec, std::vector<SweepRun> const& runs, bool evaluates)
 {
     std::size_t unrecorded = 0;
     for (SweepRun const& run : runs)
     {
         if (!fs::exists(run.Result())) continue;
         Json const result = ReadJson(run.Result());
+        if (evaluates && !spec.RanksSpeed() && !result.value("request", Json::object()).contains(EvaluatesKey))
+        {
+            throw std::runtime_error("sweep: " + run.name + " was made by an older version, without the evaluations that the "
+                "curriculum waits for: choose another \"output\"");
+        }
         if (!result.contains("request") && spec.RanksSpeed())
         {
             throw std::runtime_error("sweep: " + run.name + " was made by an older version, which does not say when the "
                 "suite passed: choose another \"output\"");
         }
         if (!result.contains("request")) ++unrecorded;
-        else if (!AskedTheSame(result, spec, run))
+        else if (!AskedTheSame(result, spec, run, evaluates))
         {
             throw std::runtime_error("sweep: " + run.name
                 + " was run with other \"updates\", \"suite\", \"rank_by\" or values: its result does not answer this sweep. Choose "
@@ -1349,11 +1358,12 @@ int Sweep(int argc, char** argv)
     fs::create_directories(spec.output);
     runtime::WriterLock const held = HoldFolder(spec.output);
     // --resume keeps the snapshot the finished runs were copied from.
-    if (!keepsSnapshot)
-    {
-        StagedSnapshot snapshot(project, base);
-        snapshot.Place();
-    }
+    std::optional<StagedSnapshot> snapshot;
+    if (!keepsSnapshot) snapshot.emplace(project, base);
+    // Read as the runs will read it, in the copy: one that cannot be read leaves nothing of a new copy.
+    bool const evaluates = EvaluatesDuringTraining(spec,
+        schema::LoadProject(ProjectIn(keepsSnapshot ? base : PartialSnapshotOf(base), project)));
+    if (snapshot) snapshot->Place();
     std::vector<SweepRun> runs;
     for (Variant const& settings : spec.settings)
     {
@@ -1371,7 +1381,7 @@ int Sweep(int argc, char** argv)
             }
         }
     }
-    std::size_t const unrecorded = CheckFinishedRuns(spec, runs);
+    std::size_t const unrecorded = CheckFinishedRuns(spec, runs, evaluates);
     std::string const changed = keepsSnapshot ? ChangedSince(base, project, spec.suite) : std::string();
     std::vector<SweepRun const*> pending;
     for (SweepRun const& run : runs)
@@ -1819,6 +1829,8 @@ int Tune(int argc, char** argv)
     // trains that snapshot only.
     fs::path const baseFolder = tuneFolder / editor::TuneBaseFolderName;
     StagedSnapshot snapshot(folder, baseFolder);
+    // Every run reads the curriculum before its training: one that cannot be read leaves the former search whole too.
+    (void)EvaluatesDuringTraining(TrialRules{}, schema::LoadProject(ProjectIn(PartialSnapshotOf(baseFolder), folder)));
     ClearSearchFolder(tuneFolder, PartialSnapshotOf(baseFolder));
     snapshot.Place();
     schema::Project const base = schema::LoadProject(ProjectIn(baseFolder, folder));
