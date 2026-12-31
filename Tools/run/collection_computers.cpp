@@ -250,10 +250,11 @@ bool TrainingComputers::SomeoneMissing() const
 std::vector<std::string> TrainingComputers::Welcome(std::vector<Helper> const& present)
 {
     std::vector<std::string> names;
+    excluded_.erase(std::remove_if(excluded_.begin(), excluded_.end(), [](auto const& one) { return one.expired(); }), excluded_.end());
     for (Helper const& helper : present)
     {
         bool const known = std::any_of(helpers_.begin(), helpers_.end(), [&](auto const& one) { return one->helper.computer == helper.computer; })
-            || std::find(excluded_.begin(), excluded_.end(), helper.computer) != excluded_.end();
+            || std::any_of(excluded_.begin(), excluded_.end(), [&](auto const& one) { return one.lock() == helper.computer; });
         if (known) continue;
         try
         {

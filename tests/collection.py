@@ -182,6 +182,17 @@ def programs(folder):
     return found
 
 
+def sockets(process):
+    """How many the process `process` holds."""
+    count = 0
+    for file in Path(f"/proc/{process}/fd").iterdir():
+        try:
+            count += os.readlink(file).startswith("socket:")
+        except OSError:
+            continue  # Closed meanwhile.
+    return count
+
+
 def updates_made(project):
     journal = project / "checkpoints" / "metrics.jsonl"
     if not journal.exists():
@@ -236,9 +247,11 @@ def accidents(root):
 
         # It comes back during the training, which is then stopped during a collection: it ends with its update, saved.
         def back_then_stopped(process):
+            before = sockets(process.pid)
             others.kill("PC-2")
             others.start("PC-2")
             await_that(lambda: "PC-2 helps from now on" in (root / "back.log").read_text() or process.poll() is not None, "PC-2 helps again", 40)
+            await_that(lambda: sockets(process.pid) <= before, "nothing is kept of the connection that was lost")
             time.sleep(0.2)
             process.send_signal(signal.SIGINT)
         # On Windows, Ctrl+C reaches every program of the console, this one too.

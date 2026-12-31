@@ -149,8 +149,8 @@ private:
     std::vector<std::unique_ptr<Known>> helpers_;
     /** @brief Names and identities of those that went away. */
     std::vector<distributed::ComputerDescription> lost_;
-    /** @brief Those whose work was no good stay out, until they connect again. */
-    std::vector<std::shared_ptr<distributed::Computer>> excluded_;
+    /** @brief Those whose work was no good stay out, until they connect again: a connection that ended is not kept. */
+    std::vector<std::weak_ptr<distributed::Computer>> excluded_;
     /** @brief Seconds this computer takes for one environment and one rollout, on one thread. */
     double hereSeconds_ = 0.0;
     std::size_t limit_;
