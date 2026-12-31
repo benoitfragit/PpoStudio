@@ -436,6 +436,63 @@ void IndexIsACache(fs::path const& root)
         "an index newer than every policy it lists is used as it is (no digest computed)");
 }
 
+/** @brief Writes `policy` over the one kept for `update`, and gives the file a date `age` before that of the index. */
+void Overwrite(fs::path const& checkpoints, std::uint64_t update, std::string const& policy, std::chrono::seconds age)
+{
+    fs::path const file = runtime::HistorySnapshotFolder(checkpoints, update) / runtime::HistoryPolicyFile;
+    WriteText(file, policy);
+    fs::last_write_time(file, fs::last_write_time(checkpoints / "history" / "index.json") - age);
+}
+
+/**
+ * @brief Each commit writes the index again without reading the policies that the former one tells: a run that keeps
+ *        dozens of snapshots would hash them all at each new one. What may have changed since is read.
+ */
+void UnchangedPoliciesAreNotReadAgain(fs::path const& root)
+{
+    fs::path const checkpoints = root / "unchanged";
+    runtime::HistorySettings const settings{5, 8};
+    using namespace std::chrono_literals;
+    auto const digests = [](runtime::HistoryIndex const& index) {
+        std::vector<std::string> all;
+        for (runtime::HistorySnapshot const& snapshot : index.snapshots) all.push_back(snapshot.policySha256);
+        return all;
+    };
+    for (std::uint64_t update = 0; update <= 15; update += 5) Snapshot(checkpoints, update, "policy-" + std::to_string(update), settings);
+    std::vector<std::string> const former = digests(runtime::ScanHistory(checkpoints));
+
+    // Other bytes of the same size: only a policy that is read shows them.
+    Overwrite(checkpoints, 0, "POLICY-0", 1s);
+    Overwrite(checkpoints, 5, "POLICY-5", 0s);
+    Overwrite(checkpoints, 10, "POLICY-10", -1s);
+    Overwrite(checkpoints, 15, "POLICY-15, longer", 1s);
+    std::vector<std::string> const now = digests(runtime::ScanHistory(checkpoints));
+    std::vector<std::string> const next = digests(Snapshot(checkpoints, 20, "policy-20", settings));
+    Check(next.size() == 5 && next[0] == former[0], "a policy older than the index is not read again");
+    Check(next.size() == 5 && next[1] == now[1] && next[1] != former[1], "one of the same date is: a clock counts in steps");
+    Check(next.size() == 5 && next[2] == now[2] && next[2] != former[2], "one written since is read again");
+    Check(next.size() == 5 && next[3] == now[3] && next[3] != former[3], "one of another size is read again");
+
+    // The snapshot just committed is read, whatever the clock says.
+    fs::path const index = checkpoints / "history" / "index.json";
+    fs::last_write_time(index, fs::last_write_time(index) + 1h);
+    std::vector<std::string> const replaced = digests(Snapshot(checkpoints, 20, "POLICY-20", settings));
+    Check(replaced.size() == 5 && replaced[4] == digests(runtime::ScanHistory(checkpoints)).back() && replaced[4] != next[4],
+        "the policy just committed is read, even when the clock went back");
+
+    // The same rule when a run resumes.
+    Overwrite(checkpoints, 0, "Policy-0", 1s);
+    Overwrite(checkpoints, 10, "POLICY-10", 1s);
+    runtime::DropHistoryAfter(checkpoints, 10);
+    std::vector<std::string> const kept = digests(runtime::ReadHistory(checkpoints));
+    Check(kept.size() == 3 && kept[0] == former[0] && kept[1] == now[1] && kept[2] == now[2], "a resume does not read them again either");
+
+    // Without an index, every policy is read.
+    fs::remove(index);
+    std::vector<std::string> const rebuilt = digests(Snapshot(checkpoints, 15, "policy-15", settings));
+    Check(rebuilt == digests(runtime::ScanHistory(checkpoints)) && rebuilt[0] != former[0], "a lost index is made from the policies");
+}
+
 void SnapshotNames()
 {
     Check(runtime::ParseHistorySnapshotName("00000010") == std::optional<std::uint64_t>(10)
@@ -601,6 +658,7 @@ int main()
         CommitAndIndex(root);
         ReplacementIsAllOrNothing(root);
         IndexIsACache(root);
+        UnchangedPoliciesAreNotReadAgain(root);
         SnapshotNames();
         UpkeepFailureKeepsTheSnapshot(root);
         TimelinePublicationIsAllOrNothing(root);
