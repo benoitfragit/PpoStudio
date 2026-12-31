@@ -107,17 +107,22 @@ void FaintLine(char const* text)
     ImGui::PopStyleColor();
 }
 
-/** @brief One tab: its name, a line under the one shown, and its dot. */
-void DrawPageTab(std::size_t index)
+/**
+ * @brief One tab: its name, a line under the one shown, and its dot. The last item is then the tab with its dot.
+ * @return Right end of the name: a dot that appears does not move the next tab.
+ */
+float DrawPageTab(std::size_t index)
 {
     PageTab const& tab = pageTabs[index];
     bool const shown = index == pageTabShown;
     float const em = ImGui::GetFontSize();
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * PageTabScale);
+    float const nameSize = ImGui::GetStyle().FontSizeBase * PageTabScale;
+    ImGui::PushFont(nullptr, nameSize);
     ImVec2 const text = ImGui::CalcTextSize(tab.label.c_str());
     float const mark = tab.mark == PageMark::None ? 0.F : em;
     ImVec2 const corner = ImGui::GetCursorScreenPos();
     ImVec2 const size(text.x + mark, ImGui::GetFrameHeight());
+    ImGui::PopFont();
     ImGui::PushID("page-tab");
     if (ImGui::InvisibleButton(tab.label.c_str(), size)) pageTabClicked = index;
     ImGui::PopID();
@@ -125,7 +130,7 @@ void DrawPageTab(std::size_t index)
     ItemTooltip(tab.help.c_str(), tab.mark == PageMark::Problem ? ImGuiHoveredFlags_None : ImGuiHoveredFlags_ForTooltip);
     pageTabCenters[index] = ImVec2(corner.x + size.x * 0.5F, corner.y + size.y * 0.5F);
     // Drawn as text of the window: the names of the pages can be read and copied like any other.
-    ImVec2 const next = ImGui::GetCursorScreenPos();
+    ImGui::PushFont(nullptr, nameSize);
     ImGui::SetCursorScreenPos(ImVec2(corner.x, corner.y + (size.y - text.y) * 0.5F));
     ImGui::TextColored(shown || hovered ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : MutedText, "%s", tab.label.c_str());
     ImGui::PopFont();
@@ -135,7 +140,9 @@ void DrawPageTab(std::size_t index)
             ImVec2(corner.x + text.x, corner.y + size.y), ImGui::GetColorU32(PrimaryAccent));
     }
     DrawPageMark(tab.mark, ImVec2(corner.x + size.x - em * 0.3F, pageTabCenters[index].y));
-    ImGui::SetCursorScreenPos(next);
+    ImGui::SetCursorScreenPos(corner);
+    ImGui::Dummy(size);
+    return corner.x + text.x;
 }
 
 /** @brief The title of a view, or the tabs of its menu entry, then the "?" of its purpose. */
@@ -145,14 +152,13 @@ void DrawTitle(char const* title, char const* purpose)
     pageTabCenters.assign(pageTabs.size(), ImVec2(0.F, 0.F));
     if (pageTabs.empty()) TitleText(title, ViewTitleScale);
     ImVec2 const start = ImGui::GetCursorScreenPos();
+    float nameEnd = 0.F;
     for (std::size_t index = 0; index < pageTabs.size(); ++index)
     {
-        if (index != 0) ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMax().x + ImGui::GetFontSize() * PageTabGapInEms, start.y));
-        DrawPageTab(index);
+        if (index != 0) ImGui::SetCursorScreenPos(ImVec2(nameEnd + ImGui::GetFontSize() * PageTabGapInEms, start.y));
+        nameEnd = DrawPageTab(index);
     }
     if (purpose != nullptr && purpose[0] != '\0') HelpMark(purpose);
-    // Dear ImGui refuses a group that ends on a moved cursor, outside of what it holds.
-    else if (!pageTabs.empty()) ImGui::SetCursorScreenPos(start);
     ImGui::EndGroup();
 }
 

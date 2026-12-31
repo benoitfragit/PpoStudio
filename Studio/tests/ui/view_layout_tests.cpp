@@ -7,6 +7,7 @@
  *        to the advanced settings, and a sentence with blanks that wraps in a narrow column.
  */
 #include "view_layout.hpp"
+#include "studio_theme.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -423,6 +424,41 @@ void BarsStayInsideTheirWidth()
     Check(single, "a single value at the upper limit is a tick inside the bar");
 }
 
+/** @brief Box around what the last frame drew in `color`, whatever its opacity; inverted when it drew nothing in it. */
+ImRect Drawn(ImVec4 color)
+{
+    ImU32 const wanted = ImGui::ColorConvertFloat4ToU32(color) & ~IM_COL32_A_MASK;
+    ImRect box(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+    for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+    {
+        for (ImDrawVert const& vertex : list->VtxBuffer)
+        {
+            if ((vertex.col & ~IM_COL32_A_MASK) == wanted && (vertex.col & IM_COL32_A_MASK) != 0) box.Add(vertex.pos);
+        }
+    }
+    return box;
+}
+
+/** @brief The dot of the last tab stands between its name and the "?", and its help is written like any other. */
+void TheDotOfATabIsBesideTheHelp()
+{
+    auto const draw = []() {
+        studio::SetPageTabs({{"Task", "What the agent sees."},
+                                {"Curriculum", "The file does not read.", studio::PageMark::Problem}}, 1);
+        studio::ViewHeader("Curriculum", "Easy games first.");
+        studio::TakePageTab();
+    };
+    Frame(draw);
+    ImRect const dot = Drawn(studio::HealthColor(editor::Health::Watch));
+    Check(!dot.IsInverted(), "the tab has its dot");
+    std::string const text = Hover(draw, dot.GetCenter());
+    Check(Has(text, "The file does not read.") && !Has(text, "Easy games first."),
+        "the pointer on the dot of a tab is not on the \"?\" of the page: " + text);
+    ImGuiWindow const* const tooltip = ImGui::FindWindowByName("##Tooltip_00");
+    Check(tooltip != nullptr && tooltip->ContentSize.y == ImGui::GetFontSize(),
+        "the help of a tab has the size of the text, not of the names of the tabs");
+}
+
 int Run()
 {
     IMGUI_CHECKVERSION();
@@ -447,6 +483,7 @@ int Run()
     SentenceHoldsBoxesButtonsAndLinks();
     ColumnIsBounded();
     BarsStayInsideTheirWidth();
+    TheDotOfATabIsBesideTheHelp();
 
     ImGui::DestroyContext();
     return failures;
