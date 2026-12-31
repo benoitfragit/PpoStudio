@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tune_panel.hpp
+ * @file
  * @brief "Find good settings", a section of the Training page: one button that starts
  *        `ppokit-run tune`, how far the search is, its leaderboard, what the winner changes
  *        in plain words, and "Apply".

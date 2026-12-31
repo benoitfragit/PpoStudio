@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 benoitfragit
    SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
 /**
- * @file agent_abi.h
+ * @file
  * @brief The C functions of ppokit_graph_network behind ppokit::host::Agent. Not a public interface: agent.cpp calls them.
  * @details No exception and no memory crosses them. A call that can fail returns a PpokitHostStatus and
  *          keeps its message for ppokit_host_error(), on the thread of the call.

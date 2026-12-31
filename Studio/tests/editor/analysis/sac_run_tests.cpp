@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/sac_run_tests.cpp
+ * @file
  * @brief The journal of a SAC run: its cards and questions (no verdict of PPO), the temperature held at one
  *        end, action values beyond what the rewards add up to, the assistant and the report.
  */

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file viewer_metrics.hpp
+/** @file
  *  @brief Logical coordinates shared by the visualiser, overlay and camera input.
  */
 #pragma once

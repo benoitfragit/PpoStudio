@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/help_tooltip.cpp
+ * @file
  * @brief Help tooltips shared by the studio views.
  */
 #include "help_tooltip.hpp"

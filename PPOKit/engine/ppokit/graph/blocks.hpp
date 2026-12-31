@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/blocks.hpp
+ * @file
  * @brief Differentiable blocks of PPOKit graphs: dense, entity encoder, masked attention,
  *        masked pooling, concatenation, convolution (along a line, over a grid) and a recurrent
  *        memory (GRU).
@@ -24,8 +24,8 @@
  * gradient. Each sum keeps its order and is computed whole by one thread: the results are the
  * same bits whatever the processor and the number of threads.
  *
- * Masking by fill value (the `masked_fill` networks the red RLMission weights were trained
- * with): an entity encoder that encodes absent entities too, a maximum that counts them as
+ * Masking by fill value (`masked_fill`, for weights trained elsewhere with that convention):
+ * an entity encoder that encodes absent entities too, a maximum that counts them as
  * the fill value, an attention that adds the fill value to their scores and softmaxes over
  * every entity. With no present entity these networks output what those weights expect
  * (the fill value propagates), where the default masking outputs zeros.
@@ -572,8 +572,7 @@ public:
 
     /**
      * @brief Weights and biases uniform in +/- 1 / sqrt(inputs): the default of rl_tools
-     *        (init_kaiming with a = sqrt(5), as PyTorch), that of the FlightControl3D
-     *        learner. Every dense layer, heads included.
+     *        (init_kaiming with a = sqrt(5), as PyTorch). Every dense layer, heads included.
      */
     template<typename Engine>
     void Initialize(Engine& rng)
@@ -787,6 +786,18 @@ private:
         if (activation_ == Activation::Relu)
         {
             kernels::Active().rectifyGradient(&preActivation_[first], outputGradient + first, last - first, &delta_[first]);
+            return;
+        }
+        if (activation_ == Activation::Tanh)
+        {
+            // ActivationSlope written out: without a choice for each value, the compiler takes several at once.
+            float const* const gradient = outputGradient + first;
+            float const* const output = &output_[first];
+            float* const delta = &delta_[first];
+            for (std::size_t index = 0; index < last - first; ++index)
+            {
+                delta[index] = gradient[index] * (1.F - output[index] * output[index]);
+            }
             return;
         }
         for (std::size_t index = first; index < last; ++index)

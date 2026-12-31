@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/overview_view.cpp
+ * @file
  * @brief The Overview: the last training of the project, on one screen.
  */
 #include "overview_view.hpp"
@@ -161,7 +161,7 @@ void DrawFigure(char const* caption, OverviewFigure const& figure)
     ImGui::PopStyleColor();
 }
 
-/** @brief The curve of the mean episode reward, without legend: its caption says what it is. */
+/** @brief The curve of the return per episode, without legend: its caption says what it is. */
 void DrawCurve(editor::Series const& series, char const* title)
 {
     ImGui::TextColored(MutedText, "%s", title);
@@ -193,7 +193,8 @@ void DrawFigures(OverviewModel const& model)
         if (model.journal)
         {
             ImGui::TableNextColumn();
-            DrawFigure("Last evaluation", model.evaluation);
+            // The one asked with Evaluate now is on the Evaluation page.
+            DrawFigure("Last evaluation during training", model.evaluation);
         }
         ImGui::EndTable();
     }
@@ -613,7 +614,7 @@ OverviewFigure NoBestFigure(std::vector<std::string> const& bestSuites,
 {
     if (bestSuites.empty())
     {
-        return {NoFigure, "No test keeps one. See Evaluation > Keep as BEST."};
+        return {NoFigure, "No suite keeps one. See Evaluation > Suite settings."};
     }
     std::string names;
     for (std::string const& suite : bestSuites)
@@ -642,13 +643,14 @@ CurriculumRow LayOutCurriculumRow(float room, float figuresWidth, float spacing,
 }
 
 OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start,
-    bool curriculumCompleted)
+    bool curriculumCompleted, bool training)
 {
     if (!checkpoint || !checkpoint->update)
     {
         return {NoFigure, "No checkpoint: Train starts a new training."};
     }
-    char const* const note = start == editor::TrainStart::Fresh ? "Train starts over (launch settings)."
+    char const* const note = training ? "Last save of this training"
+        : start == editor::TrainStart::Fresh ? "Train starts from scratch."
         : curriculumCompleted ? "Curriculum completed" : "Train resumes here";
     return {std::to_string(*checkpoint->update), note};
 }
@@ -657,7 +659,7 @@ OverviewFigure EvaluationFigure(runtime::RunLog const& log)
 {
     if (log.evaluations.empty())
     {
-        return {NoFigure, "No evaluation ran during this training."};
+        return {NoFigure, "None ran."};
     }
     runtime::EvaluationRecord const& last = log.evaluations.back();
     return {last.passed ? "passed" : "failed", last.suite + Dot + "update " + std::to_string(last.update)};

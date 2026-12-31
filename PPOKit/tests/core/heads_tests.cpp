@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/heads_tests.cpp
+ * @file
  * @brief Gaussian head, clipped PPO surrogate and KL estimates: values, gradients and parity with the former formulas.
  */
 #include "ppokit/core/kl.hpp"
@@ -42,16 +42,16 @@ Scalar RelativeDifference(Scalar left, Scalar right) noexcept
     return std::abs(left - right) / scale;
 }
 
-/** @brief FlightControl3D log-density per axis before PPOKit (double). */
-double FormerFlightLogDensity(double sample, double mean, double logStd) noexcept
+/** @brief The log-density per axis as a learner of one agent wrote it before the engine had one, in double. */
+double FormerSingleLogDensity(double sample, double mean, double logStd) noexcept
 {
     constexpr double Pi = 3.14159265358979323846;
     double const standardized = (sample - mean) * std::exp(-logStd);
     return -(0.5 * standardized * standardized + logStd + 0.5 * std::log(2 * Pi));
 }
 
-/** @brief BlueDefense log-density per axis before PPOKit (float). */
-float FormerBlueLogDensity(float sample, float mean, float logStd) noexcept
+/** @brief The log-density per axis as a team learner wrote it before the engine had one, in float. */
+float FormerTeamLogDensity(float sample, float mean, float logStd) noexcept
 {
     constexpr float TwoPi = 6.28318530717958647692F;
     float const normalized = (sample - mean) / std::exp(logStd);
@@ -102,17 +102,17 @@ void GaussianParityWithFormerFormulas()
         double const mean = value(rng);
         double const scale = logStd(rng);
         worstDouble = std::max(worstDouble,
-            RelativeDifference(GaussianAxisLogDensity(x, mean, scale), FormerFlightLogDensity(x, mean, scale)));
+            RelativeDifference(GaussianAxisLogDensity(x, mean, scale), FormerSingleLogDensity(x, mean, scale)));
         auto const xf = static_cast<float>(x);
         auto const meanf = static_cast<float>(mean);
         auto const scalef = static_cast<float>(scale);
         worstFloat = std::max(worstFloat,
-            RelativeDifference(GaussianAxisLogDensity(xf, meanf, scalef), FormerBlueLogDensity(xf, meanf, scalef)));
+            RelativeDifference(GaussianAxisLogDensity(xf, meanf, scalef), FormerTeamLogDensity(xf, meanf, scalef)));
     }
     std::cout << "Gaussian log-density, worst relative change: double " << worstDouble << ", float " << worstFloat
               << '\n';
-    Check(worstDouble < 1e-13, "double log-density equals the former FlightControl3D formula up to rounding");
-    Check(worstFloat < 2e-5F, "float log-density equals the former BlueDefense formula up to rounding");
+    Check(worstDouble < 1e-13, "double log-density equals the former formula of one agent up to rounding");
+    Check(worstFloat < 2e-5F, "float log-density equals the former team formula up to rounding");
 }
 
 void BernoulliHead()

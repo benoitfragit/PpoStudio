@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file viewer/xray_panel_draw.cpp
+ * @file
  * @brief The decision X-ray panel drawn with raylib primitives, and its keys.
  */
 #include "xray_panel.hpp"
@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 #include <string>
 
 namespace ppokit::viewer {
@@ -265,29 +264,6 @@ void DrawXrayPanel(XrayPanelModel const& model, float x, float y, float width, f
         DrawText(more.c_str(), static_cast<int>(cursor.x), static_cast<int>(cursor.bottom), TextSize, NoteColor);
     }
     DrawCurves(model, {x + Margin, curvesTop, width - 2.F * Margin, CurveHeight});
-}
-
-XrayOverlay::XrayOverlay(std::string const& file, std::string const& replay)
-{
-    std::filesystem::path const path = file.empty() ? view::XrayPathFor(replay) : std::filesystem::path(file);
-    if (!file.empty() || (!replay.empty() && std::filesystem::exists(path)))
-    {
-        xray_ = view::ReadXray(path);
-        // A file named on the command line is shown at once; one found beside the replay waits for X.
-        visible_ = !file.empty();
-    }
-}
-
-void XrayOverlay::Switch(std::string const& replay)
-{
-    xray_.reset();
-    modelValid_ = false;
-    agent_ = 0;
-    std::filesystem::path const path = view::XrayPathFor(replay);
-    if (std::filesystem::exists(path))
-    {
-        xray_ = view::ReadXray(path);
-    }
 }
 
 void XrayOverlay::ReadKeys() noexcept

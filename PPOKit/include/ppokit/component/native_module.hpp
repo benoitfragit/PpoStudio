@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/component/native_module.hpp
+ * @file
  * @brief Loading a DLL (component, network or environment library) on Windows and POSIX.
  */
 #pragma once

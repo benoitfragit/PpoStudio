@@ -1,14 +1,18 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/seed_trial_panel.cpp
- * @brief Implementation of the "Try one change on several seeds" section (studio/seed_trial_panel.hpp).
+ * @file
+ * @brief Implementation of the "Try one change on several seeds" section (seed_trial_panel.hpp).
  */
 #include "seed_trial_panel.hpp"
 
 #include "studio_theme.hpp"
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
+
+#include "ppokit/editor/number_text.hpp"
+
+#include <imgui_internal.h> // Scrolls the page that holds the column: the public header only scrolls the column.
 
 #include <algorithm>
 #include <cmath>
@@ -20,16 +24,11 @@ constexpr float FieldWidthInEms = 12.F;
 constexpr float ProgressBarWidthInEms = 16.F;
 constexpr int MostSeeds = 100;
 constexpr int MostUpdates = 1000000;
+/** @brief Frames before the page knows the height of a form just opened: its column, then the page around it. */
+constexpr int FramesToSettle = 3;
 constexpr char WhatItDoes[] =
     "One training proves little: another seed can say the opposite. This trains the current value and another one on "
     "the same seeds, then says whether the difference is more than luck. Your settings do not change.";
-
-ImVec2 LastItemCenter()
-{
-    ImVec2 const from = ImGui::GetItemRectMin();
-    ImVec2 const to = ImGui::GetItemRectMax();
-    return {0.5F * (from.x + to.x), 0.5F * (from.y + to.y)};
-}
 
 /** @brief A value worth trying first: twice the current one, or the other choice, within the range. */
 double Suggested(core::PpoParameter parameter, double current)
@@ -103,7 +102,8 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     if (!open_)
     {
         open_ = ImGui::Button("Try a change...");
-        hotspots_.open = LastItemCenter();
+        if (open_) reveal_ = FramesToSettle;
+        hotspots_.open = ItemCenter();
         ItemTooltip(WhatItDoes);
         ImGui::PopID();
         return action;
@@ -122,6 +122,7 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     if (std::find(context.suites.begin(), context.suites.end(), trial_.suite) == context.suites.end())
         trial_.suite = context.suites.empty() ? std::string{} : context.suites.front();
     if (!TimesSuite(context, trial_.suite)) trial_.speed = false;
+    ImVec2 const top = ImGui::GetCursorScreenPos();
     DrawFields(context, offered);
     auto const timed = context.speedSuites.find(trial_.suite);
     trial_.suiteInterval = timed == context.speedSuites.end() ? 0 : timed->second;
@@ -129,6 +130,11 @@ std::optional<SeedTrialAction> SeedTrialPanel::Draw(TuneContext const& context, 
     {
         trial_.firstSeed = result_.unusedSeed;
         action = SeedTrialAction::Start;
+    }
+    if (reveal_ > 0)
+    {
+        --reveal_;
+        ImGui::ScrollToRect(ImGui::GetCurrentWindow(), ImRect(top, ImGui::GetItemRectMax()), ImGuiScrollFlags_KeepVisibleEdgeY);
     }
     ImGui::PopID();
     return action;
@@ -207,11 +213,14 @@ bool SeedTrialPanel::DrawStart(TuneContext const& context)
     if (!context.runner) blocked = "The trial is made by ppokit-run: this project trains with its own program.";
     else if (!context.idle) blocked = "A program is running: the trial can start when it has ended.";
     else blocked = editor::SeedTrialProblem(trial_);
-    std::string const label = "Try it on " + std::to_string(trial_.seeds) + (trial_.seeds == 1 ? " seed" : " seeds");
+    std::string const label = "Try it on " + editor::CountText(trial_.seeds, "seed");
     ImGui::BeginDisabled(!blocked.empty());
     bool const clicked = AccentButton((label + "###start").c_str());
     ImGui::EndDisabled();
-    hotspots_.start = LastItemCenter();
+    hotspots_.start = ItemCenter();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) open_ = false;
+    hotspots_.cancel = ItemCenter();
     std::string const cost = std::to_string(2 * trial_.seeds) + " trainings of " + std::to_string(trial_.updates) + " updates.";
     MutedWrapped(blocked.empty() ? cost.c_str() : blocked.c_str());
     return clicked;
@@ -234,7 +243,7 @@ std::optional<SeedTrialAction> SeedTrialPanel::DrawResult(TuneContext const& con
     std::string const label = "Use " + editor::SeedTrialValue(result_.trial.parameter, result_.trial.tried);
     bool const clicked = ImGui::Button((label + "###use").c_str());
     ImGui::EndDisabled();
-    hotspots_.use = LastItemCenter();
+    hotspots_.use = ItemCenter();
     ItemTooltip("Puts the value in the settings. Save keeps it; Ctrl+Z takes it back.");
     return clicked ? std::optional<SeedTrialAction>(SeedTrialAction::UseValue) : std::nullopt;
 }
@@ -257,7 +266,7 @@ bool SeedTrialPanel::DrawConfirm(TuneContext const& context, core::PpoParameterV
     std::string const label = "Confirm on " + std::to_string(next->seeds) + " new seeds";
     bool const clicked = AccentButton((label + "###confirm").c_str());
     ImGui::EndDisabled();
-    hotspots_.confirm = LastItemCenter();
+    hotspots_.confirm = ItemCenter();
     std::string const help = "The same comparison on seeds " + std::to_string(next->firstSeed) + " to "
         + std::to_string(next->firstSeed + next->seeds - 1) + ", which no trial used: "
         + std::to_string(2 * next->seeds) + " trainings of " + std::to_string(next->updates) + " updates.";

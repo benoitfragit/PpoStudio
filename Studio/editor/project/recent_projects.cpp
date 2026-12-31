@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/recent_projects.cpp
+ * @file
  * @brief The recent project list, one folder per line.
  */
 #include "ppokit/editor/recent_projects.hpp"
@@ -10,6 +10,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <system_error>
 
@@ -56,11 +57,8 @@ std::filesystem::path Normal(std::filesystem::path const& folder)
     return normal;
 }
 
-} // namespace
-
-std::filesystem::path DefaultRecentProjectsFile() { return runtime::UserConfigurationFolder() / "recent_projects.txt"; }
-
-std::filesystem::path DefaultProjectsFolder()
+/** @brief The home folder of the account; an empty path when it has none. */
+std::filesystem::path HomeFolder()
 {
 #if defined(_WIN32)
     wchar_t const* const home = _wgetenv(L"USERPROFILE");
@@ -68,7 +66,28 @@ std::filesystem::path DefaultProjectsFolder()
     char const* const home = std::getenv("HOME");
 #endif
     std::filesystem::path const folder = home != nullptr ? std::filesystem::path(home) : std::filesystem::path();
-    return folder.is_absolute() ? folder / "PPOStudio" : std::filesystem::path();
+    return folder.is_absolute() ? folder : std::filesystem::path();
+}
+
+} // namespace
+
+std::filesystem::path DefaultRecentProjectsFile() { return runtime::UserConfigurationFolder() / "recent_projects.txt"; }
+
+std::filesystem::path DefaultProjectsFolder()
+{
+    std::filesystem::path const home = HomeFolder();
+    return home.empty() ? home : home / "PPOStudio";
+}
+
+std::filesystem::path TypedPath(std::string const& typed)
+{
+    std::filesystem::path const path = std::filesystem::u8path(typed);
+    if (path.empty() || *path.begin() != "~") return path;
+    std::filesystem::path folder = HomeFolder();
+    if (folder.empty()) return path;
+    // Part by part: joining the rest of "~//games" would start again from the root.
+    for (auto part = std::next(path.begin()); part != path.end(); ++part) folder /= *part;
+    return folder;
 }
 
 std::vector<std::filesystem::path> LoadRecentProjects(std::filesystem::path const& file)

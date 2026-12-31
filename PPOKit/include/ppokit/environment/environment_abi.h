@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/environment/environment_abi.h
+ * @file
  * @brief Stable C API of an environment DLL: the simulation of one example, as ppokit-run
  *        drives it (reset, step, reward channels, world state for the observers).
  * @details An example writes its environment as a class and exports it with the C++ SDK

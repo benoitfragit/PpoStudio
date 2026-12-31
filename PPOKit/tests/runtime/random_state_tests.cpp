@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/random_state_tests.cpp
+ * @file
  * @brief Portable random state: the standard text of std::mt19937 (its last 624 values) is
  *        what the C++ standard defines, and an engine read back from it, or from the
  *        libstdc++ text, continues with exactly the same values, at every position of a block.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/train_settings_document.hpp
+ * @file
  * @brief The PPO parameters and probes of a train.json, as the studio edits them (no GUI).
  * @details The document holds the "algorithm" key, the "ppo" and "probes" sections, and that of the algorithm. Every other
  * section is kept exactly as it was. A parameter is either set in the file or
@@ -95,7 +95,8 @@ public:
      * @brief Validates and writes Text() to `path` atomically; the document is then clean.
      * @details When the project turns to imitation, the settings it had are first kept beside the demonstrations
      * (demonstrations::FormerTrainingFile): the training that improves the copy takes them back. The settings of
-     * the algorithms not chosen, when they changed, go into FormerSettingsFile: Load takes them back.
+     * the algorithms not chosen, when they changed, go into FormerSettingsFile: Load takes them back. The section
+     * of PPO stays in `path`; its file is written for the "random" key alone, which the other algorithms refuse.
      * @throws schema::SchemaError if the training parser refuses the settings.
      * @throws std::runtime_error if settings are to go into a FormerSettingsFile that cannot be read: it is not replaced.
      */
@@ -141,6 +142,7 @@ private:
     /** @brief The settings of `entry` that a FormerSettingsFile holds. @throws std::runtime_error naming a file that cannot be read. */
     static OwnSettings ReadFormer(std::filesystem::path const& file, AlgorithmEntry const& entry);
     bool OtherChanged(AlgorithmEntry const& entry, std::filesystem::path const& file) const;
+    void WriteFormer(std::filesystem::path const& file, AlgorithmEntry const* algorithm) const;
     /** @brief The "improve" section as the algorithm chosen reads it; null when it reads none. */
     nlohmann::ordered_json Improvement() const;
     /** @brief Rebuilds text_ from the kept sections and the current values. */
@@ -152,8 +154,9 @@ private:
     std::array<bool, core::PpoParameterCount> set_{};
     std::size_t probeEvery_ = 0;
     OwnSettings own_;
-    /** @brief The same as the files hold them: at the last Load or Save. */
+    /** @brief The same as the files hold them, and RandomPerEnvironment(): at the last Load or Save. */
     OwnSettings kept_;
+    bool keptRandom_ = false;
     std::string text_;
     std::string savedText_;
     std::vector<State> undo_;

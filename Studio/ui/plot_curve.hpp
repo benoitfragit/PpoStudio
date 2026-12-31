@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/plot_curve.hpp
+ * @file
  * @brief The curves of a run, drawn at a cost that follows the width of the plot, not the length of the run.
  * @details Every plot with one point per update draws through PlotCurve. A curve with more points
  * than the plot has pixels keeps, for each pixel column, its lowest and its highest point: the

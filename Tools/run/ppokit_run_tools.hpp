@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/ppokit_run_tools.hpp
+ * @file
  * @brief The commands of ppokit-run that need no library of the project: `rewards`, `report`, `sweep`,
  *        `export`, `xray-audit`, `xray-shift` and `tune`; and what they share with the others, the copy of a project
  *        (project_copy.hpp) and the file writer.
@@ -37,32 +37,20 @@ void RequireBuilt(schema::Project const& project);
 /** @brief Median of `values`: the mean of the two middle ones when their number is even; 0 without values. */
 double Median(std::vector<double> values);
 
-/** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
-std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project);
-
 /** @brief ". Available: a, b", the names of `suites` for a message, or that there is none. */
 std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites);
 
 /**
- * @brief Refuses a suite that has the name of a former one: the report, the replay and the BEST
- *        of a suite are named after it, so two would overwrite each other.
- * @param files The files of eval/, in the order they are read.
- * @param suites The suites read so far, that of files[i] at i; the last one is checked.
- * @throws std::runtime_error naming both files.
+ * @brief Refuses a project of which two suites declare "best": it keeps one BEST, whose files have
+ *        fixed names (best_store.hpp), so one suite ranks it.
+ * @throws std::runtime_error naming both suites.
  */
-void RequireNewSuiteName(std::vector<std::filesystem::path> const& files, std::vector<eval::EvaluationSuite> const& suites);
-
-/** @brief A mistake on the command line of a tool command (exit code 2). */
-class ToolUsageError final : public std::runtime_error
-{
-public:
-    explicit ToolUsageError(std::string const& message);
-};
+void RequireOneRanking(schema::Project const& project, std::vector<eval::EvaluationSuite> const& suites);
 
 /** @brief True when argv names a tool command (rewards, report, sweep, export, xray-audit, xray-shift, tune). */
 bool IsTool(int argc, char** argv);
 
-/** @brief Runs the tool command; its exit code. @throws ToolUsageError, std::exception. */
+/** @brief Runs the tool command; its exit code. @throws UsageError (run_options.hpp), std::exception. */
 int RunTool(int argc, char** argv);
 
 void PrintToolUsage(std::ostream& stream);

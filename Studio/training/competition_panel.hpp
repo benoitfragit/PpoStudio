@@ -13,6 +13,8 @@ public:
     void Draw(schema::Project const& project, std::vector<std::filesystem::path> const& programs = {});
     bool Visible() const noexcept { return offered_.value_or(false); }
     void Apply(schema::ProjectCommand command, std::vector<std::string>& arguments) const;
+    /** @brief The policy an evaluation plays against, as typed; empty without one. */
+    std::string Opponent() const { return offered_ == false ? std::string() : std::string(opponent_.data()); }
 
 private:
     void Load(schema::Project const& project);

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file seed_trial_tests.cpp
+ * @file
  * @brief "Try one change on several seeds" without a training: the sweep it writes, the
  *        numbered files, the verdict of a summary in plain words, the progress of a run.
  */

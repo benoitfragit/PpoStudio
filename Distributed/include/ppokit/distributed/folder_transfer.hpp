@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/folder_transfer.hpp
+ * @file
  * @brief A folder that goes from one program to another in messages, without the files the other one already has.
  * @details Its first message is the list of the files, with their sizes and SHA-256; the contents follow. Both programs hold the
  * same KnownFiles, the project that was offered: a file whose contents are there is copied, not sent.

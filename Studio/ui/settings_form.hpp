@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/settings_form.hpp
+ * @file
  * @brief Draws a JSON settings object as a form, the way the Training page shows PPO
  *        parameters: plain values in rows, lists of similar entries in tables, the rest in
  *        titled groups.
@@ -36,10 +36,12 @@ public:
      * @param pointer JSON pointer of a number or a switch, from the root of the file.
      */
     virtual bool CanEdit(std::string const& pointer) const = 0;
+    /** @brief Whether a whole number of the file may become a decimal one: some write 1 for 1.0. */
+    virtual bool TakesDecimals(std::string const&) const { return false; }
     /**
      * @brief Applies an edit.
      * @param pointer JSON pointer for which CanEdit returned true.
-     * @param value New value, of the JSON type of the old one.
+     * @param value New value, of the JSON type of the old one, but where TakesDecimals.
      */
     virtual void Set(std::string const& pointer, editor::SettingsJson value) = 0;
 };

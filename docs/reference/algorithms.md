@@ -44,7 +44,8 @@ An agent goes on only with the algorithm that trained it. Another algorithm star
 One agent, one choice in a list (one `categorical` head), no memory block (`gru`, `lstm`) and no running normalisation of the
 observations. The outputs of the head are the values of the actions. The targets are those of
 [Mnih et al., 2015](https://doi.org/10.1038/nature14236), or of Double DQN
-([van Hasselt et al., 2016](https://arxiv.org/abs/1509.06461), the default).
+([van Hasselt et al., 2016](https://arxiv.org/abs/1509.06461), the default). A step cut by a time limit (`truncated`) counts what
+would have followed, unless its last observation allows no choice (its `"mask"` is all zeros): the step is then worth its reward alone.
 
 `"loss"` says what an error of the network costs. Up to an error of 1, both choices are the same: half its square.
 
@@ -191,7 +192,8 @@ In Studio: **Training > Improve the copy**, then **Train**. The first command ch
 
 It chooses SAC when the critic of `network.json` reads the action, PPO otherwise (`--algorithm` to decide yourself), with the default settings of that algorithm,
 or those of the file given with `--settings`. When you left that algorithm in Studio, its settings were kept (`training.sac.json`, or
-`demonstrations/former.training.json`): they are taken back. What the section `improve` of those settings says is kept, but for `policy`: a `deviation`, a `critic_updates`, or
+`demonstrations/former.training.json`): they are taken back. `training.json` always keeps those of PPO: when `training.ppo.json` gives others, the command does not take them, and names
+that file. What the section `improve` of those settings says is kept, but for `policy`: a `deviation`, a `critic_updates`, or
 `"demonstrations": false` for the copy alone. It takes the BEST of the last training if that one
 copied a teacher; `--policy FILE` (from the folder of the project) names another start. Nothing is written if the project cannot be trained that way: the reason is said instead.
 

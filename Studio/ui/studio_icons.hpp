@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/studio_icons.hpp
+ * @file
  * @brief Line icons drawn with ImDrawList (no icon font), in the style of MFDStudio's editor.
  */
 #pragma once

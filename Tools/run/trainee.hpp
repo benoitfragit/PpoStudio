@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/trainee.hpp
+ * @file
  * @brief What learns in a training run or a bench: the learner of one agent or of a team, behind one interface.
  */
 #pragma once

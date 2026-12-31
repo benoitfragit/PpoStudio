@@ -3,6 +3,7 @@
 #include "computers_measure.hpp"
 
 #include "ppokit_run_tools.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <iomanip>
@@ -70,15 +71,6 @@ UpdateMeasure MedianUpdate(std::vector<UpdateMeasure> const& updates)
         of(&UpdateMeasure::waitingSeconds), of(&UpdateMeasure::sentBytes), of(&UpdateMeasure::receivedBytes)};
 }
 
-std::string Fixed(double value, int digits)
-{
-    std::ostringstream text;
-    text << std::fixed << std::setprecision(digits) << value;
-    return text.str();
-}
-
-std::string Percent(double share) { return Fixed(100.0 * share, 0) + " %"; }
-
 /** @brief Why other computers bring little to this project, and what would change it; empty when nothing stands in the way. */
 std::string WhatLimits(MeasuredProject const& project, double collectionAlone, double learning)
 {
@@ -88,8 +80,8 @@ std::string WhatLimits(MeasuredProject const& project, double collectionAlone, d
             + project.setup.project.Training().filename().string() + " would give work to another one.";
     double const share = learning / (collectionAlone + learning);
     if (share > HeavyLearning)
-        text += " Learning takes " + Percent(share) + " of each update and stays on this computer: at best "
-            + Fixed(1.0 / share, 1) + "x faster, however many help.";
+        text += " Learning takes " + editor::RoundedPercent(share) + " of each update and stays on this computer: at best "
+            + editor::FixedText(1.0 / share, 1) + "x faster, however many help.";
     return text;
 }
 
@@ -176,7 +168,7 @@ ComputersEstimate EstimateComputers(MeasuredProject const& project, distributed:
         estimate.sentence = "Other computers would bring nothing here.";
         estimate.sentence += limits.empty() ? " This one is as fast alone: they are slower, or the network takes what they save." : limits;
     }
-    else estimate.sentence = "With " + names + ": about " + Fixed(estimate.speedup, 1) + "x faster." + limits;
+    else estimate.sentence = "With " + names + ": about " + editor::FixedText(estimate.speedup, 1) + "x faster." + limits;
     return estimate;
 }
 

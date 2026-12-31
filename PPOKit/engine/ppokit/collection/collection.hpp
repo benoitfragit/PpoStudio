@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/collection/collection.hpp
+ * @file
  * @brief A rollout played by others than its learner: the two sides, for one agent and for a team.
  * @details The learner writes a snapshot for each collector (RolloutSharing::Snapshot), each
  * collector plays its environments (Collector) and gives a segment, the learner takes them

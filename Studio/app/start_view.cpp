@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/start_view.cpp
+ * @file
  * @brief Drawing of the start screen.
  */
 #include "start_view.hpp"
@@ -9,6 +9,7 @@
 #include "file_dialogs.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/tools/scaffold.hpp"
@@ -64,14 +65,6 @@ void CopyInto(std::array<char, Size>& buffer, std::string const& text)
     buffer[length] = '\0';
 }
 
-/** @brief Centre of the widget drawn last, in pixels. */
-ImVec2 LastItemCenter()
-{
-    ImVec2 const low = ImGui::GetItemRectMin();
-    ImVec2 const high = ImGui::GetItemRectMax();
-    return ImVec2((low.x + high.x) * 0.5F, (low.y + high.y) * 0.5F);
-}
-
 /** @brief The template of the form at `index`. */
 tools::ProjectTemplate const& TemplateAt(std::size_t index)
 {
@@ -110,8 +103,10 @@ void StartView::Draw()
     float const free = ImGui::GetContentRegionAvail().y - EstimatedHeight();
     ImGui::Dummy(ImVec2(0.F, std::max(ImGui::GetFontSize(), free * 0.38F)));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.F, (ImGui::GetContentRegionAvail().x - width) * 0.5F));
-    // A column of its own, so that centered text is centered in the column, not in the window.
-    ImGui::BeginChild("start-column", ImVec2(width, 0.F), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+    // A column of its own, so that centered text is centered in the column, not in the window. Its scroll bar is beside it.
+    ImGui::SetNextWindowContentSize(ImVec2(width, 0.F));
+    ImGui::BeginChild("start-column", ImVec2(std::min(width + ImGui::GetStyle().ScrollbarSize, ImGui::GetContentRegionAvail().x), 0.F),
+        ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
     ImGui::PushItemWidth(width);
     // The form takes the place of the logo and of the tiles: it then fits a small screen.
     if (!creating_)
@@ -120,16 +115,17 @@ void StartView::Draw()
         DrawDemo(width);
         DrawActions(width);
     }
+    if (typingPath_)
+    {
+        DrawOpenByPath(width);
+    }
+    // Under the field it is about, which stays where it is.
     if (!error_.empty())
     {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
         ImGui::TextColored(HealthColor(editor::Health::Problem), "%s", error_.c_str());
         ImGui::PopTextWrapPos();
-    }
-    if (typingPath_)
-    {
-        DrawOpenByPath(width);
     }
     if (creating_)
     {
@@ -184,7 +180,7 @@ void StartView::DrawDemo(float width)
     bool const pressed = IconLabelButton(Label, StudioIcon::Train,
         "It starts from zero, learns in a few seconds, then plays. Nothing to install or to build.", true, true);
     ImGui::PopStyleVar();
-    hotspots_.demo = LastItemCenter();
+    hotspots_.demo = ItemCenter();
     ImGui::Dummy(ImVec2(width, ImGui::GetFontSize() * 0.6F));
     if (pressed)
     {
@@ -199,15 +195,17 @@ void StartView::DrawActions(float width)
     float const spacing = ImGui::GetStyle().ItemSpacing.x * 2.F;
     float const row = side * 2.F + spacing;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.F, (width - row) * 0.5F));
-    if (IconTile("Open project", StudioIcon::Open, "Open the folder of a project (the one with project.json).",
-            side))
+    bool const openProject = IconTile("Open project", StudioIcon::Open,
+        "Open the folder of a project (the one with project.json).", side);
+    hotspots_.openProject = ItemCenter();
+    if (openProject)
     {
         OpenFolder();
     }
     ImGui::SameLine(0.F, spacing);
     bool const newProject = IconTile("New project", StudioIcon::New,
         "Start your own project from an example. Its game is written in C++: it has to be built once.", side);
-    hotspots_.newProject = LastItemCenter();
+    hotspots_.newProject = ItemCenter();
     if (newProject)
     {
         OpenCreateForm();
@@ -221,6 +219,7 @@ void StartView::OpenFolder()
     if (!NativeDialogsAvailable())
     {
         typingPath_ = !typingPath_;
+        focusPath_ = typingPath_;
         return;
     }
     std::filesystem::path const start = recent_.empty() ? std::filesystem::path() : recent_.front().parent_path();
@@ -234,15 +233,17 @@ void StartView::DrawOpenByPath(float width)
 {
     ImGui::Spacing();
     BeginPanel("open-path", ImVec2(width, ImGui::GetFrameHeightWithSpacing() + 2.F * ImGui::GetStyle().WindowPadding.y));
-    ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 5.F);
+    ImGui::SetNextItemWidth(-IconLabelButtonWidth("Open") - ImGui::GetStyle().ItemSpacing.x);
+    if (std::exchange(focusPath_, false)) ImGui::SetKeyboardFocusHere();
     bool const entered = ImGui::InputTextWithHint("##project-path", "project folder (the one with project.json)",
         pathBuffer_.data(), pathBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    hotspots_.projectPath = ItemCenter();
     ImGui::SameLine();
-    if ((IconLabelButton("Open", StudioIcon::Open, "Open the project in this folder.", pathBuffer_[0] != '\0', true)
-            || entered)
-        && pathBuffer_[0] != '\0')
+    bool const open = IconLabelButton("Open", StudioIcon::Open, "Open the project in this folder.", pathBuffer_[0] != '\0', true);
+    hotspots_.openPathRight = ImGui::GetItemRectMax().x;
+    if ((open || entered) && pathBuffer_[0] != '\0')
     {
-        choice_ = StartChoice{StartChoice::Kind::Open, std::filesystem::u8path(pathBuffer_.data()), {}};
+        choice_ = StartChoice{StartChoice::Kind::Open, editor::TypedPath(pathBuffer_.data()), {}};
     }
     EndPanel();
 }
@@ -294,7 +295,7 @@ bool StartView::CreateFolderTaken() const
 {
     std::string const name = CreateName();
     return !name.empty() && locationBuffer_[0] != '\0'
-        && tools::ProjectFolderTaken(name, std::filesystem::u8path(locationBuffer_.data()));
+        && tools::ProjectFolderTaken(name, editor::TypedPath(locationBuffer_.data()));
 }
 
 bool StartView::RequestCreate()
@@ -304,7 +305,7 @@ bool StartView::RequestCreate()
     {
         return false;
     }
-    choice_ = StartChoice{StartChoice::Kind::Create, std::filesystem::u8path(locationBuffer_.data()), name,
+    choice_ = StartChoice{StartChoice::Kind::Create, editor::TypedPath(locationBuffer_.data()), name,
         enableCurriculum_ && TemplateAt(template_).hasCurriculum, ChosenTemplate()};
     return true;
 }
@@ -425,14 +426,15 @@ void StartView::DrawCreateFields()
     ImGui::SameLine(labels);
     bool const browse = NativeDialogsAvailable();
     ImGui::SetNextItemWidth(browse ? -ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x * 2.F : -1.F);
-    ImGui::InputText("##location", locationBuffer_.data(), locationBuffer_.size());
+    bool const located = ImGui::InputText("##location", locationBuffer_.data(), locationBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    hotspots_.location = ItemCenter();
     if (browse)
     {
         ImGui::SameLine();
         if (IconButton("browse", StudioIcon::Open, "Choose the folder"))
         {
             if (std::optional<std::filesystem::path> const folder =
-                    PickFolder(std::filesystem::u8path(locationBuffer_.data()), L"Where to create the project"))
+                    PickFolder(editor::TypedPath(locationBuffer_.data()), L"Where to create the project"))
             {
                 CopyInto(locationBuffer_, folder->u8string());
             }
@@ -440,7 +442,7 @@ void StartView::DrawCreateFields()
     }
     ImGui::Checkbox("Use a curriculum", &enableCurriculum_);
     HelpMark("Train in stages, from easy to hard. It can be changed later in Environment > Curriculum.");
-    if (entered)
+    if (entered || located)
     {
         RequestCreate();
     }
@@ -457,7 +459,7 @@ void StartView::DrawCreateButtons(bool typing)
     else if (taken) help = "Choose another name: this one already exists in the folder.";
     else if (!valid) help = "Choose a folder first.";
     bool const create = IconLabelButton("Create", StudioIcon::New, help.c_str(), valid, true);
-    hotspots_.create = LastItemCenter();
+    hotspots_.create = ItemCenter();
     if (create)
     {
         RequestCreate();

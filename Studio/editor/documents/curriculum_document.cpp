@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/curriculum_document.cpp
+ * @file
  * @brief Editing the curriculum file ppokit-run executes (documented in the header).
  */
 #include "ppokit/editor/curriculum_document.hpp"
@@ -313,7 +313,23 @@ bool CurriculumValueEditable(SettingsJson const& document, std::string const& po
     }
 }
 
-std::string CurriculumEditProblem(SettingsJson const& document, std::string const& pointer, SettingsJson const& value)
+bool TakesDecimals(schema::TaskSchema const& task, std::string const& pointer)
+{
+    std::optional<Located> const located = Locate(pointer);
+    if (!located || located->value != StageValue::Payload)
+    {
+        return false;
+    }
+    SettingsJson::json_pointer const payload = SettingsJson::json_pointer("/stages") / located->stage / "payload";
+    return std::any_of(task.scenario.begin(), task.scenario.end(), [&](schema::ScenarioParameter const& parameter) {
+        std::string const value = (payload / parameter.name).to_string();
+        return parameter.type == schema::ParameterType::Float
+            && (pointer == value || pointer.compare(0, value.size() + 1, value + "/") == 0);
+    });
+}
+
+std::string CurriculumEditProblem(SettingsJson const& document, std::string const& pointer, SettingsJson const& value,
+    schema::TaskSchema const* task)
 {
     std::optional<Located> const located = Locate(pointer);
     if (!located || !CurriculumValueEditable(document, pointer))
@@ -337,7 +353,8 @@ std::string CurriculumEditProblem(SettingsJson const& document, std::string cons
         {
             return "A number is expected.";
         }
-        return old.is_number_float() || value.is_number_integer() ? std::string() : "A whole number is expected.";
+        bool const decimals = old.is_number_float() || (task != nullptr && TakesDecimals(*task, pointer));
+        return decimals || value.is_number_integer() ? std::string() : "A whole number is expected.";
     }
     case StageValue::Threshold:
         if (!value.is_number())

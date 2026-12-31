@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protocol/messages.hpp
+ * @file
  * @brief What a main computer and a worker say once their channel is protected.
  * @details
  *     main                                   worker

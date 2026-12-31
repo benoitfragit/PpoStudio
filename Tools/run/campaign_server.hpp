@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/campaign_server.hpp
+ * @file
  * @brief The seed groups that another computer asks this one to play: `ppokit-run serve-episodes`.
  */
 #pragma once

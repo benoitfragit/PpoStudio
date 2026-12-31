@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/run_report_tests.cpp
+ * @file
  * @brief The HTML report of a run journal: sections, escaping, golden bytes whatever the
  *        locale, isolated points, non-finite values, team journals, optional sections and the
  *        reduction of long curves.
@@ -108,10 +108,10 @@ void SectionsInOrder()
     Check(verdict != std::string::npos && verdict < curves && curves < time && time < evaluations
             && evaluations < footer,
         "verdict, curves, time, evaluations and footer come in order");
-    Check(Contains(html, "Going well.") && Contains(html, "Episode return") && Contains(html, "Critic fit"),
+    Check(Contains(html, "Going well.") && Contains(html, "Return per episode") && Contains(html, "Critic fit"),
         "the verdict shows the run headline and the health cards");
     Check(Contains(html, "Is the policy changing at a safe pace?"), "the verdict shows the learning questions");
-    Check(Contains(html, "not enough comparable episode returns in the same update windows")
+    Check(Contains(html, "not enough comparable returns per episode in the same update windows")
             && !Contains(html, "raise the exploration"),
         "the report uses the same uncertain exploration diagnostic for sparse returns");
     Check(Contains(html, "Is it still exploring?<span class=\"badge unknown\">Inconclusive</span>"),
@@ -254,7 +254,7 @@ void DiagnosticCorpus()
     for (auto& update : resumed.updates)
         update.update += 199;
     auto const summary = editor::SummariseRun(editor::RunHealth(resumed));
-    auto const card = Slice(editor::RunReportHtml(resumed), "<h3>Episode return", "</div>");
+    auto const card = Slice(editor::RunReportHtml(resumed), "<h3>Return per episode", "</div>");
     Check(summary.headline == "Inconclusive." && Contains(summary.sentence, "journal"),
         "a short resumed journal lacks history even when all updates have episodes");
     Check(Contains(card, "Inconclusive") && Contains(card, "(inconclusive trend)") && !Contains(card, "no trend yet"),
@@ -268,12 +268,12 @@ void DiagnosticCorpus()
         update.rewards.episodes = update.update == 15 ? 3 : 0;
     }
     Check(editor::SummariseRun(editor::RunHealth(sparse)).headline == "Inconclusive."
-            && Contains(editor::RunReportHtml(sparse), "Episode return<span class=\"badge unknown\">Inconclusive"),
+            && Contains(editor::RunReportHtml(sparse), "Return per episode<span class=\"badge unknown\">Inconclusive"),
         "sparse returns after fifteen updates do not imply a young run");
     log.updates.resize(14);
     check(log, "fourteen updates", Health::Unknown, "Too early", "15 updates");
     Check(editor::SummariseRun(editor::RunHealth(log)).headline == "Too early to say."
-            && Contains(editor::RunReportHtml(log), "Episode return<span class=\"badge unknown\">Too early"),
+            && Contains(editor::RunReportHtml(log), "Return per episode<span class=\"badge unknown\">Too early"),
         "a partial first window cannot establish a return trend");
     log.updates.resize(4);
     check(log, "four updates", Health::Unknown, "Too early", "15 updates");
@@ -316,7 +316,7 @@ void Deterministic()
     std::string const html = editor::RunReportHtml(SmallJournal());
     // Returns 0.25, 1, 2.25 at updates 1, 2, 3: y = 184 - (value - 0.25) / 2 * 170.
     std::string const chart = Slice(html, "<svg", "</svg>");
-    Check(chart == "<svg viewBox=\"0 0 720.0 220.0\" role=\"img\" aria-label=\"Episode return by update\">"
+    Check(chart == "<svg viewBox=\"0 0 720.0 220.0\" role=\"img\" aria-label=\"Return per episode by update\">"
                    "<path class=\"axis\" d=\"M72.0 14.0 L72.0 184.0 L704.0 184.0\"/>"
                    "<text x=\"66.0\" y=\"18.0\" text-anchor=\"end\">2.25</text>"
                    "<text x=\"66.0\" y=\"188.0\" text-anchor=\"end\">0.25</text>"

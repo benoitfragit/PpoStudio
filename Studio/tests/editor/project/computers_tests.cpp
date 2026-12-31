@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/computers_tests.cpp
+ * @file
  * @brief The other computers as the studio reads them: the JSON of docs/reference/computers.md, the words made of it, and
  *        the programs started for it, with a ppokit-run that has no network (support/computers_program.cpp).
  */
@@ -234,6 +234,12 @@ void Session(std::filesystem::path const& folder)
     Check(Until(session, [&] { return !session.Watching(); }), "and the program that watched has ended");
     editor::ComputersSession next;
     Check(next.OthersEnabled(), "the next studio knows the list without any program");
+    // Another program changes the list: a launch sees it at once, the pages within a second or so.
+    std::string const list = ReadFile(folder / "computers.json");
+    WriteFile(folder / "computers.json", R"({"schema":"ppokit.paired_computers/1","computers":[]})");
+    Check(!next.OthersEnabled(true) && !next.OthersEnabled(), "a launch looks at the list as it is now");
+    WriteFile(folder / "computers.json", list);
+    Check(Until(next, [&] { return next.OthersEnabled(); }), "a page sees the list change");
 }
 
 } // namespace

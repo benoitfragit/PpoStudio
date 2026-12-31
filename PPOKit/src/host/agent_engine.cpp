@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file agent_engine.cpp
+ * @file
  * @brief The run of ppokit-run for one agent, turned inside out: the program calls it, through agent.cpp.
  */
 #include "ppokit/host/agent.hpp"
@@ -10,12 +10,12 @@
 #include "agent_abi.h"
 
 #include "ppokit/algorithms/registry.hpp"
-#include "ppokit/eval/best_store.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/history.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
+#include "ppokit/runtime/run_files.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/run_state.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
@@ -94,27 +94,17 @@ schema::TrainingPlan LoadPlan(schema::Project const& project)
     return plan;
 }
 
-/** @brief The files whose writer lock says that a training runs in the project, as ppokit-run takes them. */
-std::vector<fs::path> TrainingOutputs(schema::Project const& project)
+/** @brief The suites of eval/, which tell the files of the BEST; none when one cannot be read, since the agent plays none. */
+std::vector<eval::EvaluationSuite> SuitesOf(schema::Project const& project, schema::TaskSchema const& task)
 {
-    return {project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
-        project.Journal()};
-}
-
-/** @brief The files of a run, archived together when another one starts from nothing. */
-std::vector<fs::path> RunFiles(schema::Project const& project)
-{
-    fs::path const checkpoints = project.Checkpoints();
-    std::vector<fs::path> files{project.LatestCheckpoint(), project.TrainingPolicy(), project.Journal(),
-        runtime::TrainingStateFolder(checkpoints), checkpoints / "generation.json",
-        runtime::HistoryFolder(checkpoints), checkpoints / runtime::TimelineFolderName};
-    std::vector<fs::path> const best = eval::BestRunFiles(checkpoints, {}, project.TrainingPolicy());
-    files.insert(files.end(), best.begin(), best.end());
-    if (!project.externalCurriculumProgress.empty())
+    try
     {
-        files.push_back(project.root / project.externalCurriculumProgress);
+        return runtime::ProjectSuites(project, task);
     }
-    return files;
+    catch (std::exception const&)
+    {
+        return {};
+    }
 }
 
 /**
@@ -131,33 +121,6 @@ std::string StateToCarry(std::string const& state, std::uint64_t update)
     }
     envelope["curriculum_paused_since"] = update;
     return envelope.dump();
-}
-
-/** @brief Weights of a checkpoint saved without its generation: those its journal had in force; empty when unknown. */
-std::vector<double> WeightsOfJournal(fs::path const& journal, std::uint64_t updates, std::size_t channels)
-{
-    if (!fs::exists(journal))
-    {
-        return {};
-    }
-    runtime::RunLog const log = runtime::LoadRunLog(journal);
-    if (log.header.channels.size() != channels)
-    {
-        return {};
-    }
-    std::vector<double> weights;
-    for (runtime::RunChannel const& channel : log.header.channels)
-    {
-        weights.push_back(channel.weight);
-    }
-    for (runtime::WeightChange const& change : log.weightChanges)
-    {
-        if (change.fromUpdate <= updates + 1 && change.weights.size() == channels)
-        {
-            weights = change.weights;
-        }
-    }
-    return weights;
 }
 
 double Seconds(Clock::duration duration)
@@ -229,7 +192,8 @@ struct EngineAgent final
     void OpenRun()
     {
         fs::create_directories(project.Checkpoints());
-        writer = std::make_unique<runtime::WriterLock>(TrainingOutputs(project));
+        // Made in its place: a lock does not move.
+        writer.reset(new runtime::WriterLock(runtime::HoldTraining(project)));
         runtime::RecoverPublication(project);
         bool const saved = fs::is_regular_file(project.LatestCheckpoint());
         if (!saved && options.resume && fs::exists(project.Checkpoints() / "generation.json"))
@@ -251,7 +215,7 @@ struct EngineAgent final
             }
             std::vector<double> const weights = generation
                 ? generation->rewardWeights
-                : WeightsOfJournal(project.Journal(), learner->Updates(), ledger.Channels());
+                : runtime::WeightsInForce(project.Journal(), learner->Updates(), ledger.Channels());
             if (weights.size() == ledger.Channels())
             {
                 ledger.SetWeights(weights);
@@ -281,7 +245,7 @@ struct EngineAgent final
             }
             return;
         }
-        std::vector<fs::path> const files = RunFiles(project);
+        std::vector<fs::path> const files = runtime::RunFiles(project, SuitesOf(project, task));
         std::optional<fs::path> const archive = runtime::ArchiveRun(project.Checkpoints(), files);
         try
         {

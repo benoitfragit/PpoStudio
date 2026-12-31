@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/step_pool_tests.cpp
+ * @file
  * @brief StepPool: every item runs once per Run, always on the same thread and never on two
  *        at once; one thread creates none; a failure is thrown after the barrier, the lowest
  *        failing item first; the pool is reusable and stops cleanly.

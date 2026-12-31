@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file ppokit/runtime/ppo_update_engine.hpp
+ * @file
  * @brief Shared PPO/MAPPO update orchestration, independent of models and simulators.
  */
 #pragma once

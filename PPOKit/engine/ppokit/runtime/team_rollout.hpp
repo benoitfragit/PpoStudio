@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/team_rollout.hpp
+ * @file
  * @brief Rollout of synchronized agents for MAPPO: one row per agent and team step.
  * @details A team of `agents` acts together: each team step stores one transition per
  * agent, in agent order, and the rollout holds `teamSteps` such steps. Rows are laid out

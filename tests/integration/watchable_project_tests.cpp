@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/watchable_project_tests.cpp
+ * @file
  * @brief A project that can be watched, without a window: its task declares a world, its
  *        environment publishes it, its network.json wires a Visualiseur observer to it and
  *        the Visualiseur's view draws a frame of it.

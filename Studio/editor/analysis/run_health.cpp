@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/run_health.cpp
+ * @file
  * @brief Health cards of a run journal: latest values, trends and plain-word verdicts.
  */
 #include "ppokit/editor/run_health.hpp"
@@ -9,7 +9,10 @@
 #include "ppokit/editor/evaluation_document.hpp"
 
 #include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/run_assistant.hpp"
 
+#include "learned_stage.hpp"
+#include "learning_plateau.hpp"
 #include "sac_journal.hpp"
 
 #include "ppokit/core/imitation_settings.hpp"
@@ -52,20 +55,15 @@ constexpr char NotANumber[] = "not a number";
 constexpr std::size_t MinimumTrendEpisodes = 3 * HealthWindow;
 /** @brief Standard errors a fall of the return must exceed to be a fall rather than noise. */
 constexpr double SignificantFall = 2.0;
+/**
+ * @brief The same for a rise.
+ * @details A return that only varies then rises by chance less than one time out of ten (one out of two without
+ *          this test), however many episodes an update ends. Two standard errors would halve that, but hide two out
+ *          of three of the slow rises of a short run: 30 to 70 % of games won in 30 updates of 10 episodes.
+ */
+constexpr double SignificantRise = 1.5;
 /** @brief Share of the actor steps of the recent updates the KL guard may skip before it is worth a look. */
 constexpr double MeaningfulSkipShare = 0.1;
-
-std::optional<double> Value(runtime::NamedValues const& values, std::string const& name)
-{
-    for (auto const& [key, value] : values)
-    {
-        if (key == name)
-        {
-            return value;
-        }
-    }
-    return std::nullopt;
-}
 
 /** @brief Values of one quantity per update, in update order (only the updates that have it). */
 template<typename Read>
@@ -130,7 +128,7 @@ std::string Format(double value)
 /** @brief A share as a whole percentage ("12 %"); never "nan" nor "inf". */
 std::string WholePercent(double share)
 {
-    return std::isfinite(share) ? FixedText(Percent * share, 0) + " %" : std::string(NotANumber);
+    return std::isfinite(share) ? RoundedPercent(share) : std::string(NotANumber);
 }
 
 /** @brief "10 updates": the distance of the trend comparison, in words. */
@@ -246,6 +244,12 @@ double WindowSquaredError(std::vector<double> const& values, std::size_t fromEnd
     return variance / static_cast<double>(size);
 }
 
+/** @brief Whether a change is more than `errors` standard errors, given its squared standard error. */
+bool IsClear(double change, double squaredError, double errors)
+{
+    return change > errors * std::sqrt(squaredError);
+}
+
 /**
  * @brief Whether a fall of the return is real: each window counts MinimumTrendEpisodes, and
  *        the drop exceeds SignificantFall standard errors of the update means.
@@ -258,9 +262,16 @@ bool SignificantReturnFall(std::vector<double> const& returns, std::vector<doubl
         return false;
     }
     double const drop = *WindowMean(returns, TrendDistance, HealthWindow) - *WindowMean(returns, 0, HealthWindow);
-    double const error = std::sqrt(WindowSquaredError(returns, 0, HealthWindow)
-        + WindowSquaredError(returns, TrendDistance, HealthWindow));
-    return drop > SignificantFall * error;
+    return IsClear(drop, WindowSquaredError(returns, 0, HealthWindow) + WindowSquaredError(returns, TrendDistance, HealthWindow),
+        SignificantFall);
+}
+
+/** @brief Whether a rise of the return is real: more than the spread of the update means explains. */
+bool SignificantReturnRise(std::vector<double> const& returns)
+{
+    double const gain = *WindowMean(returns, 0, HealthWindow) - *WindowMean(returns, TrendDistance, HealthWindow);
+    return IsClear(gain, WindowSquaredError(returns, 0, HealthWindow) + WindowSquaredError(returns, TrendDistance, HealthWindow),
+        SignificantRise);
 }
 
 /** @brief A missing measurement in an older journal is not a young run. */
@@ -270,11 +281,16 @@ bool TooEarlyForTrend(runtime::RunLog const& log)
         && log.updates.back().update < HealthWindow + TrendDistance;
 }
 
-HealthCard ReturnCard(runtime::RunLog const& log)
+HealthCard ReturnCard(runtime::RunLog const& journal)
 {
+    // The returns of a rehearsed stage do not compare with those of the stage being learned.
+    std::optional<LearnedStage> const learned = WithoutRehearsals(journal);
+    runtime::RunLog const& log = learned ? learned->log : journal;
     HealthCard card;
-    card.title = "Episode return";
+    card.title = "Return per episode";
     card.stage = TrainedStage(log);
+    std::string const ofStage = learned ? " of stage '" + card.stage + "'" : "";
+    std::string const span = TrendSpan() + ofStage;
     std::vector<double> const returns = Returns(log);
     std::optional<double> const recent = WindowMean(returns, 0, HealthWindow);
     bool const recentEpisodes = std::any_of(
@@ -310,20 +326,22 @@ HealthCard ReturnCard(runtime::RunLog const& log)
             return card;
         }
     }
-    if (card.trend == Trend::Down && !clearFall)
+    bool const dip = card.trend == Trend::Down && !clearFall;
+    if (dip || (card.trend == Trend::Up && !SignificantReturnRise(returns)))
     {
-        // Few episodes per update, or a dip within the spread of the update means: not a fall.
+        // Few episodes per update, or a change within the spread of the update means: neither a fall nor a rise.
         card.trend = Trend::Flat;
+        card.withinNoise = true;
         card.health = Health::Good;
-        card.message = "Varies from update to update, with no clear fall over the last " + TrendSpan()
-            + ": too few episodes per update, or a dip within the noise.";
+        card.message = std::string("Varies from update to update, with no clear ") + (dip ? "fall" : "rise") + " over the last "
+            + span + ": too few episodes per update, or a " + (dip ? "dip" : "rise") + " within the noise.";
         return card;
     }
     switch (card.trend)
     {
     case Trend::Up:
         card.health = Health::Good;
-        card.message = "Rising over the last " + TrendSpan() + ".";
+        card.message = "Rising over the last " + span + ".";
         break;
     case Trend::Flat:
         card.health = Health::Good;
@@ -333,17 +351,17 @@ HealthCard ReturnCard(runtime::RunLog const& log)
         break;
     case Trend::Down:
         card.health = Health::Watch;
-        card.message = "Falling over the last " + TrendSpan() + ": "
+        card.message = "Falling over the last " + span + ": "
             + (StageChanged(log) ? "the curriculum changed stage (now '" + card.stage + "'), " : "")
             + "a weight change, or updates that are too large"
             // Only the learners that measure it have that card.
-            + (JournalValue(log.updates.back().ppo, "approx_kl") ? " (see the policy change)." : ".");
+            + (runtime::ValueOf(log.updates.back().ppo, "approx_kl") ? " (see the policy change)." : ".");
         break;
     case Trend::Unknown:
         card.health = Health::Unknown;
-        card.tooEarly = TooEarlyForTrend(log);
+        card.tooEarly = learned ? log.updates.size() < HealthWindow + TrendDistance : TooEarlyForTrend(log);
         card.message = card.tooEarly
-            ? "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates to show a trend."
+            ? "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates" + ofStage + " to show a trend."
             : "The journal has too little return history to show a trend.";
         break;
     }
@@ -352,29 +370,38 @@ HealthCard ReturnCard(runtime::RunLog const& log)
 
 std::vector<double> Metric(runtime::RunLog const& log, std::string const& name)
 {
-    return Collect(log, [&](runtime::UpdateRecord const& update) { return Value(update.ppo, name); });
+    return Collect(log, [&](runtime::UpdateRecord const& update) { return runtime::ValueOf(update.ppo, name); });
 }
 
 /** @brief Share the same interpretation in the dashboard and report.
  * A constant prediction bias cancels in the residual variance. The statistic
  * alone cannot diagnose the cause of a poor fit or prescribe a learning rate.
+ * @param verdict A HealthCard, or a LearningQuestion.
  */
-void DescribeCriticFit(double explained, Health& health, std::string& message)
+template<typename Verdict>
+void DescribeCriticFit(double explained, bool young, Verdict& verdict, std::string& message)
 {
-    if (explained < 0.0)
+    if (explained >= LearningCritic)
     {
-        health = Health::Problem;
-        message = "Worse than a constant. Check target scale and value loss.";
+        verdict.health = Health::Good;
+        message = "It tracks some variation. Check for a consistent offset.";
     }
-    else if (explained < LearningCritic)
+    else if (young)
     {
-        health = Health::Watch;
-        message = "Little variation explained. Check whether targets vary.";
+        // Every critic starts there.
+        verdict.health = Health::Unknown;
+        verdict.tooEarly = true;
+        message = "Too early to judge: a critic needs about " + std::to_string(HealthWindow + TrendDistance) + " updates.";
+    }
+    else if (explained < 0.0)
+    {
+        verdict.health = Health::Problem;
+        message = "Worse than a constant. Check target scale and value loss.";
     }
     else
     {
-        health = Health::Good;
-        message = "It tracks some variation. Check for a consistent offset.";
+        verdict.health = Health::Watch;
+        message = "Little variation explained. Check whether targets vary.";
     }
 }
 
@@ -417,7 +444,7 @@ std::optional<HealthCard> ExplainedVarianceCard(runtime::RunLog const& log)
         return card;
     }
     card.trend = TrendOf(values);
-    DescribeCriticFit(*recent, card.health, card.message);
+    DescribeCriticFit(*recent, TooEarlyForTrend(log), card, card.message);
     return card;
 }
 
@@ -449,19 +476,24 @@ std::optional<HealthCard> PolicyChangeCard(runtime::RunLog const& log)
         return card;
     }
     card.trend = TrendOf(values);
-    double const target = Value(log.header.settings, "target_kl").value_or(0.0);
+    double const target = runtime::ValueOf(log.header.settings, "target_kl").value_or(0.0);
     double const limit = target > 0.0 ? target : DefaultKlLimit;
     std::string const reference = target > 0.0 ? "the target KL (" + Format(target) + ")" : "0.05";
     if (*recent > 2.0 * limit)
     {
         card.health = Health::Problem;
-        card.message = "Updates move the policy far more than " + reference + ": lower the actor learning rate "
-                       "or the epochs.";
+        card.message = "Updates move the policy far more than " + reference + ": lower the learning rate or the epochs.";
     }
     else if (*recent > limit)
     {
         card.health = Health::Watch;
         card.message = "Updates move the policy a little more than " + reference + ".";
+    }
+    else if (*recent < SmallKlShare * target)
+    {
+        // Whether so little is too little depends on the tests: the Learning assistant says it of a run that is stuck.
+        card.health = Health::Good;
+        card.message = "Below " + reference + ".";
     }
     else
     {
@@ -495,8 +527,8 @@ std::optional<HealthCard> ClipCard(runtime::RunLog const& log)
     if (*recent > HighClipFraction)
     {
         card.health = Health::Watch;
-        card.message = "Many samples hit the clip range: the policy outruns its data. Lower the actor learning "
-                       "rate or the epochs.";
+        card.message = "Many samples hit the clip range: the policy outruns its data. Lower the learning rate or "
+                       "the epochs.";
     }
     else
     {
@@ -509,7 +541,7 @@ std::optional<HealthCard> ClipCard(runtime::RunLog const& log)
 /** @brief A setting of the journal header, or nothing. */
 std::optional<double> HeaderSetting(runtime::RunLog const& log, std::string const& name)
 {
-    return Value(log.header.settings, name);
+    return runtime::ValueOf(log.header.settings, name);
 }
 
 /**
@@ -520,7 +552,7 @@ std::optional<double> ActorStepsPerUpdate(runtime::RunLog const& log)
 {
     std::optional<double> const epochs = HeaderSetting(log, "epochs");
     std::optional<double> const minibatch = HeaderSetting(log, "minibatch");
-    std::optional<double> const rows = Value(log.updates.back().ppo, "learnable_rows");
+    std::optional<double> const rows = runtime::ValueOf(log.updates.back().ppo, "learnable_rows");
     if (!epochs || !minibatch || !rows || *minibatch <= 0.0 || *epochs <= 0.0 || *rows <= 0.0)
     {
         return std::nullopt;
@@ -590,7 +622,7 @@ std::optional<HealthCard> SkipCard(runtime::RunLog const& log)
 /** @brief Whether the run learns its temperature (SAC, "temperature": "automatic"). */
 bool LearnsTemperature(runtime::RunLog const& log)
 {
-    return Value(log.header.settings, "temperature").value_or(1.0) != 0.0;
+    return runtime::ValueOf(log.header.settings, "temperature").value_or(1.0) != 0.0;
 }
 
 /** @brief A learned temperature held at one end over the whole recent window; 0 when it is not. */
@@ -684,7 +716,7 @@ bool WasFiniteBefore(runtime::RunLog const& log, std::string const& name)
 {
     for (std::size_t index = 0; index + 1 < log.updates.size(); ++index)
     {
-        std::optional<double> const value = Value(log.updates[index].ppo, name);
+        std::optional<double> const value = runtime::ValueOf(log.updates[index].ppo, name);
         if (value && std::isfinite(*value))
         {
             return true;
@@ -894,7 +926,7 @@ std::optional<LearningQuestion> PaceQuestion(runtime::RunLog const& log)
     LearningQuestion question;
     question.question = "Is the policy changing at a safe pace?";
     question.technical = kl && clip ? "approximate KL, clip fraction" : kl ? "approximate KL" : "clip fraction";
-    double const target = Value(log.header.settings, "target_kl").value_or(0.0);
+    double const target = runtime::ValueOf(log.header.settings, "target_kl").value_or(0.0);
     double const limit = target > 0.0 ? target : DefaultKlLimit;
     char const* const limitName = target > 0.0 ? "target " : "the usual limit ";
     if (kl)
@@ -959,7 +991,25 @@ struct ExplorationWindow final
 {
     double entropy = 0.0;
     std::optional<double> episodeReturn;
+    /** @brief Squared standard error of episodeReturn, from the spread of the update means. */
+    double returnError = 0.0;
 };
+
+/** @brief That error for the updates [begin, end), each one weighing its episodes; 0 for fewer than two. */
+double PooledSquaredError(runtime::RunLog const& log, std::size_t begin, std::size_t end, double pooled, double episodes)
+{
+    double squares = 0.0;
+    double updates = 0.0;
+    for (auto index = begin; index < end; ++index)
+    {
+        auto const& rewards = log.updates[index].rewards;
+        if (rewards.episodes == 0) continue;
+        double const share = static_cast<double>(rewards.episodes) / episodes;
+        squares += share * share * (rewards.episodeReturnMean - pooled) * (rewards.episodeReturnMean - pooled);
+        ++updates;
+    }
+    return updates < 2.0 ? 0.0 : squares * updates / (updates - 1.0);
+}
 
 /** @brief Compare complete, consecutive raw update windows, not two independently filtered lists. */
 std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const& log, std::size_t fromEnd)
@@ -977,9 +1027,9 @@ std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const&
     for (auto index = begin; index < end; ++index)
     {
         auto const& update = log.updates[index];
-        auto const sample = Value(update.ppo, "entropy");
+        auto const sample = runtime::ValueOf(update.ppo, "entropy");
         // A MAPPO update without an actor sample can report zero as a placeholder.
-        auto const rows = Value(update.ppo, "learnable_rows");
+        auto const rows = runtime::ValueOf(update.ppo, "learnable_rows");
         if (update.update != firstUpdate + (index - begin) || !sample || !std::isfinite(*sample)
             || (rows && (!std::isfinite(*rows) || *rows <= 0.0)))
         {
@@ -1002,6 +1052,7 @@ std::optional<ExplorationWindow> MeasureExplorationWindow(runtime::RunLog const&
     if (episodes >= static_cast<double>(MinimumTrendEpisodes) && std::isfinite(totalReturn))
     {
         window.episodeReturn = totalReturn / episodes;
+        window.returnError = PooledSquaredError(log, begin, end, *window.episodeReturn, episodes);
     }
     return window;
 }
@@ -1076,17 +1127,18 @@ std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
         if (!recent->episodeReturn || !earlier->episodeReturn)
         {
             question.health = Health::Unknown;
-            question.verdict = "Lower entropy, but not enough comparable episode returns in the same update windows.";
+            question.verdict = "Lower entropy, but not enough comparable returns per episode in the same update windows.";
         }
-        else if (CompareMeans(*recent->episodeReturn, *earlier->episodeReturn) == Trend::Up)
+        else if (CompareMeans(*recent->episodeReturn, *earlier->episodeReturn) == Trend::Up
+            && IsClear(*recent->episodeReturn - *earlier->episodeReturn, recent->returnError + earlier->returnError, SignificantRise))
         {
             question.health = nearZero ? Health::Unknown : Health::Good;
-            question.verdict = "Lower entropy, while the observed episode return rises.";
+            question.verdict = "Lower entropy, while the observed return per episode rises.";
         }
         else
         {
             question.health = Health::Watch;
-            question.verdict = "Lower entropy and no clear rise in episode return. Check an independent evaluation.";
+            question.verdict = "Lower entropy and no clear rise in return per episode. Check an independent evaluation.";
         }
         break;
     }
@@ -1155,7 +1207,7 @@ std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
     }
     else
     {
-        DescribeCriticFit(*explained, question.health, question.verdict);
+        DescribeCriticFit(*explained, TooEarlyForTrend(log), question, question.verdict);
     }
     return question;
 }
@@ -1180,11 +1232,11 @@ HealthCard AgreementCard(runtime::RunLog const& log)
     if (RejectNonFinite(card, recent)) return card;
     card.trend = TrendOf(agreements);
     // Without an episode kept aside there is no such loss, and the agreement was measured on what it learned from.
-    bool const checked = Value(log.updates.back().ppo, "validation_loss").has_value();
+    bool const checked = runtime::ValueOf(log.updates.back().ppo, "validation_loss").has_value();
     double const learned = WindowMean(Metric(log, "imitation_loss"), 0, HealthWindow).value_or(0.0);
     double const kept = WindowMean(Metric(log, "validation_loss"), 0, HealthWindow).value_or(0.0);
     // The likelihood loss can be negative: there a gap says it, one nat for a command e times less likely.
-    bool const likelihood = Value(log.header.settings, "loss").value_or(0.0) == static_cast<double>(core::ImitationLoss::Likelihood);
+    bool const likelihood = runtime::ValueOf(log.header.settings, "loss").value_or(0.0) == static_cast<double>(core::ImitationLoss::Likelihood);
     bool const byHeart = checked && (likelihood ? kept - learned > ByHeartNats : learned > 0.0 && kept > ByHeart * learned);
     if (recent >= GoodAgreement)
     {
@@ -1197,7 +1249,8 @@ HealthCard AgreementCard(runtime::RunLog const& log)
     {
         card.health = Health::Unknown;
         card.tooEarly = true;
-        card.message = "It still comes closer to its teacher.";
+        card.message = card.trend == Trend::Up ? "It still comes closer to its teacher."
+            : "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates to show a trend.";
     }
     else if (byHeart)
     {
@@ -1268,7 +1321,7 @@ bool FillsItsMemory(runtime::RunLog const& log)
 {
     if (!IsSacJournal(log)) return false;
     auto const& last = log.updates.back().ppo;
-    return JournalValue(last, "critic_loss") == 0.0 && JournalValue(last, "action_value_mean") == 0.0;
+    return runtime::ValueOf(last, "critic_loss") == 0.0 && runtime::ValueOf(last, "action_value_mean") == 0.0;
 }
 
 } // namespace
@@ -1337,7 +1390,7 @@ bool HasComparableCriticDrop(runtime::RunLog const& log, std::vector<HealthCard>
         }
         if (index >= log.updates.size() - HealthWindow)
         {
-            auto const fit = Value(update.ppo, "explained_variance");
+            auto const fit = runtime::ValueOf(update.ppo, "explained_variance");
             if (!fit || !std::isfinite(*fit) || *fit > 1.0)
             {
                 return false;
@@ -1432,6 +1485,10 @@ RunSummary SummariseRun(std::vector<HealthCard> const& cards)
     if (first.trend == Trend::Up)
     {
         summary.sentence = "The return keeps rising and the learning is healthy. Nothing to change.";
+    }
+    else if (first.withinNoise)
+    {
+        summary.sentence = "The return varies, with no clear trend, and the learning is healthy.";
     }
     else
     {
@@ -1614,11 +1671,18 @@ RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunL
         summary.sentence = shortfall + ". The return was still rising: "
             + (curriculumCompleted ? "add a stage to the curriculum, or switch it off, to train longer." : "train longer.");
     }
+    else if (std::string const reason = assistantHasLeads || curriculumCompleted ? std::string() : WhyNotJudged(log); !reason.empty())
+    {
+        // The assistant says the same: nothing in these updates tells why the return does not rise.
+        summary.sentence = shortfall + ". " + reason;
+    }
     else
     {
         // Without a lead the assistant only sends back to the evaluations: the next thing to check is said here.
-        summary.sentence = shortfall + ", and the return no longer rises: "
-            + (assistantHasLeads ? "the Learning assistant gives possible reasons." : "check that the rewards pay for the goal.");
+        bool const unclear = cards.front().withinNoise;
+        summary.sentence = shortfall + (unclear ? ", and the return has no clear rise: " : ", and the return no longer rises: ")
+            + (assistantHasLeads ? "the Learning assistant gives possible reasons."
+                    : std::string(unclear && !curriculumCompleted ? "train longer, or " : "") + "check that the rewards pay for the goal.");
     }
     summary.health = summary.health == Health::Problem ? Health::Problem : Health::Watch;
     summary.headline = "Goal not reached.";

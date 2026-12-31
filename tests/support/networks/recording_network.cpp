@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/networks/recording_network.cpp
+ * @file
  * @brief A network DLL of the reach task that writes down every learner call a host makes,
  *        for the tests of the order of those calls (ppokit-run's single-agent training).
  * @details Built twice: recording_network exports only the functions of a library written

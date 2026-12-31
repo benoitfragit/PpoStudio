@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/tools/policy_export.hpp
+ * @file
  * @brief "Ship your agent": a trained actor written as one self-contained C99 header.
  * @details `ppokit-run export` turns the policy file of a project into a single header in the
  * style of the stb libraries: the declarations always, the implementation under
@@ -39,8 +39,8 @@
  * last. The contraction of a multiply and an add into one FMA is switched off by pragmas as
  * in this build. Compiled for the same processor family and C library (libm's expf, tanhf,
  * expm1f, erff), without -ffast-math, its actions equal those of the network library bit for
- * bit; a compiler the pragmas do not reach needs -ffp-contract=off (tests/policy_export_tests.cpp
- * proves the equality for every exported block and for the BluePatrol attention actor).
+ * bit; a compiler the pragmas do not reach needs -ffp-contract=off (policy_export_tests.cpp
+ * proves the equality for every exported block and for a whole attention actor of a team).
  *
  * Exported: the actor of graphs made of input (a vector group or a set, whose entities are
  * present where their mask feature is above 0.5, as at run time), dense, mlp, concat, select,
@@ -129,16 +129,6 @@ struct PolicyExportModel final
     std::string prefix = DefaultPolicyExportPrefix;
 };
 
-/**
- * @brief The text of the header for a loaded actor.
- * @details The same model gives the same text, byte for byte: nothing of the moment (a date,
- * a path) is written.
- * @throws PolicyExportError for an unsupported block (named), a prefix that is not an
- *         identifier, or a weight that is not a finite number.
- * @throws std::invalid_argument for a model without task, actor or graph.
- */
-std::string GeneratePolicyHeader(PolicyExportModel const& model);
-
 /** @brief Floating-point operations of one block for one decision, each branch at its most expensive. */
 struct PolicyExportOperations final
 {
@@ -176,7 +166,10 @@ struct PolicyExportCost final
 /** @brief The three files of an export. */
 struct PolicyExportFiles final
 {
-    /** @brief The C99 header (GeneratePolicyHeader). */
+    /**
+     * @brief The C99 header. The same model gives the same text, byte for byte: nothing of the moment
+     *        (a date, a path) is written.
+     */
     std::string header;
     /**
      * @brief A C99 program that replays decisions of the training library with the header, for the
@@ -226,13 +219,10 @@ struct PolicyExportSetup final
  * @brief Rebuilds the learner of the project host-side (as the decision X-ray does), loads
  *        the policy file into it and generates the header of its actor, its test and its report.
  * @param headerName The file name of the header, which the test includes.
- * @throws PolicyExportError as GeneratePolicyHeader (the blocks are checked before the
- *         policy file is read); std::runtime_error, artifacts::ArtifactMismatch or schema
- *         errors when the policy file does not fit the project.
+ * @throws PolicyExportError for an unsupported block (named; checked before the policy file is read), a prefix
+ *         that is not an identifier, or a weight that is not a finite number; std::runtime_error,
+ *         artifacts::ArtifactMismatch or schema errors when the policy file does not fit the project.
  */
 PolicyExportFiles ExportPolicy(PolicyExportSetup const& setup, std::string const& headerName);
-
-/** @brief The header of ExportPolicy alone. */
-std::string ExportPolicyHeader(PolicyExportSetup const& setup);
 
 } // namespace ppokit::tools

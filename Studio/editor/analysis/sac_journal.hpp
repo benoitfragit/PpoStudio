@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/sac_journal.hpp
+ * @file
  * @brief What the journal of a SAC run tells, shared by the health cards, the report and the assistant.
  */
 #pragma once
@@ -21,19 +21,10 @@ inline constexpr double VanishedTemperature = 1e-4;
 /** @brief The largest initial temperature of the catalog: a learned one above it outweighs any reward. */
 inline constexpr double OverwhelmingTemperature = 100.0;
 
-inline std::optional<double> JournalValue(runtime::NamedValues const& values, std::string const& name)
-{
-    for (auto const& [key, value] : values)
-    {
-        if (key == name) return value;
-    }
-    return std::nullopt;
-}
-
 /** @brief Only SAC journals a temperature. */
 inline bool IsSacJournal(runtime::RunLog const& log)
 {
-    return !log.updates.empty() && JournalValue(log.updates.back().ppo, "temperature").has_value();
+    return !log.updates.empty() && runtime::ValueOf(log.updates.back().ppo, "temperature").has_value();
 }
 
 /**
@@ -51,7 +42,7 @@ struct ValueBound final
 
 inline std::optional<ValueBound> ActionValueBound(runtime::RunLog const& log)
 {
-    auto const gamma = JournalValue(log.header.settings, "gamma");
+    auto const gamma = runtime::ValueOf(log.header.settings, "gamma");
     std::size_t const channels = log.header.channels.size();
     if (!gamma || !(*gamma >= 0.0 && *gamma < 1.0) || channels == 0) return std::nullopt;
     std::vector<double> highest(channels, 0.0);
@@ -59,8 +50,8 @@ inline std::optional<ValueBound> ActionValueBound(runtime::RunLog const& log)
     double entropy = 0.0;
     for (runtime::UpdateRecord const& update : log.updates)
     {
-        auto const temperature = JournalValue(update.ppo, "temperature");
-        auto const spread = JournalValue(update.ppo, "entropy");
+        auto const temperature = runtime::ValueOf(update.ppo, "temperature");
+        auto const spread = runtime::ValueOf(update.ppo, "entropy");
         if (temperature && spread && std::isfinite(*temperature * *spread))
             entropy = std::max(entropy, *temperature * *spread);
         if (update.rewards.episodes == 0 && update.rewards.channels.empty()) continue;

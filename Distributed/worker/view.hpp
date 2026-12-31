@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/view.hpp
+ * @file
  * @brief What the user of a worker reads, in a window or in a terminal: the texts and when they change.
  */
 #pragma once

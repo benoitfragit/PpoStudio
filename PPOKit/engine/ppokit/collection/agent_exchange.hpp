@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/collection/agent_exchange.hpp
+ * @file
  * @brief The snapshots and the segments of the PPO learner of one agent (graph::GraphLearnerCore).
  * @details The learner that writes snapshots and the one that plays them are the same class, built
  * from the same project for another number of environments: this file only moves state between them.

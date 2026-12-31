@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/notebook.hpp
+ * @file
  * @brief What a worker remembers: who it is, its code, the main computers it met and what its user allowed them.
  */
 #pragma once

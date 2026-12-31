@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/protection_tests.cpp
+ * @file
  * @brief The code of a worker, and what a protected channel refuses. The same refusals are asked of the fake protection,
  *        which stands for the real one in the tests of the transport.
  */

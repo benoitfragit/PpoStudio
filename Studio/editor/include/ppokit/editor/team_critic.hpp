@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/team_critic.hpp
+ * @file
  * @brief What the user may choose for the "team_critic" section of a team, without a window.
  * @details The section says what the critic of a team sees: the actor block that describes one
  * agent, and the group of task.json "critic" that takes each part. The choices are those the

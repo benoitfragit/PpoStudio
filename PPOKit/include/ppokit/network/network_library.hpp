@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/network/network_library.hpp
+ * @file
  * @brief C++ side of a network DLL (ppokit/network/network_abi.h): load it, then use its
  *        policy or learner as RAII objects. The client never sees the backend.
  *

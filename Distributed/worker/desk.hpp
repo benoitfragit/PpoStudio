@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/desk.hpp
+ * @file
  * @brief One job at a time, and the questions to the user of this computer: what the window shows and the connections share.
  */
 #pragma once

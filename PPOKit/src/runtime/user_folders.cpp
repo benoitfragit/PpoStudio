@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/user_folders.cpp
+ * @file
  * @brief The folder of the user, and files nobody else reads.
  */
 #include "ppokit/runtime/user_folders.hpp"

@@ -4,19 +4,19 @@
 
 #include "campaign_messages.hpp"
 #include "collection_messages.hpp"
+#include "program_silence.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/distributed/environment_shares.hpp"
 #include "ppokit/distributed/paired_computers.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
-#include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <ostream>
 #include <stdexcept>
-#include <string_view>
 #include <utility>
 
 namespace ppokit::tools {
@@ -29,28 +29,16 @@ using distributed::ComputerRefused;
 using distributed::scheduling::ComputerSpeed;
 using Clock = std::chrono::steady_clock;
 
-/** @brief A program that plays says so twice a second; loading a game may take longer. */
-constexpr std::chrono::milliseconds DefaultSilence = 60s;
+/** @brief A program that loads or measures a game says nothing meanwhile: it may take longer than between two words. */
 constexpr int LoadingPatience = 5;
+/** @brief The same once the user asked to stop: enough for a computer that is about to answer. */
+constexpr std::chrono::milliseconds StopPatience = 2s;
 /** @brief A worker that is there announces itself each second, then connects. */
 constexpr std::chrono::milliseconds LookingPatience = 3s;
 /** @brief Bytes a measure asks for in return: enough for a second of a slow network at most. */
 constexpr std::uint32_t MeasuredBytes = 1U << 20U;
 
 double Seconds(Clock::duration duration) { return std::chrono::duration<double>(duration).count(); }
-
-/** @brief PPOKIT_COMPUTERS_SILENCE, in seconds: for the tests. */
-std::chrono::milliseconds Silence()
-{
-    char const* const text = std::getenv("PPOKIT_COMPUTERS_SILENCE");
-    if (text == nullptr) return DefaultSilence;
-    std::string_view const value(text);
-    unsigned seconds = 0;
-    auto const read = std::from_chars(value.data(), value.data() + value.size(), seconds);
-    if (read.ec != std::errc() || read.ptr != value.data() + value.size() || seconds == 0)
-        throw std::runtime_error("PPOKIT_COMPUTERS_SILENCE must be a number of seconds");
-    return std::chrono::seconds(seconds);
-}
 
 std::string ReadFile(std::filesystem::path const& file)
 {
@@ -59,8 +47,6 @@ std::string ReadFile(std::filesystem::path const& file)
     if (!stream) throw std::runtime_error("cannot read the opponent " + file.u8string());
     return bytes;
 }
-
-std::string Plural(std::size_t count, char const* word) { return std::to_string(count) + " " + word + (count == 1 ? "" : "s"); }
 
 /** @brief The other computer could not do what it was asked, and said why. */
 class OrderFailed final : public std::runtime_error
@@ -107,9 +93,9 @@ double RolloutBytes(RunSetup const& setup)
 } // namespace
 
 RemotePlayer::RemotePlayer(RunSetup const& setup, std::shared_ptr<distributed::RemoteProgram> program, std::size_t threads,
-    std::filesystem::path opponents, std::chrono::milliseconds silence)
+    std::filesystem::path opponents, std::chrono::milliseconds silence, std::function<bool()> stopping)
     : shape_(ShapeOf(setup)), program_(std::move(program)), threads_(PlayingThreads(setup, threads)),
-      opponents_(std::move(opponents)), silence_(silence)
+      opponents_(std::move(opponents)), silence_(silence), stopping_(std::move(stopping))
 {
 }
 
@@ -124,17 +110,19 @@ std::uint64_t RemotePlayer::Order(EncodeOrder&& encode)
 std::optional<Bytes> RemotePlayer::Answer(std::uint64_t number, std::chrono::milliseconds silence, std::atomic<bool> const* abandoned)
 {
     constexpr auto Look = 100ms;
-    auto heard = Clock::now();
+    ProgramSilence program(*program_, silence);
+    std::optional<Clock::time_point> stopped;
     for (;;)
     {
         if (abandoned != nullptr && *abandoned) return std::nullopt;
-        std::optional<Bytes> message = program_->Receive(Look);
-        if (!message)
+        // A rollout is part of the update in progress, which a stop finishes.
+        if (abandoned == nullptr && stopping_ && stopping_())
         {
-            if (Clock::now() - heard < silence) continue;
-            throw PlayerLost("it has said nothing for " + std::to_string(std::chrono::duration_cast<std::chrono::seconds>(silence).count()) + " s");
+            if (!stopped) stopped = Clock::now();
+            if (Clock::now() - *stopped > StopPatience) throw PlayerLost("it had not answered yet when the stop was asked");
         }
-        heard = Clock::now();
+        std::optional<Bytes> message = program.Receive(Look);
+        if (!message) continue;
         if (IsCampaignMessage(*message)) continue; // Seeds of an evaluation that is over.
         CollectionMessageHead const head = HeadOf(*message);
         if (head.number > number) throw PlayerLost("it answered an order that it was not given");
@@ -261,17 +249,18 @@ bool TrainingComputers::SomeoneMissing() const
 std::vector<std::string> TrainingComputers::Welcome(std::vector<Helper> const& present)
 {
     std::vector<std::string> names;
+    excluded_.erase(std::remove_if(excluded_.begin(), excluded_.end(), [](auto const& one) { return one.expired(); }), excluded_.end());
     for (Helper const& helper : present)
     {
         bool const known = std::any_of(helpers_.begin(), helpers_.end(), [&](auto const& one) { return one->helper.computer == helper.computer; })
-            || std::find(excluded_.begin(), excluded_.end(), helper.computer) != excluded_.end();
+            || std::any_of(excluded_.begin(), excluded_.end(), [&](auto const& one) { return one.lock() == helper.computer; });
         if (known) continue;
         try
         {
             auto one = std::make_unique<Known>();
             one->helper = helper;
             one->player = std::make_unique<RemotePlayer>(setup_, helper.computer->Start(helper.project, "serve-collection", {}),
-                helper.computer->Threads(), setup_.project.Checkpoints() / "opponents", Silence());
+                helper.computer->Threads(), setup_.project.Checkpoints() / "opponents", AllowedSilence(), listener_.stopping);
             helpers_.push_back(std::move(one));
             names.push_back(helper.Name());
             lost_.erase(std::remove_if(lost_.begin(), lost_.end(), [&](auto const& gone) { return gone.id == helper.computer->Description().id; }),
@@ -280,11 +269,11 @@ std::vector<std::string> TrainingComputers::Welcome(std::vector<Helper> const& p
         catch (ComputerRefused const& refused)
         {
             excluded_.push_back(helper.computer);
-            listener_.Say(helper.Name() + " does not help. " + refused.what());
+            listener_.Say(helper.Name() + " does not help: " + ReasonOf(helper.Name(), refused.what()));
         }
         catch (ComputerLost const& gone)
         {
-            listener_.Say(helper.Name() + " does not help. " + gone.what());
+            listener_.Say(helper.Name() + " does not help: " + ReasonOf(helper.Name(), gone.what()));
         }
     }
     return names;
@@ -343,7 +332,7 @@ std::vector<RolloutHelpers::Share> TrainingComputers::ShareEnvironments(RolloutP
     counts.resize(helpers_.size() + 1, 0);
     std::vector<Share> shares{{&here, {0, counts.front()}}};
     forecast_.computers = {{"", "This computer", true, counts.front()}};
-    std::string sentence = "This computer plays " + Plural(counts.front(), "environment");
+    std::string sentence = "This computer plays " + editor::CountText(counts.front(), "environment");
     std::size_t first = counts.front();
     std::size_t const used = std::min(limit_, helpers_.size());
     for (std::size_t index = 0; index < helpers_.size(); ++index)
@@ -369,11 +358,9 @@ std::string TrainingComputers::Lose(RolloutPlayer& player, std::string const& re
     // Its evaluations use the same program.
     campaigns_.reset();
     helpers_.erase(found);
-    // The network already names the computer it speaks of.
-    std::string const named = description.name + ": ";
-    std::string const why = reason.compare(0, named.size(), named) == 0 ? reason.substr(named.size()) : reason;
-    message_ = description.name + " no longer helps: " + why + ". The training goes on from the last completed update without it, with new episodes. "
-        "It is used again once ppokit-worker connects again.";
+    message_ = description.name + " no longer helps: " + ReasonOf(description.name, reason);
+    if (!listener_.Stopping())
+        message_ += " The training goes on from the last completed update without it, with new episodes. It is used again once ppokit-worker connects again.";
     return message_;
 }
 

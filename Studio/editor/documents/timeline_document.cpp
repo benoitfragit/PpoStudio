@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/timeline_document.cpp
+ * @file
  * @brief Reader of the learning history and of the timelines of a project (documented in the header).
  */
 #include "ppokit/editor/timeline_document.hpp"
 
 #include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/text_match.hpp"
 #include "ppokit/runtime/history.hpp"
 
 #include <nlohmann/json.hpp>
@@ -286,17 +287,18 @@ std::string Score(double value)
     return GeneralText(value, ScoreDigits);
 }
 
-/** @brief "(mean return 1.06, up from -0.28 at update 45)", or without the comparison for the first snapshot. */
+/** @brief "(return per episode 1.06, up from -0.28 at update 45)", or without the comparison for the first snapshot. */
 std::string ScoreWithPrevious(Timeline const& timeline, std::size_t index)
 {
-    std::string text = "mean return " + Score(timeline.snapshots[index].meanReturn);
-    if (index > 0)
-    {
-        TimelineSnapshot const& previous = timeline.snapshots[index - 1];
-        text += std::string(timeline.snapshots[index].meanReturn >= previous.meanReturn ? ", up from " : ", down from ")
-            + Score(previous.meanReturn) + " at update " + std::to_string(previous.update);
-    }
-    return text;
+    double const score = timeline.snapshots[index].meanReturn;
+    std::string const shown = Score(score);
+    if (index == 0) return "return per episode " + shown;
+    TimelineSnapshot const& previous = timeline.snapshots[index - 1];
+    std::string const before = Score(previous.meanReturn);
+    // Compared as shown: what the reader sees is two texts.
+    return "return per episode " + shown
+        + (shown == before ? ", the same as" : (score > previous.meanReturn ? ", up from " : ", down from ") + before)
+        + " at update " + std::to_string(previous.update);
 }
 
 std::string DescribeFirstPassing(Timeline const& timeline, std::size_t index)
@@ -305,7 +307,7 @@ std::string DescribeFirstPassing(Timeline const& timeline, std::size_t index)
     if (index == 0)
     {
         return "The first snapshot (update " + std::to_string(snapshot.update) + ") already passes '" + timeline.suite
-            + "' (mean return " + Score(snapshot.meanReturn) + "): nothing to see click here.";
+            + "' (return per episode " + Score(snapshot.meanReturn) + "): nothing to see click here.";
     }
     return "It clicked at update " + std::to_string(snapshot.update) + ": the first snapshot that passes '"
         + timeline.suite + "' (" + ScoreWithPrevious(timeline, index) + ").";
@@ -315,15 +317,10 @@ std::string DescribeBiggestJump(Timeline const& timeline, std::size_t index)
 {
     TimelineSnapshot const& before = timeline.snapshots[index - 1];
     TimelineSnapshot const& after = timeline.snapshots[index];
-    return "No snapshot passes '" + timeline.suite + "' yet. The biggest jump is between updates "
-        + std::to_string(before.update) + " and " + std::to_string(after.update) + ": the mean return goes from "
-        + Score(before.meanReturn) + " to " + Score(after.meanReturn) + ".";
-}
-
-/** @brief Whether `line` starts with `prefix`. */
-bool StartsWith(std::string const& line, char const* prefix)
-{
-    return line.rfind(prefix, 0) == 0;
+    // Short enough for the line of the page: a sentence that wraps may be cut inside a number, after its dot.
+    return "No snapshot passes '" + timeline.suite + "' yet. Biggest jump of the return per episode: "
+        + Score(before.meanReturn) + " to " + Score(after.meanReturn) + ", updates " + std::to_string(before.update)
+        + " to " + std::to_string(after.update) + ".";
 }
 
 /** @brief The suite and its number of snapshots, from "Timeline of 'S': N snapshots, ...". */
@@ -515,7 +512,7 @@ std::string DescribeClick(Timeline const& timeline)
             + "), and it does not pass '" + timeline.suite + "': train longer to see the policy change.";
     }
     return "No snapshot passes '" + timeline.suite
-        + "' yet, and the mean return never rises from one snapshot to the next.";
+        + "' yet, and the return per episode never rises from one snapshot to the next.";
 }
 
 std::optional<TimelineProgress> ReadTimelineProgress(std::vector<std::string> const& lines)

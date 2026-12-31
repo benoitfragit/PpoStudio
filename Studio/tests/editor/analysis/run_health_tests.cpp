@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/run_health_tests.cpp
+ * @file
  * @brief Health cards of a run journal: verdicts, trends, missing data, durations; the
  *        summary line of a run and the questions its PPO statistics answer.
  */
+#include "ppokit/editor/run_assistant.hpp"
 #include "ppokit/editor/run_health.hpp"
 
 #include <cctype>
@@ -12,6 +13,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,7 @@ runtime::RunLog Journal(std::size_t updates, Metric metric, double targetKl = 0.
     {
         runtime::UpdateRecord record;
         record.update = update;
+        record.rewards.steps = 300;
         record.rewards.episodes = 3;
         metric(update, record);
         log.updates.push_back(record);
@@ -69,13 +72,23 @@ void HealthyRun()
     });
     auto const cards = editor::RunHealth(log);
     Check(cards.size() == 5, "a run with every statistic has five cards");
-    editor::HealthCard const* const reward = Card(cards, "Episode return");
+    editor::HealthCard const* const reward = Card(cards, "Return per episode");
     Check(reward != nullptr && reward->trend == editor::Trend::Up && reward->health == editor::Health::Good,
         "a rising return is good");
     Check(reward != nullptr && reward->value == "28", "the return shown is the mean of the last 5 updates");
     Check(editor::OverallHealth(cards) == editor::Health::Good, "a healthy run is good overall");
     editor::HealthCard const* const kl = Card(cards, "Policy change");
     Check(kl != nullptr && kl->message.find("target KL (0.02)") != std::string::npos, "the KL verdict names the target");
+
+    // Under a twentieth of its target the actor hardly moves: the Learning assistant may say that this is too little.
+    auto const still = [](double change) {
+        return Journal(30, [&](std::size_t, runtime::UpdateRecord& record) { record.ppo = {{"approx_kl", change}}; });
+    };
+    Check(Card(editor::RunHealth(still(0.0005)), "Policy change")->message == "Below the target KL (0.02).",
+        "a policy that hardly moves is not said to move by a healthy amount");
+    Check(Card(editor::RunHealth(still(0.002)), "Policy change")->message
+            == "Updates move the policy by a healthy amount (below the target KL (0.02)).",
+        "a tenth of the target is a healthy amount");
 }
 
 void ProblemRun()
@@ -86,11 +99,14 @@ void ProblemRun()
             {"actor_kl_skips", 3.0}};
     });
     auto const cards = editor::RunHealth(log);
-    Check(Card(cards, "Episode return")->health == editor::Health::Watch, "a falling return is worth a look");
+    Check(Card(cards, "Return per episode")->health == editor::Health::Watch, "a falling return is worth a look");
     Check(Card(cards, "Critic fit")->health == editor::Health::Problem,
         "a negative explained variance is a problem");
     Check(Card(cards, "Policy change")->health == editor::Health::Problem, "a KL above twice the target is a problem");
-    Check(Card(cards, "Clipped samples")->health == editor::Health::Watch, "heavy clipping is worth a look");
+    Check(Card(cards, "Clipped samples")->health == editor::Health::Watch
+            && Card(cards, "Clipped samples")->message
+                == "Many samples hit the clip range: the policy outruns its data. Lower the learning rate or the epochs.",
+        "heavy clipping is worth a look, and names the settings as the Training page does");
     Check(Card(cards, "Skipped actor steps")->health == editor::Health::Watch, "skipped actor steps are worth a look");
     Check(editor::OverallHealth(cards) == editor::Health::Problem, "the worst card decides overall");
 }
@@ -107,7 +123,7 @@ void NoiseIsNotAWarning()
         record.rewards.episodeReturnMean = update > 25 ? 1.0 + static_cast<double>(update % 3) : 5.0 - static_cast<double>(update % 5);
     });
     std::vector<editor::HealthCard> const pongCards = editor::RunHealth(pong);
-    editor::HealthCard const* const noisy = Card(pongCards, "Episode return");
+    editor::HealthCard const* const noisy = Card(pongCards, "Return per episode");
     Check(noisy != nullptr && noisy->health == editor::Health::Good && noisy->trend == editor::Trend::Flat
             && noisy->message.find("no clear fall") != std::string::npos,
         "a dip measured on a few episodes per update is no fall: " + (noisy ? noisy->message : std::string()));
@@ -117,7 +133,7 @@ void NoiseIsNotAWarning()
         record.rewards.episodes = 40;
         record.rewards.episodeReturnMean = (update % 2 == 0 ? 10.0 : 2.0) - (update > 25 ? 0.8 : 0.0);
     });
-    Check(Card(editor::RunHealth(spread), "Episode return")->health == editor::Health::Good,
+    Check(Card(editor::RunHealth(spread), "Return per episode")->health == editor::Health::Good,
         "a dip within the spread of the update means is no fall");
 
     // Team: one skipped step out of 48 in the last update is normal.
@@ -144,6 +160,89 @@ void NoiseIsNotAWarning()
         "skipping 20 of 48 actor steps is worth a look, with its share: " + (many ? many->message : std::string()));
 }
 
+/** @brief Share of 1,000 runs said to rise: a game won with a chance that goes from `from` to `to` in 30 updates. */
+double SaidRising(double from, double to, int episodes)
+{
+    std::mt19937_64 random(7);
+    int rising = 0;
+    for (int run = 0; run < 1000; ++run)
+    {
+        auto const log = Journal(30, [&](std::size_t update, runtime::UpdateRecord& record) {
+            double const chance = from + (to - from) * static_cast<double>(update - 1) / 29.0;
+            int won = 0;
+            // The engine alone draws the same numbers with every standard library.
+            for (int episode = 0; episode < episodes; ++episode) won += std::ldexp(static_cast<double>(random() >> 11), -53) < chance;
+            record.rewards.episodes = static_cast<std::size_t>(episodes);
+            record.rewards.episodeReturnMean = 2.0 * won / episodes - 1.0;
+        });
+        rising += editor::RunHealth(log).front().trend == editor::Trend::Up;
+    }
+    return rising / 1000.0;
+}
+
+/** @brief A return that only varies is not said to rise, nor is a run told to go on for that; a real rise still is. */
+void NoiseIsNotARise()
+{
+    for (double const chance : {0.5, 0.9})
+        for (int const episodes : {1, 4, 40})
+        {
+            double const share = SaidRising(chance, chance, episodes);
+            Check(share < 0.1, "a game always won " + std::to_string(chance) + " of the time, " + std::to_string(episodes)
+                    + " episodes per update, is said to rise too often: " + std::to_string(share));
+        }
+    Check(SaidRising(0.3, 0.7, 50) > 0.9 && SaidRising(0.1, 0.9, 10) > 0.9, "a game that is learned is still said to rise: "
+            + std::to_string(SaidRising(0.3, 0.7, 50)) + ", " + std::to_string(SaidRising(0.1, 0.9, 10)));
+
+    // The update means swing between 2 and 10: 0.8 more over the last updates says nothing.
+    auto spread = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodes = 40;
+        record.rewards.episodeReturnMean = (update % 2 == 0 ? 10.0 : 2.0) + (update > 25 ? 0.8 : 0.0);
+    });
+    std::vector<editor::HealthCard> const cards = editor::RunHealth(spread);
+    Check(cards.front().trend == editor::Trend::Flat && cards.front().health == editor::Health::Good
+            && cards.front().message.find("no clear rise") != std::string::npos,
+        "a rise within the spread of the update means is no rise: " + cards.front().message);
+    std::string const said = editor::SummariseRun(cards).sentence;
+    Check(said == "The return varies, with no clear trend, and the learning is healthy.",
+        "nor is it a plateau, and the summary says what the card says: " + said);
+    spread.evaluations.resize(1);
+    spread.evaluations.front().update = 30;
+    spread.evaluations.front().suite = "validation";
+    spread.evaluations.front().gates = {{"success.rate", ">=", 0.95, 0.4, false}};
+    std::string const ended = editor::SummariseEndedRun(cards, spread, false).sentence;
+    Check(ended == "'validation' at 40 % of 95 %, and the return has no clear rise: train longer, or check that the rewards "
+                   "pay for the goal.",
+        "a run that ended there is not told that it was rising: " + ended);
+    std::string const completed = editor::SummariseEndedRun(cards, spread, false, true).sentence;
+    Check(completed == "'validation' at 40 % of 95 %, and the return has no clear rise: check that the rewards pay for the goal.",
+        "a completed curriculum trains nothing more, however long: " + completed);
+
+    // One episode per update is enough when every one of them pays more.
+    auto const few = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodes = 1;
+        record.rewards.episodeReturnMean = (update > 20 ? 10.0 : 2.0) + static_cast<double>(update % 2);
+    });
+    Check(editor::RunHealth(few).front().trend == editor::Trend::Up, "a clear rise of a few long episodes is a rise");
+}
+
+/** @brief The card and the question about exploration do not say the contrary of each other on the same returns. */
+void OneVerdictOnTheReturn()
+{
+    for (double const gain : {0.8, 80.0})
+    {
+        auto const log = Journal(30, [&](std::size_t update, runtime::UpdateRecord& record) {
+            record.rewards.episodes = 40;
+            record.rewards.episodeReturnMean = (update % 2 == 0 ? 10.0 : 2.0) + (update > 25 ? gain : 0.0);
+            record.ppo = {{"entropy", update > 25 ? 1.0 : 2.0}};
+        });
+        bool const rises = editor::RunHealth(log).front().trend == editor::Trend::Up;
+        editor::LearningQuestion const question = editor::LearningQuestions(log).front();
+        Check(rises == (gain > 1.0) && rises == (question.health == editor::Health::Good)
+                && rises == (question.verdict == "Lower entropy, while the observed return per episode rises."),
+            "a return " + std::to_string(gain) + " higher: " + editor::RunHealth(log).front().message + " / " + question.verdict);
+    }
+}
+
 void EdgeCases()
 {
     Check(editor::RunHealth(runtime::RunLog{}).empty(), "no update: no card");
@@ -154,7 +253,7 @@ void EdgeCases()
     });
     auto const cards = editor::RunHealth(noEpisodes);
     Check(cards.size() == 2, "only the quantities the run journals get a card");
-    Check(Card(cards, "Episode return")->health == editor::Health::Watch, "no finished episode is worth a look");
+    Check(Card(cards, "Return per episode")->health == editor::Health::Watch, "no finished episode is worth a look");
     Check(Card(cards, "Policy change") != nullptr && Card(cards, "Policy change")->metric == "max_approx_kl",
         "Flight's largest KL stands in for the mean KL");
 
@@ -226,7 +325,7 @@ void CurriculumIsNamedOnlyWhenTheRunHasOne(runtime::RunLog const& plateau)
     }
     std::string const fall = "Falling over the last 10 updates: a weight change, or updates that are too large (see the "
                              "policy change).";
-    Check(Message(falling, "Episode return") == fall, "a fall without curriculum: " + Message(falling, "Episode return"));
+    Check(Message(falling, "Return per episode") == fall, "a fall without curriculum: " + Message(falling, "Return per episode"));
     Check(Message(exploding, "Numerical stability").find("the rewards changed scale (a weight change) or the critic is diverging")
             != std::string::npos, "an exploding value loss without curriculum: " + Message(exploding, "Numerical stability"));
     runtime::RunLog dqn = exploding;
@@ -245,15 +344,15 @@ void CurriculumIsNamedOnlyWhenTheRunHasOne(runtime::RunLog const& plateau)
             && cards.front().message == "Stable over the last 10 updates, at stage 'trio' of the curriculum."
             && editor::SummariseRun(cards).sentence == "The return is stable at stage 'trio' of the curriculum and the learning is healthy.",
         "a stable run with a curriculum names its stage: " + cards.front().message + " " + editor::SummariseRun(cards).sentence);
-    Check(Message(staged(falling), "Episode return").find("Falling over the last 10 updates: the curriculum changed stage (now "
-            "'trio'), a weight change, or") == 0, "a fall after a change of stage says so: " + Message(staged(falling), "Episode return"));
+    Check(Message(staged(falling), "Return per episode").find("Falling over the last 10 updates: the curriculum changed stage (now "
+            "'trio'), a weight change, or") == 0, "a fall after a change of stage says so: " + Message(staged(falling), "Return per episode"));
     Check(Message(staged(exploding), "Numerical stability").find("(the curriculum changed stage, a weight change)") != std::string::npos,
         "an exploding value loss after a change of stage says so: " + Message(staged(exploding), "Numerical stability"));
     // The stage did not change within the updates compared: it explains no fall.
     runtime::RunLog settled = falling;
     for (runtime::UpdateRecord& update : settled.updates) update.stage = "trio";
-    Check(Message(settled, "Episode return") == fall,
-        "a fall within one stage is not put on the curriculum: " + Message(settled, "Episode return"));
+    Check(Message(settled, "Return per episode") == fall,
+        "a fall within one stage is not put on the curriculum: " + Message(settled, "Return per episode"));
 }
 
 /** @brief Returns counted with other weights, or at another stage, are not the progress of the agent. */
@@ -298,6 +397,95 @@ void ReturnsOfAnotherScaleAreNoTrend()
         "a return that rises with the stage is not progress: " + moved.message);
     for (runtime::UpdateRecord& update : staged.updates) update.stage = "easy";
     Check(summary(staged).headline == "Going well.", "within one stage it is");
+}
+
+/** @brief With rehearsals the return is the one of the stage being learned: the others pay on another scale. */
+void RehearsalsAreLeftOut()
+{
+    // "easy" pays 100 and comes back at every other update from the 11th on; "hard" pays `pays(n)` at its n-th update.
+    auto const rehearsed = [](std::size_t updates, auto pays) {
+        return Journal(updates, [&](std::size_t update, runtime::UpdateRecord& record) {
+            bool const hard = update > 10 && update % 2 == 1;
+            record.stage = hard ? "hard" : "easy";
+            record.rewards.episodeReturnMean = hard ? pays((update - 9) / 2) : 100.0;
+        });
+    };
+    using Pays = double (*)(std::size_t);
+    struct Case final
+    {
+        Pays pays;
+        editor::Trend trend;
+        std::string value;
+        std::string message;
+    };
+    std::vector<Case> const cases = {
+        {[](std::size_t n) { return static_cast<double>(n); }, editor::Trend::Up, "18", "Rising over the last 10 updates of stage 'hard'."},
+        {[](std::size_t) { return 3.0; }, editor::Trend::Flat, "3", "Stable over the last 10 updates, at stage 'hard' of the curriculum."},
+        {[](std::size_t n) { return 50.0 - static_cast<double>(n); }, editor::Trend::Down, "32",
+            "Falling over the last 10 updates of stage 'hard': a weight change, or updates that are too large."},
+        {[](std::size_t n) { return (n % 2 == 0 ? 10.0 : 2.0) + (n > 15 ? 0.8 : 0.0); }, editor::Trend::Flat, "7.6",
+            "Varies from update to update, with no clear rise over the last 10 updates of stage 'hard': too few episodes per update, "
+            "or a rise within the noise."}};
+    for (Case const& one : cases)
+        for (std::size_t const updates : {std::size_t{50}, std::size_t{49}})
+        {
+            editor::HealthCard const card = editor::RunHealth(rehearsed(updates, one.pays)).front();
+            Check(card.trend == one.trend && card.stage == "hard" && card.message == one.message && card.value == one.value,
+                "at update " + std::to_string(updates) + " the stage being learned is judged: " + card.value + " " + card.message);
+        }
+    editor::HealthCard const early = editor::RunHealth(rehearsed(30, cases[0].pays)).front();
+    Check(early.trend == editor::Trend::Unknown && early.tooEarly
+            && early.message == "Needs about 15 updates of stage 'hard' to show a trend.",
+        "ten updates of the stage are too few: " + early.message);
+}
+
+/** @brief What is said of a run whose stages are given, one letter for each update: only the return of `rising` rises. */
+std::string SaidOfStages(std::string const& stages, char rising)
+{
+    auto const log = Journal(stages.size(), [&](std::size_t update, runtime::UpdateRecord& record) {
+        char const stage = stages[update - 1];
+        record.stage = stage;
+        record.rewards.episodeReturnMean = stage == rising ? static_cast<double>(update) : 10.0 * stage;
+    });
+    return editor::RunHealth(log).front().message + " / " + editor::AssistantText(log, {}, nullptr, "").back();
+}
+
+/** @brief The stage that appeared last is judged as long as it comes back, not once another one is being learned. */
+void AStageLeftIsNotJudged()
+{
+    auto const repeated = [](std::string const& stages, int times) {
+        std::string all;
+        for (; times > 0; --times) all += stages;
+        return all;
+    };
+    // The stages of a real run: slow, mid, fast, with a rehearsal at every third update.
+    std::string const learned = "ssssssmmsmms" + repeated("ffsffm", 6) + "ff";
+    Check(SaidOfStages(learned, 'f').find("Rising over the last 10 updates of stage 'f'.") == 0, "\"f\" is being learned");
+    // "f" is then taken off the curriculum: the training starts again at "s", with the same journal.
+    std::string const again = learned + "ssssss" + repeated("mms", 18);
+    for (std::size_t updates = learned.size() + 4; updates <= again.size(); ++updates)
+    {
+        std::string const said = SaidOfStages(again.substr(0, updates), 'f');
+        Check(said.find("of stage 'f'") == std::string::npos, "a stage taken off, after " + std::to_string(updates) + " updates: " + said);
+    }
+    // Another run started at "f" (--curriculum-stage): "m" appears after it, for its rehearsals only.
+    std::string const late = repeated("ffsffm", 16);
+    for (std::size_t updates = 1; updates <= late.size(); ++updates)
+    {
+        std::string const said = SaidOfStages(late.substr(0, updates), 'm');
+        Check(said.find("of stage 'm'") == std::string::npos, "a rehearsal, after " + std::to_string(updates) + " updates: " + said);
+    }
+
+    // One block out of four is enough for the stage being learned: the other blocks rehearse fourteen stages in turn.
+    std::string const former = "abcdefghijklmn";
+    std::string many = former;
+    for (std::size_t block = 0, next = 0; block < 60; ++block)
+        many += std::string(2, block % 4 == 0 ? 'z' : former[next++ % former.size()]);
+    for (std::size_t updates = many.size() - 40; updates <= many.size(); ++updates)
+    {
+        std::string const said = SaidOfStages(many.substr(0, updates), 'z');
+        Check(said.find("Rising over the last 10 updates of stage 'z'.") == 0, "after " + std::to_string(updates) + " updates: " + said);
+    }
 }
 
 /** @brief The summary line: green with nothing to do, the cards to look at, or too early. */
@@ -352,6 +540,38 @@ void Summaries()
 }
 
 /** @brief The three questions of Learning: verdict first, the value with its meaning, the setting to change. */
+/** @brief Every critic starts by explaining little: it is no warning while the page asks for more updates. */
+void CriticsAreJudgedWhenTheyHadTime()
+{
+    auto const run = [](std::size_t updates, double fit) {
+        return Journal(updates, [fit](std::size_t update, runtime::UpdateRecord& record) {
+            record.rewards.episodeReturnMean = static_cast<double>(update);
+            record.ppo = {{"explained_variance", fit}};
+        });
+    };
+    for (double const fit : {-0.5, 0.1})
+    {
+        for (std::size_t const updates : {std::size_t{2}, std::size_t{14}})
+        {
+            auto const log = run(updates, fit);
+            auto const cards = editor::RunHealth(log);
+            auto const questions = editor::LearningQuestions(log);
+            editor::RunSummary const summary = editor::SummariseRun(cards);
+            Check(Card(cards, "Critic fit")->health == editor::Health::Unknown && Card(cards, "Critic fit")->tooEarly
+                    && Question(questions, "Does the critic")->health == editor::Health::Unknown
+                    && Question(questions, "Does the critic")->tooEarly,
+                "no verdict on a critic of " + std::to_string(updates) + " updates: " + Card(cards, "Critic fit")->message);
+            Check(summary.headline == "Too early to say." && summary.sentence == "Needs about 15 updates to show a trend.",
+                "and the run has no warning about it: " + summary.headline + " " + summary.sentence);
+        }
+        auto const cards = editor::RunHealth(run(15, fit));
+        Check(Card(cards, "Critic fit")->health == (fit < 0.0 ? editor::Health::Problem : editor::Health::Watch)
+                && Card(cards, "Critic fit")->message.find(fit < 0.0 ? "Worse than a constant." : "Little variation explained.") == 0,
+            "after 15 updates the critic is judged: " + Card(cards, "Critic fit")->message);
+    }
+    Check(Card(editor::RunHealth(run(2, 0.8)), "Critic fit")->health == editor::Health::Good, "a critic that tracks its targets is said to at once");
+}
+
 void Questions()
 {
     auto const healthy = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
@@ -427,7 +647,7 @@ void Questions()
     });
     auto const sure = editor::LearningQuestions(narrowing);
     Check(sure.size() == 1 && sure[0].health == editor::Health::Good && sure[0].setting.empty()
-            && sure[0].verdict.find("observed episode return rises") != std::string::npos,
+            && sure[0].verdict.find("observed return per episode rises") != std::string::npos,
         "entropy falling as the return rises is the normal course; only the journaled statistics get a question");
 
     auto const slightly = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
@@ -452,9 +672,9 @@ void Questions()
     });
     auto const early = editor::LearningQuestions(young);
     Check(Question(early, "Is it still exploring")->health == editor::Health::Unknown
-            && Question(early, "Does the critic")->health == editor::Health::Watch
-            && Question(early, "Does the critic")->verdict == "Little variation explained. Check whether targets vary.",
+            && Question(early, "Does the critic")->health == editor::Health::Unknown,
         "a young run: no trend for the entropy yet, a critic still learning");
+    CriticsAreJudgedWhenTheyHadTime();
 
     auto const diverged = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {
         record.ppo = {{"approx_kl", std::numeric_limits<double>::quiet_NaN()}};
@@ -532,17 +752,22 @@ void ExplorationEvidence()
     changed.weightChanges.push_back({1, {1.0, 1.0}, {1.0, 0.5}});
     expect(changed, editor::Health::Unknown, "an episode spanning a weight change at the first anchor can mix regimes");
 
-    auto weighted = aligned;
-    for (auto& update : weighted.updates)
-    {
-        update.rewards.episodeReturnMean = 0.0;
-        if (update.update >= 11)
+    // Four recent updates at -1, one at 1 that ended most of the episodes.
+    auto const weighted = [&](std::size_t few, std::size_t many) {
+        auto log = aligned;
+        for (auto& update : log.updates)
         {
-            update.rewards.episodes = update.update == 15 ? 12 : 2;
-            update.rewards.episodeReturnMean = update.update == 15 ? 1.0 : -1.0;
+            update.rewards.episodeReturnMean = 0.0;
+            if (update.update >= 11)
+            {
+                update.rewards.episodes = update.update == 15 ? many : few;
+                update.rewards.episodeReturnMean = update.update == 15 ? 1.0 : -1.0;
+            }
         }
-    }
-    expect(weighted, editor::Health::Good, "episode-weighted returns rise even when the average update return falls");
+        return log;
+    };
+    expect(weighted(1, 100), editor::Health::Good, "episode-weighted returns rise even when the average update return falls");
+    expect(weighted(2, 12), editor::Health::Watch, "a weighted mean of 0.2 between -1 and 1 is no clear rise");
 }
 
 void Durations()
@@ -724,6 +949,24 @@ void GoalNotReached()
             && alone.sentence == "'pong_validation' at 40 % of 100 %, and the return no longer rises: check that the rewards "
                                  "pay for the goal.",
         "a plateau the assistant has nothing to say about does not send to it: " + alone.sentence);
+    // The assistant cannot judge the last updates: its reason is the one said here, not a cause nobody looked for.
+    runtime::RunLog sparse = flat;
+    sparse.updates[20].rewards.episodes = 0;
+    runtime::RunLog staged = flat;
+    for (std::size_t index = 0; index < staged.updates.size(); ++index) staged.updates[index].stage = index < 20 ? "pair" : "trio";
+    runtime::RunLog idle = flat;
+    for (runtime::UpdateRecord& update : idle.updates) update.ppo.emplace_back("learnable_rows", update.update == 20 ? 0.0 : 300.0);
+    std::string const still = editor::SummariseEndedRun(editor::RunHealth(idle), idle, false).sentence;
+    Check(still == "'pong_validation' at 40 % of 100 %. No agent could act during some of the last 15 updates: train longer.",
+        "a team that could not act in one update has not diverged: " + still);
+    for (runtime::RunLog const& log : {sparse, staged, idle})
+    {
+        std::string const ended = editor::SummariseEndedRun(editor::RunHealth(log), log, false).sentence;
+        std::string const judged = editor::AssistantText(log, {}, nullptr, "").back();
+        std::string const cannot = "Cannot judge this run yet. ";
+        Check(judged.find(cannot) == 0 && ended == "'pong_validation' at 40 % of 100 %. " + judged.substr(cannot.size()),
+            "the end of the run and the Learning assistant give one advice: " + ended + " / " + judged);
+    }
 
     runtime::RunLog passed = Journal(30, healthy);
     passed.evaluations.push_back(Campaign("pong_validation", 30, {"success.rate", ">=", 0.95, 1.0, true}));
@@ -796,9 +1039,13 @@ int main()
     HealthyRun();
     ProblemRun();
     NoiseIsNotAWarning();
+    NoiseIsNotARise();
+    OneVerdictOnTheReturn();
     EdgeCases();
     Summaries();
     ReturnsOfAnotherScaleAreNoTrend();
+    RehearsalsAreLeftOut();
+    AStageLeftIsNotJudged();
     Questions();
     ExplorationEvidence();
     Durations();

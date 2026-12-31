@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/imitation_progress.hpp
+ * @file
  * @brief Learning by imitation, as the studio shows it: the demonstrations of a project, and its copy beside the teacher
  *        (no GUI).
  */

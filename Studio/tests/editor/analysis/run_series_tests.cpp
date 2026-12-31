@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/run_series_tests.cpp
+ * @file
  * @brief Dashboard curves from a journal (gaps for missing values), the journal followed as it grows, and
  *        the help texts.
  */
 #include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/editor/ppo_help.hpp"
+#include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_log_follower.hpp"
 #include "ppokit/editor/run_series.hpp"
 
@@ -293,7 +294,7 @@ void FollowedJournal()
     fs::remove(fs::temp_directory_path() / "ppokit_followed_next.jsonl");
 }
 
-/** @brief Where the return comes from: rewards per episode of the latest update that ended one, and shares. */
+/** @brief Where the return comes from: rewards per episode of the last updates that ended one, and shares. */
 void Breakdown()
 {
     runtime::RunLog log = MakeLog();
@@ -304,18 +305,41 @@ void Breakdown()
         "breakdown: a penalty takes its share like a bonus of the same size");
     log.updates.back().rewards.episodes = 0;
     log.updates.front().rewards.channels[0].episodeMean = 3.0;
-    Check(editor::ReturnBreakdown(log)[0].reward == 3.0, "breakdown: the latest update that completed an episode speaks");
+    Check(editor::ReturnBreakdown(log)[0].reward == 3.0, "breakdown: an update that completed no episode says nothing");
     for (runtime::UpdateRecord& record : log.updates)
     {
         record.rewards.episodes = 0;
     }
     Check(editor::ReturnBreakdown(log).empty(), "breakdown: nothing while no episode ended");
     runtime::RunLog flat = MakeLog();
-    for (runtime::ChannelSummary& channel : flat.updates.back().rewards.channels)
-    {
-        channel.episodeMean = 0.0;
-    }
+    for (runtime::UpdateRecord& record : flat.updates)
+        for (runtime::ChannelSummary& channel : record.rewards.channels) channel.episodeMean = 0.0;
     Check(editor::ReturnBreakdown(flat)[0].share == 0.0, "breakdown: channels that bring nothing share nothing");
+
+    // The page puts the value of the "Return per episode" card above the table: the rewards add up to it.
+    runtime::RunLog varied = MakeLog();
+    runtime::UpdateRecord const model = varied.updates.front();
+    varied.updates.clear();
+    for (std::uint64_t update = 1; update <= 8; ++update)
+    {
+        runtime::UpdateRecord record = model;
+        record.update = update;
+        record.rewards.episodes = update == 6 ? 0 : 3;
+        record.rewards.channels[0].episodeMean = 2.0 * static_cast<double>(update);
+        record.rewards.episodeReturnMean = record.rewards.channels[0].episodeMean + record.rewards.channels[1].episodeMean;
+        varied.updates.push_back(record);
+    }
+    auto const agree = [](runtime::RunLog const& run, std::string const& value, std::string const& when) {
+        std::string const above = editor::RunHealth(run).front().value;
+        double sum = 0.0;
+        for (editor::ChannelShare const& channel : editor::ReturnBreakdown(run)) sum += channel.reward;
+        Check(above == value && std::abs(sum - std::stod(value)) < 0.005,
+            "breakdown: " + when + ", the table adds up to " + std::to_string(sum) + " under a return of " + above);
+    };
+    agree(varied, "9.8", "with returns that vary");
+    for (runtime::UpdateRecord& record : varied.updates) record.stage = record.update == 4 || record.update == 7 ? "open" : "wide";
+    varied.updates[0].stage = varied.updates[1].stage = "open";
+    agree(varied, "9.67", "with a rehearsal between the updates of a stage");
 }
 
 void Help()

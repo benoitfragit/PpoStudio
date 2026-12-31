@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph_memory_tests.cpp
+ * @file
  * @brief Networks with a memory (gru block): the states a graph carries, the graph learner
  *        that holds them during collection and learns through sequences, checkpoints and
  *        inference.
@@ -1336,6 +1336,110 @@ void TeamRefusals()
         "a team learner refuses sequences longer than a minibatch");
 }
 
+/**
+ * @brief The models keep the pass of a batch of sequences for its backward, and run it again when a state it started
+ *        from has changed or when the same rows went through the actor from other states since.
+ */
+void HeldSequencesAreNeverStale()
+{
+    TeamNetworks const networks;
+    constexpr std::size_t Rows = 6;
+    constexpr std::size_t Length = 3;
+    for (std::string const between : {"nothing", "another first state", "the same rows, each from a state of its own"})
+    {
+        std::array<std::vector<std::vector<float>>, 2> gradients;
+        std::array<std::uint64_t, 2> passes{};
+        for (std::size_t run = 0; run < 2; ++run)
+        {
+            graph::TeamGraphLearner learner(networks.task, networks.graphs, Settings(), 8, 1, Length);
+            graph::TeamGraphModels& models = learner.Models();
+            std::size_t const stateSize = models.ActorStateSize();
+            std::mt19937 random(5);
+            std::uniform_real_distribution<float> uniform(-1.F, 1.F);
+            std::vector<float> observations(Rows * models.ObservationSize());
+            std::vector<float> states(Rows * stateSize);
+            for (float& value : observations) value = uniform(random);
+            for (float& value : states) value = uniform(random);
+            std::vector<float const*> rows(Rows);
+            std::vector<float const*> ownStates(Rows);
+            std::vector<float const*> sequenceStates(Rows, nullptr);
+            for (std::size_t row = 0; row < Rows; ++row)
+            {
+                rows[row] = &observations[row * models.ObservationSize()];
+                ownStates[row] = &states[row * stateSize];
+                if (row % Length == 0) sequenceStates[row] = ownStates[row];
+            }
+            std::vector<float> outputs(Rows * models.OutputSize());
+            std::vector<float> nextStates(states.size());
+            std::vector<float> const outputGradients(outputs.size(), 0.5F);
+            std::vector<float> const logStdGradients(models.ActionSize(), 0.1F);
+            models.ActorForwardSequences(rows.data(), sequenceStates.data(), Rows, outputs.data());
+            if (between == "another first state") states[Length * stateSize] += 0.5F;
+            if (between == "the same rows, each from a state of its own")
+            {
+                models.ActorMeansFromStates(rows.data(), ownStates.data(), Rows, outputs.data(), nextStates.data());
+            }
+            // The second models run the pass of the backward again.
+            if (run == 1) models.ForgetPasses();
+            models.ActorBackwardAndStep(outputGradients.data(), logStdGradients.data());
+            passes[run] = models.Passes();
+            for (graph::Parameter const* const parameter : models.Actor().Parameters())
+            {
+                gradients[run].push_back(parameter->gradient);
+            }
+        }
+        Check(gradients[0] == gradients[1], "between a forward of sequences and its backward, no stale gradient after "
+                + between);
+        Check((passes[0] == 1) == (between == "nothing") && passes[0] + (between == "nothing" ? 1 : 0) == passes[1],
+            "a pass of sequences is held for its backward only: " + between);
+    }
+}
+
+/**
+ * @brief Acting on the observations just observed runs the actor no second time and changes nothing, its memory
+ *        included: the actions are those of a learner made to forget its passes before every call, over ends of
+ *        episodes and updates, then on observations that stay the same while the memory moves or is cleared.
+ */
+void OnePassServesObserveAndAct()
+{
+    TeamNetworks const networks;
+    PpoSettings settings = Settings();
+    settings.minibatch = 16;
+    constexpr int Steps = 48; // two rollouts: deterministic actions come between two
+    std::array<std::vector<float>, 2> actions;
+    std::array<std::uint64_t, 2> passes{};
+    std::array<std::vector<std::vector<float>>, 2> weights;
+    for (std::size_t run = 0; run < 2; ++run)
+    {
+        graph::TeamGraphLearner learner(networks.task, networks.graphs, settings, 24, 1, 4);
+        TeamScript script(9);
+        for (int step = 0; step < Steps; ++step)
+        {
+            if (run == 1) learner.Models().ForgetPasses();
+            std::array<float, TeamCapacity> chosen{};
+            learner.Act(script.observations.data(), script.available.data(), chosen.data(), false);
+            actions[run].insert(actions[run].end(), chosen.begin(), chosen.end());
+            script.Step(chosen.data());
+            if (run == 1) learner.Models().ForgetPasses();
+            learner.Observe(script.observations.data(), script.available.data(), script.rewards.data(), script.end);
+            if (script.end != StepEnd::Running) script.StartEpisode();
+        }
+        for (int step = 0; step < 4; ++step)
+        {
+            if (step % 2 == 0) learner.StartEpisodes();
+            if (run == 1) learner.Models().ForgetPasses();
+            std::array<float, TeamCapacity> chosen{};
+            learner.Act(script.observations.data(), script.available.data(), chosen.data(), true);
+            actions[run].insert(actions[run].end(), chosen.begin(), chosen.end());
+        }
+        passes[run] = learner.Models().Passes();
+        weights[run] = ActorWeights(learner);
+    }
+    Check(actions[0] == actions[1] && weights[0] == weights[1],
+        "one pass for Observe and Act of an actor with memory: same actions and weights as when every pass runs");
+    Check(passes[0] < passes[1], "Act of an actor with memory uses the pass of Observe");
+}
+
 
 int main()
 {
@@ -1350,6 +1454,8 @@ int main()
         ResumeIsExact();
         PolicyRemembersAndForgets();
         Refusals();
+        HeldSequencesAreNeverStale();
+        OnePassServesObserveAndAct();
         MemoryIsLearned();
         TeamReplayIsExact();
         TeamSequencePadding();

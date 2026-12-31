@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/eval/best_store.hpp
+ * @file
  * @brief The BEST of a project: `checkpoints/best/<suite>.json`, the policy it evaluated and
  *        the training checkpoint of the same update.
  * @details A campaign that passes every gate of its suite and ranks above the current BEST
@@ -139,7 +139,7 @@ void RemoveAbandonedBestFiles(std::filesystem::path const& checkpoints) noexcept
  * @param checkpoints Directory containing best/.
  * @param configured Current suites. Manifests also identify suites removed from eval/.
  * @param policyFile Published actor path. Its extension identifies former generations of configured suites.
- * @return Files owned by PPOKit, once each, and the best/stages folder when there is one.
+ * @return Files owned by PPOKit, once each, every manifest after the files it names, and the best/stages folder when there is one.
  *         Native gate directories have their own lifecycle.
  */
 std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& checkpoints,
@@ -152,6 +152,14 @@ std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& che
  *         not match the manifest's SHA-256.
  */
 std::optional<BestRecord> ReadBest(std::filesystem::path const& checkpoints, std::string const& suite);
+
+/**
+ * @brief Refuses to rank the BEST with `suite` while its files belong to another suite, one that was renamed or ranks no more.
+ * @details OfferBest refuses it too, but only at the first campaign that passes: a training that goes on asks before it starts.
+ * @param candidate The files its campaigns will offer; the BEST files take their extensions.
+ * @throws std::runtime_error naming the suite that keeps the files, and what to do.
+ */
+void RequireFreeBest(std::filesystem::path const& checkpoints, std::string const& suite, BestCandidate const& candidate);
 
 /**
  * @brief Makes the candidate of `update` the BEST of `suite` when `report` passed every gate

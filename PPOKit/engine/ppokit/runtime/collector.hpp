@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/collector.hpp
+ * @file
  * @brief Owned-mode collection: PPOKit drives the task step by step and fills a rollout.
  * @details In Owned mode the example only writes a task, the physics and rewards of
  * one episode; PPOKit owns the loop. The task and the policy are plain classes with

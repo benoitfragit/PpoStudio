@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/session.cpp
+ * @file
  * @brief Projects, permissions and programs, in the order the main program asks.
  */
 #include "worker/session.hpp"

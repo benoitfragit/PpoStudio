@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/component/library.cpp
+ * @file
  * @brief Loading component DLLs, reading their manifests, validating configurations.
  */
 #include "ppokit/component/library.hpp"

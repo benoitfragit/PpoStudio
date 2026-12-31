@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/graph_document.hpp
+ * @file
  * @brief Editable block graph behind the network editor: nodes, positions, wires, undo,
  *        and live validation with the same parser as training.
  * @details The document holds what the user draws, valid or not: an unknown block type, an
@@ -180,9 +180,9 @@ public:
      * @brief Opens a graph file and, optionally, its layout.
      * @param graphText Content of graph.json; must be JSON with "schema": "ppokit.graph/2",
      *        everything else may be incomplete or invalid.
-     * @param layoutText Content of the layout sidecar, or empty: nodes without a position
-     *        are placed by depth, left to right.
-     * @throws schema::SchemaError for unreadable JSON or another schema version.
+     * @param layoutText Content of the layout sidecar; empty or unreadable, it counts as absent. Nodes
+     *        without a position are placed by depth, left to right.
+     * @throws schema::SchemaError for a graph file of unreadable JSON or of another schema version.
      */
     static GraphDocument Open(std::string_view graphText, std::string_view layoutText = {});
 
@@ -264,7 +264,6 @@ public:
 
     /** @brief Folder of graph.json, where component libraries are looked up. */
     void SetDirectory(std::filesystem::path directory) { directory_ = std::move(directory); }
-    std::filesystem::path const& Directory() const noexcept { return directory_; }
     /** @brief Library references of "components", in file order. */
     std::vector<std::string> const& ComponentReferences() const noexcept { return components_; }
     /** @brief The "team_critic" section of a team (MAPPO) graph, as written; null when absent. */

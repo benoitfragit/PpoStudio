@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/libfuzzer.cpp
+ * @file
  * @brief The same targets for libFuzzer, which looks for contents that reach new code. PPOKIT_FUZZ_TARGET names the target.
  */
 #include "damage.hpp"

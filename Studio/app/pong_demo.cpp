@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file pong_demo.cpp
+ * @file
  * @brief Writes the folder of the one-click Pong demo.
  */
 #include "pong_demo.hpp"

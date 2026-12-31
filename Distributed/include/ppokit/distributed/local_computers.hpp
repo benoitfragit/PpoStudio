@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/local_computers.hpp
+ * @file
  * @brief Several computers played by this one, without a network: the same sessions, projects and programs as with a real one.
  */
 #pragma once

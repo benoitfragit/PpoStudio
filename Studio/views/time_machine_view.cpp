@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/time_machine_view.cpp
+ * @file
  * @brief The Time machine page (documented in the header).
  */
 #include "time_machine_view.hpp"
@@ -9,6 +9,7 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/settings_layout.hpp"
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/runtime/history.hpp"
@@ -53,11 +54,6 @@ std::string Score(double value)
     return editor::GeneralText(value, ScoreDigits);
 }
 
-std::string Plural(std::size_t count, char const* one, char const* several)
-{
-    return std::to_string(count) + " " + (count == 1 ? one : several);
-}
-
 std::string UpdateLabel(std::uint64_t update)
 {
     return "update " + std::to_string(update);
@@ -71,7 +67,7 @@ bool Contains(std::vector<std::string> const& names, std::string const& name)
 /** @brief "13 snapshots kept, from update 0 to update 60 (one every 5 updates)". */
 std::string HistorySentence(editor::HistorySummary const& history)
 {
-    std::string text = Plural(history.updates.size(), "snapshot", "snapshots") + " kept";
+    std::string text = editor::CountText(history.updates.size(), "snapshot") + " kept";
     if (history.updates.size() > 1)
     {
         text += ", from update " + std::to_string(history.updates.front()) + " to update "
@@ -83,7 +79,7 @@ std::string HistorySentence(editor::HistorySummary const& history)
     }
     if (history.every > 0)
     {
-        text += " (one every " + Plural(static_cast<std::size_t>(history.every), "update", "updates") + ")";
+        text += " (one every " + editor::CountText(static_cast<std::size_t>(history.every), "update") + ")";
     }
     return text;
 }
@@ -161,8 +157,8 @@ void FillReady(TimeMachineModel& model, editor::TimelineDocument const& document
         model.clickPoint = editor::BiggestJump(timeline);
     }
     model.headline = model.click.empty() ? "The timeline of '" + timeline.suite + "' has no snapshot." : model.click;
-    model.detail = Plural(timeline.snapshots.size(), "snapshot", "snapshots") + " played on '" + timeline.suite + "', "
-        + Plural(static_cast<std::size_t>(timeline.recordedEpisodes), "episode", "episodes") + " recorded for each.";
+    model.detail = editor::CountText(timeline.snapshots.size(), "snapshot") + " played on '" + timeline.suite + "', "
+        + editor::CountText(static_cast<std::size_t>(timeline.recordedEpisodes), "episode") + " recorded for each.";
     if (document.HasHistory())
     {
         model.staleness = editor::CheckTimeline(document.history, timeline, sources);
@@ -184,22 +180,6 @@ TimeMachineReplay ReplayOf(editor::TimelineSnapshot const& snapshot)
 bool HasReplay(editor::Timeline const& timeline, std::size_t index)
 {
     return index < timeline.snapshots.size() && !timeline.snapshots[index].replay.empty();
-}
-
-/** @brief Date of a file as a number; 0 when it does not exist. */
-long long FileDate(fs::path const& file)
-{
-    std::error_code error;
-    fs::file_time_type const time = fs::last_write_time(file, error);
-    return error ? 0 : static_cast<long long>(time.time_since_epoch().count());
-}
-
-/** @brief Middle of the item drawn last. */
-ImVec2 LastItemCenter()
-{
-    ImVec2 const minimum = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
 }
 
 /** @brief Smallest and largest score of the points; a flat series is widened so that it has a height. */
@@ -239,10 +219,10 @@ std::vector<ImVec2> PointCenters(std::vector<TimeMachinePoint> const& points, Im
     return centers;
 }
 
-/** @brief "update 10: mean return 1.06, passed", the tooltip of a point. */
+/** @brief "update 10: return per episode 1.06, passed", the tooltip of a point. */
 std::string PointTooltip(TimeMachinePoint const& point)
 {
-    return UpdateLabel(point.update) + ": mean return " + Score(point.score) + (point.passed ? ", passed" : ", not passed");
+    return UpdateLabel(point.update) + ": return per episode " + Score(point.score) + (point.passed ? ", passed" : ", not passed");
 }
 
 } // namespace
@@ -340,7 +320,7 @@ std::string DescribeSnapshot(editor::Timeline const& timeline, std::size_t index
     }
     editor::TimelineSnapshot const& snapshot = timeline.snapshots[index];
     std::string text = "Update " + std::to_string(snapshot.update) + (snapshot.update == 0 ? " (before any learning)" : "")
-        + ": mean return " + Score(snapshot.meanReturn) + " on '" + timeline.suite + "', "
+        + ": return per episode " + Score(snapshot.meanReturn) + " on '" + timeline.suite + "', "
         + (snapshot.passed ? "passed" : "not passed") + ".";
     return text + " Episodes last " + Score(snapshot.meanLength) + " steps on average.";
 }
@@ -362,21 +342,24 @@ void TimeMachineView::ChooseSuite(std::string const& suite)
 
 std::string TimeMachineView::FilesStamp() const
 {
-    std::string stamp = std::to_string(FileDate(runtime::HistoryFolder(checkpoints_) / runtime::HistoryIndexFile))
-        + " " + std::to_string(FileDate(runtime::HistoryFolder(checkpoints_)));
+    std::string stamp = editor::FileStamp(runtime::HistoryFolder(checkpoints_) / runtime::HistoryIndexFile) + " "
+        + editor::FileStamp(runtime::HistoryFolder(checkpoints_));
     std::error_code error;
     for (fs::directory_iterator entry(checkpoints_ / runtime::TimelineFolderName, error), end; !error && entry != end;
         entry.increment(error))
     {
-        stamp += " " + entry->path().filename().u8string() + ":"
-            + std::to_string(FileDate(entry->path() / runtime::TimelineFile));
+        stamp += " " + entry->path().filename().u8string() + ":" + editor::FileStamp(entry->path() / runtime::TimelineFile);
     }
     return stamp;
 }
 
 void TimeMachineView::ReadWhenChanged(TimeMachineContext const& context)
 {
-    std::string stamp = FilesStamp();
+    // The files are looked at once a second, what the project says at every frame.
+    double const now = ImGui::GetTime();
+    bool const look = !read_ || now >= lookAt_;
+    if (look) lookAt_ = now + 1.;
+    std::string stamp = look ? FilesStamp() : stamp_;
     if (read_ && stamp == stamp_ && context.suites == projectSuites_ && context.sources == sources_)
     {
         return;
@@ -484,10 +467,9 @@ void TimeMachineView::DrawState(TimeMachineContext const& context)
     {
         StatusLine(editor::Health::Watch, problem.c_str());
     }
-    bool const ready = model_.state == TimeMachineModel::State::Ready;
     // The box the detail points to is not offered to a project that trains with its own program.
     bool const noBox = model_.state == TimeMachineModel::State::NoHistory && !context.runner;
-    StatusLine(ready ? editor::Health::Good : editor::Health::Unknown, model_.headline.c_str(),
+    StatusLine(model_.Passes() ? editor::Health::Good : editor::Health::Unknown, model_.headline.c_str(),
         noBox ? nullptr : model_.detail.c_str());
     if (model_.Outdated() && !context.building)
     {
@@ -689,7 +671,7 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
         action = TimeMachineAction{TimeMachineAction::Kind::Play, model_.SuiteName(), std::move(play)};
     }
     ImGui::EndDisabled();
-    hotspots_.play = LastItemCenter();
+    hotspots_.play = ItemCenter();
     ItemTooltip("Opens the viewer on this snapshot, with every snapshot loaded: PageDown and PageUp go to the next "
                 "and the previous one at the same episode and step.");
     ImGui::SameLine();
@@ -702,7 +684,7 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
         action = TimeMachineAction{TimeMachineAction::Kind::Play, model_.SuiteName(), std::move(flip)};
     }
     ImGui::EndDisabled();
-    hotspots_.flip = LastItemCenter();
+    hotspots_.flip = ItemCenter();
     ItemTooltip("Opens the viewer on A and B only: PageDown (or PageUp) flips between them at the same step. "
                 "Choose B with \"Compare with\".");
     if (context.project != nullptr)
@@ -714,7 +696,7 @@ std::optional<TimeMachineAction> TimeMachineView::DrawSnapshotActions(TimeMachin
             inputShift_.SetOpen(!inputShift_.Open());
         }
         ImGui::EndDisabled();
-        hotspots_.tryInput = LastItemCenter();
+        hotspots_.tryInput = ItemCenter();
         ItemTooltip("Would the agent have decided otherwise with another value of one input? Choose the input, then "
                     "change it at any moment of the replay.");
     }

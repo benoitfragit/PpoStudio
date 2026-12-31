@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/team_graph_learner_tests.cpp
+ * @file
  * @brief The team learner of the shared graph backend: its critic input, its schema section,
  *        and the team ABI of ppokit_graph_network on a declarative project (tests/fixtures/team_graph).
  *
@@ -547,6 +547,95 @@ void SeveralEnvironmentsKeepTheirOwnTeams()
     Check(unevenRefused, "several environments: the team steps of a rollout are shared equally");
 }
 
+/** @brief A learner that only plays reserves the rows of its steps, however large the minibatches of its settings are. */
+void APlayerReservesNoMinibatch()
+{
+    auto const task = schema::LoadTaskSchema(Fixture / "task.json");
+    auto const graphs = schema::LoadBlockGraph(Fixture / "network.json", task);
+    core::PpoSettings settings;
+    settings.minibatch = 512;
+    graph::TeamGraphLearner player(task, graphs, settings, 1);
+    graph::TeamGraphLearner trained(task, graphs, settings, 512);
+    for (auto network : {&graph::TeamGraphModels::Actor, &graph::TeamGraphModels::Critic})
+    {
+        Check((trained.Models().*network)().ReservedRows() == 512, "a training holds a whole minibatch");
+        Check((player.Models().*network)().ReservedRows() == graph::TeamGraphModels::BatchRows,
+            "a policy that only plays does not: a self-play keeps many open");
+    }
+}
+
+/**
+ * @brief Acting on the observations just observed runs the actor no second time, and changes nothing: the actions and
+ *        the weights are those of a learner made to forget its passes before every call, over ends of episodes,
+ *        updates, an episode started again, a look at other observations and a load.
+ */
+void OnePassServesObserveAndAct()
+{
+    auto const task = schema::LoadTaskSchema(Fixture / "task.json");
+    auto const graphs = schema::LoadBlockGraph(Fixture / "network.json", task);
+    core::PpoSettings settings;
+    settings.seed = 5;
+    settings.minibatch = 8;
+    settings.epochs = 1;
+    constexpr int Steps = 10;
+    constexpr int Restart = 2 * Steps;
+    constexpr int Look = 15;
+    constexpr int Load = 27;
+    graph::TeamGraphLearner held(task, graphs, settings, Steps);
+    graph::TeamGraphLearner again(task, graphs, settings, Steps);
+    graph::TeamGraphLearner* const learners[] = {&held, &again};
+    settings.seed = 6;
+    graph::TeamGraphLearner other(task, graphs, settings, Steps);
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_team_held_passes";
+    std::filesystem::create_directories(folder);
+    auto const identity = schema::ArtifactIdentityOf(task, graphs);
+    other.SavePolicy(folder / "policy.ppokit", identity);
+
+    bool sameActions = true;
+    bool onePass = true;
+    for (int clock = 0; clock < 3 * Steps; ++clock)
+    {
+        ScriptedStep const step = Scripted(0, clock);
+        std::array<float, Capacity> actions[2]{};
+        std::uint64_t passes[2]{};
+        for (std::size_t run = 0; run < 2; ++run)
+        {
+            graph::TeamGraphLearner& learner = *learners[run];
+            if (clock == Restart) learner.RestartEpisode();
+            if (clock == Load) learner.LoadPolicy(folder / "policy.ppokit", identity);
+            if (clock == Look)
+            {
+                std::array<float, Capacity> values{};
+                learner.PeekCritic(Scripted(0, clock + 1).now.observations.data(), step.now.available.data(), nullptr,
+                    values.data(), nullptr);
+            }
+            if (run == 1) learner.Models().ForgetPasses();
+            passes[run] = learner.Models().Passes();
+            learner.Act(step.now.observations.data(), step.now.available.data(), actions[run].data(), false);
+            passes[run] = learner.Models().Passes() - passes[run];
+            if (run == 1) learner.Models().ForgetPasses();
+            learner.Observe(step.next.observations.data(), step.next.available.data(), step.rewards.data(), step.end);
+        }
+        sameActions = sameActions && actions[0] == actions[1];
+        bool const first = clock % EpisodeSteps == 0 || clock % Steps == 0 || clock == Look || clock == Load;
+        onePass = onePass && passes[0] == (first ? 1 : 0) && passes[1] == 1;
+    }
+    std::filesystem::remove_all(folder);
+    Check(sameActions, "one pass for Observe and Act: the actions are those of a learner that runs every pass");
+    Check(onePass, "Act runs the actor again only for other observations or other weights");
+    bool sameWeights = held.Updates() == 3 && again.Updates() == 3;
+    for (auto graph : {&graph::TeamGraphModels::Actor, &graph::TeamGraphModels::Critic})
+    {
+        auto const left = (held.Models().*graph)().Parameters();
+        auto const right = (again.Models().*graph)().Parameters();
+        for (std::size_t tensor = 0; tensor < left.size(); ++tensor)
+        {
+            sameWeights = sameWeights && left[tensor]->value == right[tensor]->value;
+        }
+    }
+    Check(sameWeights, "one pass for Observe and Act: the weights are those of a learner that runs every pass");
+}
+
 /** @brief The team ABI of the shared backend with training.json "environments": one buffer per environment. */
 void SharedBackendCollectsFromSeveralEnvironments(std::filesystem::path const& folder,
     std::shared_ptr<network::NetworkLibrary const> const& library)
@@ -1010,6 +1099,8 @@ int main()
         TeamCriticSchemaErrors();
         PaddedTeamCritic();
         SeveralEnvironmentsKeepTheirOwnTeams();
+        APlayerReservesNoMinibatch();
+        OnePassServesObserveAndAct();
         RowOfADestroyedAgentIsIgnored();
         CheckpointsUnderAnotherLocale();
         SharedBackendTrainsATeam();

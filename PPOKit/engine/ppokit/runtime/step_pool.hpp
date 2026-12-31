@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/step_pool.hpp
+ * @file
  * @brief Runs one job on every environment of a collection step, on a fixed set of threads.
  * @details A training run that collects from several environments steps them together: the
  * same job (reset, step) runs once per environment, each on its own buffers, and the run

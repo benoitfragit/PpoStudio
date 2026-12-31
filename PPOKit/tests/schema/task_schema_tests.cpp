@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/task_schema_tests.cpp
+ * @file
  * @brief task.json parsing, validation messages, shape hash and generated layout header.
  */
 #include "ppokit/schema/task_codegen.hpp"

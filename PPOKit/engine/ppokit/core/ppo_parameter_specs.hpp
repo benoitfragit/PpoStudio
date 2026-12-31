@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file ppo_parameter_specs.hpp
+ * @file
  * @brief Numerical domain shared by the editor, JSON parser and native learners.
  */
 #pragma once

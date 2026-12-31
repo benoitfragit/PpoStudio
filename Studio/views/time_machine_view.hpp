@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/time_machine_view.hpp
+ * @file
  * @brief The Time machine page: the same seeded episodes replayed by the policy of update 0,
  *        10, 100..., to watch how the agent learned and where it clicked.
  * @details One column, from top to bottom:
@@ -31,6 +31,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -90,6 +91,11 @@ struct TimeMachineModel final
 
     /** @brief Name of the suite shown; empty when the project has none. */
     std::string SuiteName() const { return suite < suites.size() ? suites[suite] : std::string(); }
+    /** @brief True when a snapshot passes the suite shown. */
+    bool Passes() const noexcept
+    {
+        return std::any_of(points.begin(), points.end(), [](TimeMachinePoint const& point) { return point.passed; });
+    }
     /** @brief True when the timeline shown no longer shows the project: Build timeline is suggested. */
     bool Outdated() const noexcept { return staleness != editor::TimelineStaleness::Current; }
 };
@@ -168,7 +174,7 @@ std::vector<std::string> TimelineArguments(std::filesystem::path const& project,
 std::vector<std::string> ViewerReplayArguments(ReplayRequest const& request);
 
 /**
- * @brief A snapshot in one sentence: "Update 10: mean return 1.06 on 'validation', passed.
+ * @brief A snapshot in one sentence: "Update 10: return per episode 1.06 on 'validation', passed.
  *        Episodes last 62 steps on average."
  */
 std::string DescribeSnapshot(editor::Timeline const& timeline, std::size_t index);
@@ -296,6 +302,8 @@ private:
     std::vector<std::string> projectSuites_;
     editor::TimelineSources sources_;
     std::string stamp_;
+    /** @brief When the files are looked at again, on ImGui's clock. */
+    double lookAt_ = 0.;
     bool read_ = false;
     std::size_t selected_ = 0;
     std::optional<std::size_t> compared_;

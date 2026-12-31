@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/service.hpp
+ * @file
  * @brief A worker at work: it announces itself, connects to the main programs that want it, and serves them.
  */
 #pragma once

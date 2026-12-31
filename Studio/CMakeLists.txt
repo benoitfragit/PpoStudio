@@ -40,6 +40,7 @@ add_library(ppokit_studio_view STATIC
     ui/view_layout.cpp
     ui/help_tooltip.cpp
     ui/open_file.cpp
+    ui/page_keys.cpp
     ui/plot_curve.cpp
     ui/settings_form.cpp)
 target_include_directories(ppokit_studio_view PUBLIC app views training ui)

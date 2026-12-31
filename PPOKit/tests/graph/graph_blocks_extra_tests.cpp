@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph_blocks_extra_tests.cpp
+ * @file
  * @brief The blocks and activations added after the first sixteen (ppokit/graph/blocks_extra.hpp):
  *        the same proofs for each.
  * @details Every block goes through one harness, as a node of a graph:

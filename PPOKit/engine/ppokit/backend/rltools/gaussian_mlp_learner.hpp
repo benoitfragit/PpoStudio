@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/backend/rltools/gaussian_mlp_learner.hpp
+ * @file
  * @brief PPO learner for a Gaussian MLP actor and an MLP critic generated from graph.json.
  * @details Backend layer: this header uses rl_tools directly and is meant for learner
  * translation units only, never for task code. Include the rl_tools operation headers

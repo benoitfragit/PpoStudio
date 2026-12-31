@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/paired_computers.hpp
+ * @file
  * @brief The computers the user added on this one, in a file of their own that nobody else reads.
  */
 #pragma once

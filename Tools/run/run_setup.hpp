@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/run_setup.hpp
+ * @file
  * @brief What a command of ppokit-run works on: the project, its schemas and its libraries.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/learning_guide_tests.cpp
+ * @file
  * @brief "How it learns" with the numbers of a project, team detection, the MAPPO texts, and
  *        "Where the time goes": the parts of an update, the run total, the steps per second and
  *        the hint that says what to speed up.

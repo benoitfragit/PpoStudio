@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/view/frames.hpp
+ * @file
  * @brief The UDP frames a Visualiseur sends after each step, and their reading.
  * @details Header-only, no dependency: a view DLL reads frames without linking anything.
  * A frame describes itself, so a view needs nothing else to read it:
@@ -46,14 +46,20 @@ public:
      */
     FrameWriter(std::vector<FramePort> ports, std::uint32_t maximumAgents) : ports_(std::move(ports))
     {
+        buffer_.resize(SizeOf(ports_, maximumAgents));
+        maximumAgents_ = maximumAgents;
+    }
+
+    /** @brief Size in bytes of a frame of these ports for `agents` agents. */
+    static std::size_t SizeOf(std::vector<FramePort> const& ports, std::uint32_t agents) noexcept
+    {
         std::size_t size = HeaderSize;
-        for (FramePort const& port : ports_)
+        for (FramePort const& port : ports)
         {
             size += sizeof(std::uint16_t) + port.name.size() + sizeof(std::uint32_t)
-                + std::size_t{maximumAgents} * port.size * sizeof(float);
+                + std::size_t{agents} * port.size * sizeof(float);
         }
-        buffer_.resize(size);
-        maximumAgents_ = maximumAgents;
+        return size;
     }
 
     /**

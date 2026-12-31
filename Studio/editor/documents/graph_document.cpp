@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/graph_document.cpp
+ * @file
  * @brief Editable block graph: lenient reading, operations with undo, live validation.
  */
 #include "ppokit/editor/graph_document.hpp"
@@ -587,7 +587,8 @@ GraphDocument GraphDocument::Open(std::string_view graphText, std::string_view l
         }
     }
 
-    Json const layout = layoutText.empty() ? Json::object() : ReadJson(layoutText, "graph layout");
+    // The layout only holds the places of the blocks: one that cannot be read counts as absent, and they are placed again.
+    Json const layout = Json::parse(layoutText, nullptr, false);
     for (Network const network : AllNetworks)
     {
         NetworkDocument& target = document.Mutable(network);
@@ -726,11 +727,11 @@ void GraphDocument::RenameNode(Network network, std::string const& name, std::st
     RequireNode(network, name);
     if (!IsIdentifier(newName))
     {
-        throw std::invalid_argument("PPOKit editor: '" + newName + "' is not an identifier (letters, digits, '_')");
+        throw std::invalid_argument("Use letters, numbers and underscores. Start with a letter or underscore.");
     }
     if (newName != name && HasNode(At(network), newName))
     {
-        throw std::invalid_argument("PPOKit editor: a node is already named '" + newName + "'");
+        throw std::invalid_argument("This name is already used. Choose another name.");
     }
     Record();
     NetworkDocument& target = Mutable(network);

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file ppokit/environment/sdk.hpp
+ * @file
  * @brief C++ SDK to write an environment DLL: a class in, the C API out.
  * @details Header-only, C++17. Write a class with the members below, then export it once
  * with PPOKIT_ENVIRONMENT, giving the sizes of its task (usually the generated layout's).

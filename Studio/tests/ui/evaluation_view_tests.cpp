@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/evaluation_view_tests.cpp
+ * @file
  * @brief The Evaluation page, run headless: suites read with the task's metrics, added from
  *        the page, edited, refused when ppokit-run would refuse them, saved (and renamed);
  *        results and settings, the rules as sentences, the campaigns of a journal (latest
@@ -49,14 +49,14 @@ void Check(bool condition, std::string const& description)
 bool evaluateAsked = false;
 
 /** @brief Draws one frame of the page; returns its text, as ImGui logs it. */
-std::string Frame(EvaluationView& view, ppokit::runtime::RunLog const* journal)
+std::string Frame(EvaluationView& view, ppokit::runtime::RunLog const* journal, std::string const& whyNot = {})
 {
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin("evaluation", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::LogToBuffer(2);
-    evaluateAsked = view.Draw(journal, true) || evaluateAsked;
+    evaluateAsked = view.Draw(journal, whyNot.empty(), whyNot) || evaluateAsked;
     std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
     ImGui::LogFinish();
     ImGui::End();
@@ -229,6 +229,81 @@ ppokit::runtime::RunLog LongJournal(std::string const& suite)
     return log;
 }
 
+/** @brief Ctrl+S saves the suites, also while a field has the cursor: what is typed counts. */
+void SavedFromTheKeyboard(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    Check(view.Save(), "the suite is saved: " + view.Status());
+    Frame(view, nullptr);
+    Click(view, nullptr, view.LastHotspots().settings);
+    ImGuiIO& io = ImGui::GetIO();
+    // The name of the suite: the last field of its settings.
+    ImVec2 field(-1.F, -1.F);
+    for (float y = io.DisplaySize.y - 4.F; y > 0.F && field.x < 0.F; y -= 8.F)
+    {
+        for (float x = 8.F; x < io.DisplaySize.x && field.x < 0.F; x += 24.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view, nullptr);
+            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) field = ImVec2(x, y);
+        }
+    }
+    Click(view, nullptr, field);
+    io.AddKeyEvent(ImGuiKey_End, true);
+    Frame(view, nullptr);
+    io.AddKeyEvent(ImGuiKey_End, false);
+    io.AddInputCharactersUTF8("_night");
+    Frame(view, nullptr);
+    Frame(view, nullptr);
+    Check(io.WantTextInput && view.Dirty(), "the cursor is in the name");
+    for (bool const down : {true, false})
+    {
+        io.AddKeyEvent(ImGuiMod_Ctrl, down);
+        io.AddKeyEvent(ImGuiKey_S, down);
+        Frame(view, nullptr);
+    }
+    auto const saved = Frame(view, nullptr);
+    Check(!view.Dirty() && fs::exists(root / "eval" / "landing_night.json") && !fs::exists(root / "eval" / "landing.json"),
+        "Ctrl+S saves the name being typed: " + view.Status());
+    Check(Has(saved, "Pass if"), "and stays on the settings: " + saved);
+
+    // Revert puts the values back where one looks at them.
+    view.Document().Suite(0).name = "other";
+    Frame(view, nullptr);
+    Click(view, nullptr, ppokit::studio::ViewActionCenter(1));
+    auto const reverted = Frame(view, nullptr);
+    Check(!view.Dirty() && view.Document().Suites()[0].name == "landing_night" && Has(reverted, "Pass if"),
+        "Revert stays on the settings: " + reverted);
+}
+
+/** @brief Without a result the page says what to do, which is what the dimmed button says when it cannot be pressed. */
+void NotPlayedYet(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    Check(view.Save(), "the suite is saved: " + view.Status());
+    auto const trained = Frame(view, nullptr);
+    Check(Has(trained, "Not played yet.") && Has(trained, "Choose Evaluate now to run this suite."), "it can be played: " + trained);
+    auto const never = Frame(view, nullptr, "Train first.");
+    Check(Has(never, "Not played yet.") && Has(never, "Train first.") && !Has(never, "Choose Evaluate now"),
+        "before any training, it cannot: " + never);
+}
+
+/** @brief A run that starts or ends says that the page is read only without moving what is under its title. */
+void StaysInPlaceWhenLocked(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    Check(view.Save(), "the suite is saved: " + view.Status());
+    Frame(view, nullptr);
+    float const before = view.LastHotspots().results.y;
+    view.SetEditingAllowed(false);
+    auto const locked = Frame(view, nullptr);
+    Check(Has(locked, "Read only while a program runs.") && view.LastHotspots().results.y == before,
+        "the page stays in place: " + std::to_string(before) + " then " + std::to_string(view.LastHotspots().results.y));
+}
+
 /** @brief Exercise a real ImPlot context as well as the ImGui-only frames in Run. */
 void TrainingResults(fs::path const& root)
 {
@@ -240,9 +315,22 @@ void TrainingResults(fs::path const& root)
     auto journal = LongJournal(suite.name);
     auto* context = ImPlot::CreateContext();
     auto const initial = Frame(view, &journal);
-    Check(Has(initial, "Training history") && Has(initial, "95%") && Has(initial, ">= 92%")
+    Check(Has(initial, "Training history") && Has(initial, "95 %") && Has(initial, ">= 92 %")
             && !Has(initial, "Pass if") && !Has(initial, "<= 300 m"),
         "results open first and use the recorded conditions even after the suite changed: " + initial);
+    // Whole percents, as on the other pages: decimals are for a score that would read as its target.
+    double& score = journal.evaluations.back().gates.front().value;
+    double const recorded = score;
+    std::pair<double, char const*> const scores[] = {
+        {0.15625, "16 %"}, {0.03125, "3 %"}, {0.92, "92 %"}, {0.917, "91.7 %"}, {0.923, "92.3 %"}, {0.9196, "91.96 %"}};
+    for (auto const& [share, shown] : scores)
+    {
+        score = share;
+        auto const page = Frame(view, &journal);
+        Check(Has(page, ("stopped.rate  " + std::string(shown) + "  (>= 92 %)").c_str()),
+            "a rate of " + std::to_string(share) + " reads " + shown + ": " + page);
+    }
+    score = recorded;
     for (auto& campaign : journal.evaluations)
         campaign.metrics = {{"stopped.rate", campaign.gates.front().value}, {"mean_length", 32.}};
     Frame(view, &journal);
@@ -250,7 +338,7 @@ void TrainingResults(fs::path const& root)
     Click(view, &journal, view.LastHotspots().firstMeasurement);
     auto const other = Frame(view, &journal);
     Check(Has(other, "32 steps") && Has(other, "Training history") && !Has(other, "Target")
-            && Has(other, "During training: passed") && Has(other, ">= 92%") && !view.Dirty(),
+            && Has(other, "During training: passed") && Has(other, ">= 92 %") && !view.Dirty(),
         "a measured metric outside the pass conditions has a curve without inheriting a threshold: " + other);
     for (auto& campaign : journal.evaluations) campaign.metrics.clear();
     auto& latest = journal.evaluations.back();
@@ -427,7 +515,7 @@ int Run()
                 && Has(edited, "stopped.rate \xE2\x86\x91 \xC2\xB7 stop_m.mean \xE2\x86\x93") && Has(edited, "Change")
                 && !Has(edited, "Add a criterion"),
             "frequency, end condition and BEST criteria are sentences; the criteria editor is behind Change: " + edited);
-        Check(Has(edited, "92%") && suite.gates.front().threshold == 0.92,
+        Check(Has(edited, "92 %") && suite.gates.front().threshold == 0.92,
             "the rate has a percent preview without changing the saved fraction");
         view.SetRankingShown(true);
         Check(Has(Frame(view, nullptr), "Add a criterion"), "Change opens the editor of the BEST criteria");
@@ -479,6 +567,7 @@ int Run()
         report.suite = "validation";
         report.policySha256 = ppokit::artifacts::Sha256OfFile(checkpoints / "policy.ppokit");
         report.successRate = 1.0;
+        report.meanReturn = 3.5;
         report.aggregates = {{"stopped.rate", 1.0}, {"stop_m.mean", 410.0}};
         report.gates = {{parsed.gates[0], 1.0, true}};
         report.episodes = {{4342, 4.0, 12, true, {1, 410}}, {4343, 3.0, 9, true, {1, 396}}};
@@ -506,8 +595,14 @@ int Run()
         missedReport["passed"] = false;
         auto const missed = show(missedReport);
         Check(Has(missed, "1 failed out of 2") && Has(missed, "Episode 2") && Has(missed, "stopped")
-                && Has(missed, "50%") && Has(missed, ">= 92%")
+                && Has(missed, "50 %") && Has(missed, ">= 92 %")
                 && !Has(missed, "[ Watch ]"), "a task without a viewer lists the missed condition");
+        auto almostAll = standalone;
+        almostAll["episodes"] = nlohmann::json(256, standalone["episodes"][0]);
+        almostAll["episodes"][0]["metrics"][0] = 0;
+        almostAll["aggregates"]["stopped.rate"] = almostAll["gates"][0]["value"] = 255. / 256.;
+        auto const almost = show(almostAll);
+        Check(Has(almost, "99.6 %") && !Has(almost, "100 %"), "one failure in 256 is not every episode: " + almost);
         auto scores = standalone;
         scores["gates"][0]["metric"] = "mean_return";
         scores["gates"][0]["passed"] = false;
@@ -519,10 +614,6 @@ int Run()
         Click(view, nullptr, view.LastHotspots().firstWatch);
         Check(view.TakeWatchRequest() == std::optional<std::size_t>{1} && !view.TakeWatchRequest(),
             "Watch returns the original episode of the lowest score exactly once");
-        view.OfferRecording("This replay is missing.");
-        Check(Has(Frame(view, nullptr), "Record replay"), "a missing replay can be recorded");
-        Click(view, nullptr, view.LastHotspots().record);
-        Check(view.TakeRecordingRequest() && !view.TakeRecordingRequest(), "record only on request");
         view.SetWatchAvailable(false);
         auto oldReport = standalone;
         oldReport["episodes"][0].erase("metrics");
@@ -541,6 +632,31 @@ int Run()
         Check(Has(both, "Last evaluation on demand") && Has(both, "Fixed opponent") && Has(both, "bbbbbbbbbb")
                 && Has(both, "0 wins") && Has(both, "2 draws") && Has(both, "0 losses"),
             "the match is separate from the ordinary evaluation and names the opponent: " + both);
+        // The result of the last "Evaluate now" comes first, with its verdict: the one before it does not hide it.
+        auto const dated = [&](fs::path const& file, int seconds) {
+            fs::last_write_time(file, fs::file_time_type::clock::now() + std::chrono::seconds(seconds));
+            view.RefreshResults();
+            return Frame(view, nullptr);
+        };
+        auto const matchLast = dated(matchFile, 5);
+        Check(matchLast.find("Fixed opponent: passed") < matchLast.find("Last evaluation on demand"),
+            "a match played after the evaluation comes first and says that it passed: " + matchLast);
+        auto const matchBefore = dated(resultFile, 10);
+        Check(matchBefore.find("Last evaluation on demand") < matchBefore.find("Fixed opponent: passed"),
+            "an evaluation played after the match comes first: " + matchBefore);
+        match["passed"] = false;
+        match["gates"][0]["passed"] = false;
+        std::ofstream(matchFile) << match.dump();
+        auto const missedMatch = dated(matchFile, 15);
+        Check(missedMatch.find("Fixed opponent: conditions not met") < missedMatch.find("Last evaluation on demand"),
+            "a match that misses a condition says so: " + missedMatch);
+        // Training went on since the match: what it says of the agent now stays first.
+        ppokit::runtime::RunLog trained;
+        trained.evaluations.resize(1);
+        trained.evaluations[0].suite = "validation";
+        trained.evaluations[0].update = 700;
+        auto const since = Frame(view, &trained);
+        Check(since.find("During training") < since.find("Fixed opponent"), "the match of an earlier update follows: " + since);
         fs::remove(resultFile);
         Check(Has(Frame(view, nullptr), "2 draws"), "the match alone still shows the score");
         match["opponent"]["wins"] = 1;
@@ -633,6 +749,17 @@ int Run()
         auto const promoted = Frame(view, &journal);
         Check(promoted.find("update 10") != std::string::npos && promoted.find("Packaged BEST") == std::string::npos,
             "a newly promoted local BEST takes precedence for its suite");
+        // What ranks the BEST is beside it, the return too.
+        auto const line = [](std::string const& page) {
+            std::size_t const start = page.find("BEST update");
+            return start == std::string::npos ? page : page.substr(start, page.find('\n', start) - start);
+        };
+        Check(!Has(line(promoted), "return per episode"), "a suite that does not judge on the return does not show it: " + line(promoted));
+        auto& ranked = view.Document().Suite(0).ranking;
+        ranked.push_back({"mean_return", true});
+        auto const byReturn = Frame(view, &journal);
+        Check(Has(line(byReturn), "return per episode 3.5"), "a suite ranked by the return shows it: " + line(byReturn) + " / " + byReturn);
+        ranked.pop_back();
         view.SetProject({checkpoints / "policy.ppokit"});
         for (bool const same : {true, false})
         {
@@ -660,8 +787,8 @@ int Run()
             Check(Has(latest, "update 80") && Has(latest, "update 40") && !Has(latest, "update 30")
                     && latest.find("update 80") < latest.find("update 40") && Has(latest, "Show all 8 campaigns"),
                 "the five latest campaigns are listed, latest first, the others behind a link: " + latest);
-            Check(Has(latest, "failed: stopped.rate below 92% (+1 more)") && Has(latest, "passed") && Has(latest, "not yet")
-                    && Has(latest, ">= 92%") && Has(latest, "stop_m.mean") && Has(latest, "<= 450 m"),
+            Check(Has(latest, "failed: stopped.rate below 92 % (+1 more)") && Has(latest, "passed") && Has(latest, "not yet")
+                    && Has(latest, ">= 92 %") && Has(latest, "stop_m.mean") && Has(latest, "<= 450 m"),
                 "the history separates verdict and goal and shows all recorded targets with their units: " + latest);
             view.SetAllCampaignsShown(true);
             auto const all = Frame(view, &campaigns);
@@ -684,6 +811,17 @@ int Run()
             Check(damaged.find("SHA-256 differs") != std::string::npos && damaged.find("Packaged BEST") == std::string::npos,
                 "a damaged promoted actor is identified without silently selecting the archive");
         }
+
+        // With an opponent, "Evaluate now" plays a match: its tooltip says against whom.
+        view.SetOpponent("checkpoints/rival.ppokit");
+        ImVec2 const evaluate = ppokit::studio::ViewActionCenter(0);
+        ImGui::GetIO().AddMousePosEvent(evaluate.x, evaluate.y);
+        bool told = false;
+        for (int frame = 0; frame < 60 && !told; ++frame) told = Has(Frame(view, nullptr), "against checkpoints/rival.ppokit");
+        Check(told, "the tooltip of Evaluate now names the opponent");
+        view.SetOpponent({});
+        ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+        Frame(view, nullptr);
 
         // "Evaluate now" asks the caller to start the evaluation; the view starts nothing itself.
         evaluateAsked = false;
@@ -720,6 +858,9 @@ int Run()
     RenamedByItsCaseOnly(root / "case");
     OneConditionPerMetric(root / "one_condition");
     TrainingResults(root / "training_results");
+    SavedFromTheKeyboard(root / "keyboard");
+    StaysInPlaceWhenLocked(root / "locked");
+    NotPlayedYet(root / "not_played");
     fs::remove_all(root, ignored);
     ImGui::DestroyContext();
     if (failures != 0)

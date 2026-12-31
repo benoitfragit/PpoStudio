@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/project_copy_tests.cpp
+ * @file
  * @brief The copies of a project that reads folders beside its own (Tools/run/project_copy.hpp).
  */
 #include "project_copy.hpp"

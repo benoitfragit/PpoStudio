@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/host/this_computer.hpp
+ * @file
  * @brief What this computer is: its name, its processor, its memory, and the program that asks.
  */
 #pragma once

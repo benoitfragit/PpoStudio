@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/publication.cpp
+ * @file
  * @brief A ready directory is the commit decision. Its contents survive partial installation.
  */
 #include "ppokit/runtime/publication.hpp"
@@ -108,8 +108,11 @@ bool SameGeneration(PublishedGeneration const& left, PublishedGeneration const& 
         && left.rewardWeights == right.rewardWeights;
 }
 
-/** @brief Replays one prepared transaction. The caller serializes publication for this project. */
-void RecoverPublicationUnlocked(schema::Project const& project)
+/**
+ * @brief Replays one prepared transaction. The caller serializes publication for this project.
+ * @param justWritten Whether the caller has just read the files of this transaction for its manifest, under the same lock.
+ */
+void RecoverPublicationUnlocked(schema::Project const& project, bool justWritten = false)
 {
     auto const root = project.Checkpoints();
     auto const pending = root / ReadyFolder;
@@ -119,7 +122,9 @@ void RecoverPublicationUnlocked(schema::Project const& project)
         throw std::runtime_error("project outputs differ from its prepared generation");
     std::string const trainingDigest = record.at("training_sha256").get<std::string>();
     std::string const policyDigest = record.at("policy_sha256").get<std::string>();
-    CheckFile(pending / "training", trainingDigest);
+    // Both are verified before anything is replaced. The training file is the first one installed, once its copy is verified
+    // (Install): that is enough when it was just read for the manifest. The policy is installed after it, hence its own check.
+    if (!justWritten) CheckFile(pending / "training", trainingDigest);
     CheckFile(pending / "policy", policyDigest);
     auto const update = CountOf<std::uint64_t>(record.at("update"));
     SaveTrainingState(root, update, record.at("state").get<std::string>());
@@ -248,7 +253,7 @@ void PublishGeneration(schema::Project const& project, std::uint64_t update, std
     WritePendingCampaigns(manifest, pendingCampaigns);
     Write(stage / Manifest, manifest);
     artifacts::RenameWhileHeld(stage, root / ReadyFolder);
-    RecoverPublicationUnlocked(project);
+    RecoverPublicationUnlocked(project, true);
 }
 
 void SetPendingCampaigns(schema::Project const& project, std::vector<std::string> const& pendingCampaigns)

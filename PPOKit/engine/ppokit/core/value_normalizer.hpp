@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/value_normalizer.hpp
+ * @file
  * @brief Normalization of the critic's regression targets (training.json "value_normalization"),
  *        shared by the PPO and MAPPO learners.
  * @details With "running", the critic learns the return in a normalized scale: its output v

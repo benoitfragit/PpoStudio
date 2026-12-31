@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/algorithm_catalog.hpp
+ * @file
  * @brief The algorithms the Training page offers beside PPO and MAPPO, each with its settings (no GUI).
  * @details Adding one here is enough for the page and its document: its line in the list of algorithms, its
  * settings with their help, and its section of training.json.

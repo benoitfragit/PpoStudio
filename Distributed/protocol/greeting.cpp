@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protocol/greeting.cpp
+ * @file
  * @brief Writing and reading what is said in the clear.
  */
 #include "protocol/greeting.hpp"

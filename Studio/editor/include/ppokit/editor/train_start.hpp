@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/train_start.hpp
+ * @file
  * @brief Where the next Train starts from, in one sentence: the latest checkpoint and what
  *        the launch command does with it.
  * @details ppokit-run continues from checkpoints/latest.ppokit when it exists, `--resume`

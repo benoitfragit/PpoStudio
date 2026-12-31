@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file viewer/xray_panel.cpp
+ * @file
  * @brief The model of the decision X-ray panel: rows and curves, no graphics library.
  */
 #include "xray_panel.hpp"
@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <iostream>
 #include <stdexcept>
 
 namespace ppokit::viewer {
@@ -354,6 +356,36 @@ XrayPanelModel BuildXrayPanel(view::Xray const& xray, std::size_t episode, std::
     }
     model.curves = CurvesOf(xray, episode, agent);
     return model;
+}
+
+XrayOverlay::XrayOverlay(std::string const& file, std::string const& replay)
+{
+    if (!file.empty())
+    {
+        xray_ = view::ReadXray(std::filesystem::path(file));
+        // A file named on the command line is shown at once; one found beside the replay waits for X.
+        visible_ = true;
+    }
+    else if (!replay.empty())
+    {
+        Switch(replay);
+    }
+}
+
+void XrayOverlay::Switch(std::string const& replay)
+{
+    xray_.reset();
+    modelValid_ = false;
+    agent_ = 0;
+    try
+    {
+        std::filesystem::path const path = view::XrayPathFor(replay);
+        if (std::filesystem::exists(path)) xray_ = view::ReadXray(path);
+    }
+    catch (std::exception const& error)
+    {
+        std::cerr << "ppokit-viewer: no X-ray for " << replay << ": " << error.what() << '\n';
+    }
 }
 
 } // namespace ppokit::viewer

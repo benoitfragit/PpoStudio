@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/training_lock.cpp
+ * @file
  * @brief Reads the writer lock of a training folder (documented in the header).
  */
 #include "ppokit/editor/training_lock.hpp"

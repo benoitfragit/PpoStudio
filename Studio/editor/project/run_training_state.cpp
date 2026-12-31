@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/run_training_state.cpp
+ * @file
  * @brief Reads the state ppokit-run publishes with a generation (documented in the header).
  */
 #include "ppokit/editor/run_training_state.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file viewer/raylib_draw.cpp
+ * @file
  * @brief PpokitDraw with raylib: what a view asks, drawn in the viewer's window.
  */
 #include "raylib_draw.hpp"

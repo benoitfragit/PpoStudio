@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/campaign.hpp
+ * @file
  * @brief Plays one episode without learning; campaign_player.hpp plays the suites made of them.
  * @details Knows neither the command line, nor Studio: what stops an episode is a PlayControl.
  */

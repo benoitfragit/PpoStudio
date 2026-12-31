@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file viewer/viewer_options.hpp
+ * @file
  * @brief The command line of ppokit-viewer, read without a window (the tests check it).
  * @details
  * @verbatim

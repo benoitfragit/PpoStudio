@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/training_dashboard_view_tests.cpp
+ * @file
  * @brief The run dashboard, run headless on a journal written like a live run: every tab
  *        and reward view, a growing journal followed on disk, weights changed while the
  *        studio supervises the run, a malformed append; then the summary line, the breakdown
@@ -17,6 +17,7 @@
 
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
+#include "ppokit/runtime/team_diagnostics.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/runtime/weight_request.hpp"
 #include "ppokit/schema/project.hpp"
@@ -270,6 +271,74 @@ void LongRunIsDrawnWhole()
     std::filesystem::remove(path);
 }
 
+/** @brief A long curve is thinned once, not at every frame: whatever changes in it, the next frame draws it as it is then. */
+void LongCurveIsNeverStale()
+{
+    editor::Series curve;
+    for (std::size_t point = 0; point < 20000; ++point)
+    {
+        curve.updates.push_back(static_cast<double>(point + 1));
+        curve.values.push_back(static_cast<double>(point * 37 % 101) / 101.0);
+    }
+    // The lines of the plot, in a window of `width`; `kept` draws through PlotCurve, else the points are thinned here.
+    auto const drawn = [&curve](bool kept, float width, bool logarithmic = false) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
+        ImGui::SetNextWindowSize(ImVec2(width, 400.F));
+        ImGui::Begin("curve", nullptr, ImGuiWindowFlags_NoDecoration);
+        if (ImPlot::BeginPlot("plot", ImVec2(-1.F, 300.F)))
+        {
+            ImPlot::SetupAxesLimits(0.0, 20001.0, -3.0, 3.0, ImPlotCond_Always);
+            if (kept) studio::PlotCurve("curve", curve, ImPlotLineFlags_SkipNaN, ImPlotMarker_None, logarithmic);
+            else
+            {
+                editor::Series const thin = studio::ThinCurve(curve, static_cast<std::size_t>(ImPlot::GetPlotSize().x), logarithmic);
+                ImPlot::PlotLine("curve", thin.updates.data(), thin.values.data(), static_cast<int>(thin.values.size()), ImPlotLineFlags_SkipNaN);
+            }
+            ImPlot::EndPlot();
+        }
+        ImGui::End();
+        ImGui::Render();
+        std::vector<std::pair<float, float>> points;
+        for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+            for (ImDrawVert const& vertex : list->VtxBuffer) points.emplace_back(vertex.pos.x, vertex.pos.y);
+        return points;
+    };
+    auto const checked = [&drawn](std::string const& what, float width, bool logarithmic = false) {
+        auto const expected = drawn(false, width, logarithmic);
+        bool const first = drawn(true, width, logarithmic) == expected;
+        Check(first && drawn(true, width, logarithmic) == expected, "a long curve is drawn as it is: " + what);
+        return expected;
+    };
+    drawn(true, 900.F); // The first frame of a window settles its layout.
+    auto former = checked("opened", 900.F);
+    auto const changed = [&former, &checked](std::string const& what, float width = 900.F, bool logarithmic = false) {
+        auto const now = checked(what, width, logarithmic);
+        Check(now != former, what + ": the drawing changes");
+        former = now;
+    };
+    curve.values[12345] = 2.5;
+    changed("one value changed in place");
+    curve.values[12345] = std::numeric_limits<double>::quiet_NaN();
+    checked("a value lost", 900.F);
+    for (std::size_t point = 5000; point < 6000; ++point) curve.values[point] = -curve.values[point];
+    changed("a part turned over");
+    curve.updates[19999] = 20000.5;
+    curve.updates[0] = 0.5;
+    changed("the updates moved");
+    // A logarithmic axis keeps other points: the lowest above 0.
+    changed("for a logarithmic axis", 900.F, true);
+    changed("for a linear axis again");
+    changed("a narrower page", 700.F);
+    curve.values[300] = 0.0;
+    curve.updates.push_back(20001.0);
+    curve.values.push_back(-2.5);
+    changed("an update more", 700.F);
+    curve.updates.erase(curve.updates.begin(), curve.updates.begin() + 9000);
+    curve.values.erase(curve.values.begin(), curve.values.begin() + 9000);
+    changed("a shorter run", 700.F);
+}
+
 /** @brief A journal that another run replaced: the curves are those of the new one, as in a page just opened. */
 void ReplacedJournal()
 {
@@ -431,7 +500,7 @@ void VerdictsFirst()
         Check(Has(learning, "Needs attention: critic fit, policy change."),
             "a troubled run names what to look at: " + learning);
         Check(Has(learning, "Too large: lower the learning rate.") && Has(learning, "0.09 \xC2\xB7 above target 0.02")
-                && Has(learning, "Open \"Actor learning rate\" in Training")
+                && Has(learning, "Open \"Learning rate\" in Training")
                 && Has(learning, "Worse than a constant. Check target scale and value loss.")
                 && !Has(learning, "Open \"Critic learning rate\" in Training"),
             "link the actor setting without prescribing a critic learning rate: " + learning);
@@ -564,6 +633,91 @@ void RunState()
     std::filesystem::remove(path, ignored);
 }
 
+/**
+ * @brief While a run trains its verdict changes at any update: the tabs, the curve and the weights
+ *        under it stay where they are, however long the sentence, and so does "Open report".
+ */
+void StaysInPlaceWhileItTrains()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_place.jsonl";
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const previous = io.DisplaySize;
+    // The width the page has in a window of 1366 x 768 with the game beside it.
+    io.DisplaySize = ImVec2(548.F + 2.F * ImGui::GetStyle().WindowPadding.x, 768.F);
+    struct Place
+    {
+        float tabs = 0.F;
+        float end = 0.F;
+        float report = 0.F;
+    };
+    auto const place = [](studio::TrainingDashboardView& view) {
+        Frame(view);
+        Frame(view);
+        ImGuiWindow const* const window = ImGui::FindWindowByName("dashboard");
+        return Place{ImGui::GetCurrentContext()->TabBars.GetByIndex(0)->BarRect.Min.y, window->DC.CursorMaxPos.y + window->Scroll.y,
+            view.ReportButtonCenter().x};
+    };
+    // One update more each time: the return rises, then varies with one episode per update, then the updates are too large.
+    auto const write = [&path](std::uint64_t updates, int shape) {
+        std::filesystem::remove(path);
+        runtime::RunHeader header;
+        header.task = "place";
+        header.channels = {{"path", "Path", 1.0}, {"crash", "Crash", 0.5}};
+        header.settings = {{"target_kl", 0.02}, {"actor_learning_rate", 0.0003}};
+        runtime::RunLogWriter writer(path, header);
+        for (std::uint64_t update = 1; update <= updates; ++update)
+        {
+            runtime::UpdateRecord record;
+            record.update = update;
+            // The time of the run gains a digit on the way.
+            record.elapsedSeconds = static_cast<double>(update) * 1.9;
+            record.rewards.steps = 100;
+            record.rewards.episodes = 1;
+            record.rewards.episodeReturnMean = shape == 0 ? static_cast<double>(update)
+                : (update > updates - 5 ? 3.0 : 4.0) + static_cast<double>(update % 3);
+            record.rewards.channels.assign(header.channels.size(), {0.1, 0.1, 9.0, 9.0});
+            record.ppo = {{"entropy", 1.4}, {"approx_kl", shape == 2 ? 0.09 : 0.009}, {"clip_fraction", 0.12}, {"explained_variance", 0.82}};
+            writer.WriteUpdate(record);
+        }
+    };
+    write(50, 0);
+    studio::TrainingDashboardView view(path);
+    view.TrainingStarted();
+    view.SelectTab(studio::TrainingDashboardView::Tab::Rewards);
+    std::string text;
+    Place first;
+    std::uint64_t updates = 50;
+    for (int const shape : {0, 1, 0, 1})
+    {
+        write(++updates, shape);
+        view.Refresh();
+        Place const now = place(view);
+        if (updates == 51) first = now;
+        Frame(view, &text);
+        Check(Has(text, shape == 0 ? "Nothing to change." : "with no clear fall"), "the sentence follows the run: " + text);
+        Check(now.tabs == first.tabs && now.end == first.end && now.report == first.report,
+            "nothing moves at update " + std::to_string(updates) + ": tabs " + std::to_string(first.tabs) + " then "
+                + std::to_string(now.tabs) + ", end " + std::to_string(first.end) + " then " + std::to_string(now.end)
+                + ", report " + std::to_string(first.report) + " then " + std::to_string(now.report));
+    }
+    // A longer sentence takes the place it needs, once.
+    write(++updates, 2);
+    view.Refresh();
+    Place const longest = place(view);
+    Frame(view, &text);
+    Check(Has(text, "Needs attention"), "updates that are too large are said: " + text);
+    write(++updates, 0);
+    view.Refresh();
+    Place const after = place(view);
+    Check(longest.tabs >= first.tabs && after.tabs == longest.tabs && after.end == longest.end,
+        "and nothing moves back when a shorter one follows");
+    view.TrainingEnded();
+    Check(place(view).end < after.end, "once the run has ended the page is as short as its text");
+    io.DisplaySize = previous;
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
 /** @brief A training shared with other computers says what they bring, and what happened to one that was lost. */
 void SharedTraining()
 {
@@ -686,6 +840,11 @@ void Report()
     works = false;
     click();
     Check(until("Report written. Open it in a browser"), "without a browser the page says where the report is");
+    std::string next;
+    view.TrainingStarted();
+    Frame(view, &next);
+    Check(!Has(next, "Report written"), "a training that starts takes away the line about the report of the one before: " + next);
+    view.TrainingEnded();
     std::filesystem::remove(report);
     std::filesystem::create_directories(report / "not-a-file");
     click();
@@ -758,8 +917,41 @@ int Run()
         std::string const compare = TabText(view, Tab::Compare);
         Check(Has(compare, "A is the reference project") && Has(compare, "Compare runs"),
             "Compare identifies the two runs and waits for an explicit request: " + compare);
+        {
+            std::filesystem::path const untrained = std::filesystem::temp_directory_path() / "ppokit_dashboard_untrained";
+            std::filesystem::remove_all(untrained);
+            std::filesystem::create_directories(untrained);
+            std::ofstream(untrained / "project.json") << R"({"schema": "ppokit.project/1", "name": "untrained", "program": {
+                "executable": "ppokit-run", "train": ["train", "--project", "{project}"]},
+                "libraries": {"environment": "reach_environment", "network": "ppokit_graph_network"}})";
+            ImGuiIO& io = ImGui::GetIO();
+            ImVec2 field(-1.F, -1.F);
+            for (float y = 4.F; y < io.DisplaySize.y && field.x < 0.F; y += 8.F)
+            {
+                io.AddMousePosEvent(60.F, y);
+                Frame(view);
+                if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) field = ImVec2(60.F, y);
+            }
+            for (bool const down : {true, false})
+            {
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+                Frame(view);
+            }
+            io.AddMousePosEvent(-1.F, -1.F);
+            io.AddInputCharactersUTF8(untrained.u8string().c_str());
+            Frame(view);
+            for (bool const down : {true, false})
+            {
+                io.AddKeyEvent(ImGuiKey_Enter, down);
+                Frame(view);
+            }
+            std::string const answer = TabText(view, Tab::Compare);
+            Check(Has(answer, "This project has no training yet.") && !Has(answer, "journal"),
+                "a project that was never trained is said so: " + answer);
+            std::filesystem::remove_all(untrained);
+        }
         std::string const settings = TabText(view, Tab::Settings);
-        Check(Has(settings, "Read only: as at the start of this run.") && Has(settings, "Discount factor (gamma)"),
+        Check(Has(settings, "Read only: as at the start of this run.") && Has(settings, "Horizon (gamma)"),
             "Settings: the run's hyper-parameters, read only: " + settings);
         {
             std::filesystem::path const dqnPath = std::filesystem::temp_directory_path() / "ppokit_dashboard_dqn_tests.jsonl";
@@ -884,6 +1076,7 @@ int Run()
     VerdictsFirst();
     ThinnedCurve();
     LongRunIsDrawnWhole();
+    LongCurveIsNeverStale();
     NarrowPage();
     ReturnWithHolesIsDrawn();
     ReplacedJournal();
@@ -892,6 +1085,7 @@ int Run()
     MissingXrayIsAskedFor();
 #endif
     RunState();
+    StaysInPlaceWhileItTrains();
     SharedTraining();
     TerminalRun();
     Report();

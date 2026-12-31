@@ -94,21 +94,25 @@ Only `ppokit-run` listens for connections, on the main computer: let it through 
 | Command | With `--computers` |
 |---|---|
 | `train` | the environments are shared between this computer and the others; learning stays here |
-| `eval`, and the evaluations of a training | the episodes are shared; the report is the same, byte for byte |
+| `eval`, and the evaluations of a training | the episodes are shared; same report |
 | `sweep`, `tune` | whole trials are shared: `--parallel` at once here, and on each other computer as many as its threads hold; same results, same ranking |
 | `bench` | trains with this computer alone, then with one more each time: collection, learning, network and waiting apart |
+
+"Same" means byte for byte between processors of the same kind. An old one, without FMA nor AVX2, may round `sin` or `exp` differently: the last
+digits of a report then change, and a training takes another course.
 
 Without the option, nothing is sent and nothing listens. With it and no computer there, the command says so and works alone.
 Training needs `"random": "per_environment"` in `training.json`, so that the result does not depend on who plays what. PPO and MAPPO only.
 
 At its start a training measures the computers for about a second, all playing together as they will, then shares the environments so that the last one ends early; one that
 would only slow the others down gets none. A game that does not declare `parallelInstances` plays on one thread of each computer, and the command
-says so: if its environments share something, the result depends on who plays them. Its evaluations stay on this computer. A network with a
+says so: if its environments share something, the result depends on who plays them. Its evaluations stay on this computer: nobody is asked. A network with a
 component that is not declared thread safe plays the same way.
 
 A computer that goes away, or that says nothing for 60 seconds, is left out: the collection in progress is thrown away and the training goes on
 from its last completed update, as a resumed one. When it connects again, it helps again from the next save (`--save-every`) on. Both share the
 environments again, which start new episodes; both are said, and written in the journal (key `computers` of the `update` event).
+`sweep` and `tune` start its trials again on another computer.
 
 `ppokit-run computers estimate --project DIR [--json]` plays a little on each computer, then one update together, and says, before a training, what they bring.
 With `--json`, one line:

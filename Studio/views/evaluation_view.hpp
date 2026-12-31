@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/evaluation_view.hpp
+ * @file
  * @brief ImGui editor of the evaluation suites of a project (eval/<suite>.json), and their results.
  * @details One column, from top to bottom:
  * - the header: "Evaluate now", Revert and Save;
@@ -69,8 +69,6 @@ public:
     std::optional<std::size_t> TakeWatchRequest() noexcept;
     eval::SavedEvaluation const* SavedResult() const noexcept { return savedEvaluation_ ? &savedEvaluation_->saved : nullptr; }
     std::string const& SavedDigest() const noexcept;
-    void OfferRecording(std::string reason);
-    bool TakeRecordingRequest() noexcept;
     /** @brief The project owns the export dialog independently of suite changes. */
     std::optional<editor::ExportAction> TakeExportRequest() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
@@ -88,6 +86,8 @@ public:
      * @param latest The files of the LATEST agent: its policy, and the checkpoint that holds it too.
      */
     void SetProject(std::vector<std::filesystem::path> latest);
+    /** @brief The policy the launch settings make "Evaluate now" play against; empty without one. */
+    void SetOpponent(std::string opponent) { opponent_ = std::move(opponent); }
     /** @brief Temporarily blocks suite mutations and persistence while a run is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
     /** @brief Writes the suites; on failure the message is shown and false returned. */
@@ -111,7 +111,6 @@ public:
         ImVec2 metricSelector;
         ImVec2 firstMeasurement;
         ImVec2 firstWatch;
-        ImVec2 record;
         ImVec2 exportMenu;
         ImVec2 exportC99;
         ImVec2 exportOnnx;
@@ -127,9 +126,11 @@ private:
     /** @brief One tab per suite, then "+ Add suite". */
     void DrawSuiteTabs();
     /** @brief The BEST, the last evaluation on demand and the campaigns of the journal, latest first. */
-    void DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal);
+    void DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal, std::string const& whyNot);
+    /** @brief Reads the last match of the suite again when its file changed. */
+    void RefreshMatch(std::string const& suite);
     /** @brief Match scores are independent of ordinary evaluation and BEST selection. */
-    void DrawFixedOpponent(std::string const& suite);
+    void DrawFixedOpponent();
     /** @brief Latest recorded value and optional curve, independently of edits to the suite. */
     void DrawTrainingSummary(std::vector<runtime::EvaluationRecord const*> const& campaigns);
     /** @brief The table of campaigns, the latest ones or all of them. */
@@ -211,13 +212,23 @@ private:
     std::optional<editor::EvaluationEpisodes> savedEvaluation_;
     bool watchAvailable_ = false;
     std::optional<std::size_t> watchRequest_;
-    bool recordingRequested_ = false;
-    std::string recordingReason_;
     bool episodeDetails_ = false;
     std::string evaluationError_;
     std::filesystem::path matchFile_;
     std::filesystem::file_time_type matchTime_{};
-    std::string matchSummary_, matchError_;
+    /** @brief The last match of a suite against a fixed opponent. */
+    struct Match final
+    {
+        /** @brief The scores and the two policies; empty without a match. */
+        std::string summary;
+        /** @brief Whether every condition was met; nothing when the suite has none. */
+        std::optional<bool> passed;
+        /** @brief Update of the agent that played; 0 when it is not recorded. */
+        std::uint64_t update = 0;
+    };
+    Match match_;
+    std::string matchError_;
+    std::string opponent_;
     std::vector<std::filesystem::path> latestFiles_;
     /** @brief What the origin was read from, so that a policy is hashed again only once it changed. */
     std::vector<std::filesystem::file_time_type> originTimes_;

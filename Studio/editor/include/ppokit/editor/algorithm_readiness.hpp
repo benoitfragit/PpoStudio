@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/algorithm_readiness.hpp
+ * @file
  * @brief What keeps a project from training with the algorithm it chose, and the repairs the studio offers (no GUI).
  * @details SAC asks three things of a project that PPO does not: every continuous action mapped with "tanh", a
  * log-std computed from the state, and a critic that reads the action. Each missing one is a problem with a

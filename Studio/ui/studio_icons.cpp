@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/studio_icons.cpp
+ * @file
  * @brief ImDrawList painters of the studio icons and the buttons that show them.
  */
 #include "studio_icons.hpp"
 
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace ppokit::studio {
 namespace {
@@ -146,13 +146,6 @@ void PaintLibrary(ImDrawList& d, Glyph const& g, ImU32 c)
     Line(d, g, 0.F, 0.F, 0.F, 1.F, c);
 }
 
-/** @brief End of the visible part of an ImGui label: text after "##" is only the identifier. */
-char const* VisibleEnd(char const* label) noexcept
-{
-    char const* const hidden = std::strstr(label, "##");
-    return hidden != nullptr ? hidden : label + std::strlen(label);
-}
-
 ImU32 Color(ImVec4 color)
 {
     return ImGui::ColorConvertFloat4ToU32(color);
@@ -257,7 +250,7 @@ bool IconLabelButton(char const* label, StudioIcon icon, char const* tooltip, bo
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
     ImVec2 const bottomRight(topLeft.x + width, topLeft.y + height);
     drawList.AddRectFilled(topLeft, bottomRight, Color(fill), style.FrameRounding);
-    if (!primary)
+    if (!primary || !enabled)
     {
         drawList.AddRect(topLeft, bottomRight, Color(FrameOutline), style.FrameRounding);
     }

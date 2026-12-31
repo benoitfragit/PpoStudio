@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/network/network_abi.h
+ * @file
  * @brief Stable C API of a network DLL: the networks of one project, for inference and
  *        for training, whatever computes them inside.
  * @details Declarative single-agent tasks share ppokit_graph_network. Native backends
@@ -49,7 +49,7 @@
  * The host gives one buffer per environment (ppokit_team_learner_environments of them, in
  * environment order): a team learner of a single environment reads the first of each.
  * @code
- * PpokitTeamLearner* learner = ppokit_team_learner_create("projects/BluePatrol", 0, error, sizeof error);
+ * PpokitTeamLearner* learner = ppokit_team_learner_create("projects/my_team", 0, error, sizeof error);
  * ppokit_team_learner_act(learner, &observations, &available, &actions, 0);
  * ... environment step: observations, available, rewards, end ...
  * ppokit_team_learner_observe(learner, &observations, &available, &rewards, &end, &updated);

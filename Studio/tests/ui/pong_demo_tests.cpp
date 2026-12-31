@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/pong_demo_tests.cpp
+ * @file
  * @brief The one-click Pong demo of the start screen, headless, with the real ppokit-run: a
  *        click creates the project, trains it and plays its BEST; a second click learns again
  *        and keeps the changes of the user; a folder in use or not writable is explained; a
  *        folder of the same name that is not the demo is left byte for byte.
  */
+#include "export_panel.hpp"
 #include "pong_demo.hpp"
 #include "ppokit/editor/export_session.hpp"
 #include "studio_app.hpp"
@@ -22,6 +23,7 @@
 #include <implot.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -176,10 +178,25 @@ void OpenExport(studio::StudioApp& app)
             auto& io = ImGui::GetIO();
             Check(dialog && dialog->Active && dialog->Size.x <= io.DisplaySize.x && dialog->Size.y <= io.DisplaySize.y,
                 std::string("Evaluation opens ") + title + " within the window");
-            io.AddKeyEvent(ImGuiKey_Escape, true);
-            Frame(app);
-            io.AddKeyEvent(ImGuiKey_Escape, false);
-            Frame(app);
+            auto const escape = [&] {
+                io.AddKeyEvent(ImGuiKey_Escape, true);
+                Frame(app);
+                io.AddKeyEvent(ImGuiKey_Escape, false);
+                Frame(app);
+            };
+            // In a field, then in an open list, Escape leaves that one only: what was typed elsewhere stays.
+            for (char const* const inside : {"##destination", "##source"})
+            {
+                if (!dialog || (std::string(inside) == "##source" && std::string(title) == "Import ONNX")) continue;
+                ImGui::ActivateItemByID(const_cast<ImGuiWindow*>(dialog)->GetID(inside));
+                Frame(app);
+                Frame(app);
+                bool const entered = io.WantTextInput || ImGui::GetCurrentContext()->OpenPopupStack.Size > 1;
+                escape();
+                Check(entered && dialog->Active && !io.WantTextInput && ImGui::GetCurrentContext()->OpenPopupStack.Size == 1,
+                    std::string("Escape in ") + inside + " keeps " + title + " open");
+            }
+            escape();
             Check(dialog && !dialog->Active && !app.Project()->Unsaved(), "Escape closes without changing the project");
         };
         checkDialog(ExportFormats(app).exportC99, "Export C99");
@@ -201,6 +218,73 @@ void CheckPolicyFile(editor::ExportSession& job, fs::path const& project, editor
     Check(!job.Busy(), "policy check completes");
 }
 
+/** @brief Without the agent chosen, an export says so before it starts, and makes no folder for nothing. */
+void NothingToExport(fs::path const& folder)
+{
+    auto const project = schema::LoadProject(folder);
+    bool const had = fs::exists(folder / "export");
+    auto const shown = [&](editor::TrainedAgents agents, bool chooseBest) {
+        studio::ExportPanel panel(project, {PPOKIT_RUN_PROGRAM}, editor::ExportAction::ExportC99, std::move(agents));
+        fs::path lastOnnx;
+        std::string text;
+        auto const frame = [&] {
+            ImGui::NewFrame();
+            ImGui::LogToBuffer(3);
+            panel.Draw(nullptr, lastOnnx);
+            text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+            ImGui::Render();
+        };
+        auto const press = [&](ImGuiID id) {
+            ImGui::ActivateItemByID(id);
+            frame();
+            frame();
+        };
+        frame();
+        frame();
+        ImGuiWindow* const dialog = ImGui::FindWindowByName("Export C99");
+        if (chooseBest)
+        {
+            press(dialog->GetID("##source"));
+            // Dear ImGui knows a choice by its rank, then by its name.
+            ImGuiWindow* const list = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+            press(ImHashStr("BEST", 0, list->GetID(1)));
+        }
+        std::string const before = text;
+        // With the mouse: a dimmed button does not answer it.
+        ImGuiIO& io = ImGui::GetIO();
+        ImGuiID const button = dialog->GetID("Check compatibility");
+        for (float y = dialog->Pos.y; y < dialog->Pos.y + dialog->Size.y; y += 6.F)
+        {
+            io.AddMousePosEvent(dialog->WorkRect.Min.x + 8.F, y);
+            frame();
+            if (ImGui::GetCurrentContext()->HoveredId == button) break;
+        }
+        for (bool const down : {true, false})
+        {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+            frame();
+        }
+        io.AddMousePosEvent(-1.F, -1.F);
+        frame();
+        return before + "\n--- " + text;
+    };
+    editor::TrainedAgents agents;
+    std::string const never = shown(agents, false);
+    Check(never.find("Train first.") != std::string::npos && never.find("Check failed") == std::string::npos
+            && never.find("exit 1") == std::string::npos,
+        "a project never trained: " + never);
+    agents.latest = true;
+    std::string const latest = shown(agents, false);
+    Check(latest.find("LATEST uses the last training save.") != std::string::npos && latest.find("Checking") != std::string::npos,
+        "trained, LATEST can be checked: " + latest);
+    std::string const best = shown(agents, true);
+    Check(best.find("No BEST agent yet.") != std::string::npos && best.find("Checking") == std::string::npos,
+        "BEST waits for a passing evaluation: " + best);
+    std::error_code error;
+    if (!had) fs::remove(folder / "export", error);
+}
+
 /** @brief Exercise the export workflow on the trained demo, without another training. */
 void ExportPong(fs::path const& project, fs::path const& destination)
 {
@@ -219,6 +303,7 @@ void ExportPong(fs::path const& project, fs::path const& destination)
     Check(job.Ready() && !fs::exists(header) && !fs::exists(test) && !fs::exists(report),
         "a successful preflight writes no final files: " + job.Log());
     if (request.verify) Check(job.Log().find("0 failed") != std::string::npos, "local self-test: " + job.Log());
+    Check(job.Log().find("Exported ") == std::string::npos, "nothing is said to be exported before it is saved: " + job.Log());
     auto const checked = job.Log();
     std::ofstream(report) << "mine";
     job.Save();
@@ -414,7 +499,8 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
     if (!app.Project() || !app.Project()->Evaluation()) return;
     Frame(app);
     Frame(app);
-    auto const convert = [&](ImVec2 button, char const* title, char const* input, fs::path const& output) {
+    auto const convert = [&](ImVec2 button, char const* title, char const* input, fs::path const& output,
+                             char const* folder = nullptr) {
         Click(app, button);
         Frame(app);
         auto* dialog = ImGui::FindWindowByName(title);
@@ -429,6 +515,12 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
             ImGui::GetIO().AddInputCharactersUTF8(input);
             Frame(app);
             activate("Use last export");
+        }
+        if (folder)
+        {
+            activate("##destination");
+            ImGui::GetIO().AddInputCharactersUTF8(folder);
+            Frame(app);
         }
         activate("Check compatibility");
         auto const limit = std::chrono::steady_clock::now() + std::chrono::seconds(15);
@@ -465,6 +557,16 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
     Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, second)
             && ReadText(first) == "mine" && ReadText(second) == model,
         "a second export proposes a free name and keeps the existing file");
+    fs::path const home = project.parent_path() / "home";
+    fs::create_directories(home);
+#if defined(_WIN32)
+    _wputenv_s(L"USERPROFILE", home.c_str());
+#else
+    ::setenv("HOME", home.c_str(), 1);
+#endif
+    Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, home / "models/agent_3.onnx", "~/models")
+            && !fs::exists(project / "~"),
+        "a destination typed with ~ is in the home folder");
 }
 
 /** @brief A Stop during the training is obeyed: the best agent does not start playing. */
@@ -698,6 +800,7 @@ int Run(fs::path const& root)
         studio::StudioApp app(root / "recent.txt", Programs(), {projects, root / "nowhere"});
         LearnsThenPlays(app, folder, "first click");
         OpenExport(app);
+        NothingToExport(folder);
         ExportPong(folder, root / "export C99");
         OnnxPong(folder);
         OnnxDialogs(app, folder);

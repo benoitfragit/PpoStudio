@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protocol/messages.cpp
+ * @file
  * @brief Writing and reading the messages of a protected channel.
  */
 #include "protocol/messages.hpp"

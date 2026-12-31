@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/transport_tests.cpp
+ * @file
  * @brief Channels between two ends of this program, with someone in the middle who repeats, cuts, changes and freezes.
  */
 #include "check.hpp"
@@ -228,6 +228,27 @@ Tapped Listen(protection::Protection const& protection)
     return tapped;
 }
 
+/** @brief The bytes of a message count as they come, before it is whole; the signs of life do not. */
+void ALongMessageOnItsWay(protection::Protection const& protection)
+{
+    Tapped tapped = Listen(protection);
+    Channel& main = *tapped.ends.main;
+    Check(main.Traffic().receivedBytes > 0 && main.MessageBytes() == 0, "a sign of life is no message");
+    main.AllowMessages(200000);
+    Bytes const message(200000, 7);
+    auto sender = std::async(std::launch::async, [&] { tapped.ends.worker->Send(message); });
+    std::uint64_t seen = 0;
+    for (bool first = true; main.MessageBytes() < message.size(); first = false)
+    {
+        tapped.main.Give(tapped.worker.Frame());
+        Check(Await([&] { return main.MessageBytes() > seen; }, 5s), "each part of a message is seen when it comes");
+        seen = main.MessageBytes();
+        if (first) Check(seen < message.size() && !main.Receive(0ms), "long before the message is whole");
+    }
+    sender.get();
+    Check(main.Receive(5s) == message && main.MessageBytes() == message.size(), "each byte counts once");
+}
+
 void SomeoneInTheMiddle(protection::Protection const& protection)
 {
     std::string const altered = "what came from the network was altered: the connection is closed";
@@ -314,10 +335,11 @@ void SomeoneInTheMiddle(protection::Protection const& protection)
 
 void Strangers(protection::Protection const& protection)
 {
-    auto const said = [&](std::function<void(ByteStream&)> const& stranger) {
+    // `patience` is short only for those who exhaust it: the others may be late, on a computer that works.
+    auto const said = [&](std::chrono::milliseconds patience, std::function<void(ByteStream&)> const& stranger) {
         auto [main, other] = MemoryStreams();
         ChannelSettings settings = Quick();
-        settings.handshake = 300ms;
+        settings.handshake = patience;
         auto answered = std::async(std::launch::async, [&, end = std::move(main)]() mutable {
             try { Answer(std::move(end), Main, [](auto const&) { return std::optional<PairingCode>(Code); }, {}, protection, settings); return std::string("reached"); }
             catch (std::exception const& failure) { return std::string(failure.what()); }
@@ -326,18 +348,18 @@ void Strangers(protection::Protection const& protection)
         return answered.get();
     };
     std::string const late = "the other computer took too long to say who it is";
-    Check(said([](ByteStream&) {}) == late, "who says nothing is left");
-    Check(said([](ByteStream& stream) {
+    Check(said(300ms, [](ByteStream&) {}) == late, "who says nothing is left");
+    Check(said(300ms, [](ByteStream& stream) {
         // One byte at a time, always in time for the next one: the whole still has an end.
         Bytes const slow{40, 0, 0, 0, 'P', 'P', 'K', 'W', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         try { for (std::uint8_t const& byte : slow) { stream.Write(&byte, 1, 1s); std::this_thread::sleep_for(20ms); } }
         catch (StreamClosed const&) {}
     }) == late, "who says it too slowly too");
     std::string const foreign = "the other computer does not speak as PPOStudio does";
-    Check(said([](ByteStream& stream) { Bytes const huge(4, 0xFF); stream.Write(huge.data(), 4, 1s); }) == foreign, "a huge greeting is refused before it is read");
-    Check(said([](ByteStream& stream) { std::string const web = "GET / HTTP/1.1\r\n\r\n"; stream.Write(reinterpret_cast<std::uint8_t const*>(web.data()), web.size(), 1s); }) == foreign,
+    Check(said(20s, [](ByteStream& stream) { Bytes const huge(4, 0xFF); stream.Write(huge.data(), 4, 1s); }) == foreign, "a huge greeting is refused before it is read");
+    Check(said(20s, [](ByteStream& stream) { std::string const web = "GET / HTTP/1.1\r\n\r\n"; stream.Write(reinterpret_cast<std::uint8_t const*>(web.data()), web.size(), 1s); }) == foreign,
         "a browser is refused");
-    Check(said([](ByteStream& stream) { Bytes const other{4, 0, 0, 0, 'a', 'b', 'c', 'd'}; stream.Write(other.data(), other.size(), 1s); }) == "this is not a message of PPOStudio",
+    Check(said(20s, [](ByteStream& stream) { Bytes const other{4, 0, 0, 0, 'a', 'b', 'c', 'd'}; stream.Write(other.data(), other.size(), 1s); }) == "this is not a message of PPOStudio",
         "so is anything else");
 }
 
@@ -363,24 +385,24 @@ void Silence(protection::Protection const& protection)
     Check(waited < 3s, "after the time it was given");
     // A writer that waits for a frozen reader is released too.
     CheckRefused<ChannelClosed>([&] { ends.worker->AllowMessages(1); for (;;) ends.worker->Send(Bytes(1U << 20U)); }, "no longer answers", "and so is a writer");
-
-    ChannelSettings alive = Quick();
-    alive.silence = 500ms;
-    Ends quiet = Direct(protection, alive);
-    std::this_thread::sleep_for(1200ms);
-    Check(!quiet.main->Closed() && !quiet.worker->Closed(), "a computer that has nothing to say is still there");
 }
 
-/** @brief The reader takes nothing: the writer waits, nothing is lost, and nobody is thought dead. */
+/** @brief Nobody is thought dead: neither who has nothing to say, nor a reader that takes nothing, for which the writer waits. */
 void SlowReader(protection::Protection const& protection)
 {
     ChannelSettings settings = Quick();
     settings.queued = 100000;
-    settings.silence = 500ms;
+    // Many signs of life long: on a computer that works, some come late.
+    settings.silence = 3s;
+    Ends quiet = Direct(protection, settings);
     Ends ends = Direct(protection, settings);
     std::atomic<int> sent{0};
-    std::thread writer([&] { for (int count = 0; count < 60; ++count) { ends.main->Send(Bytes(60000, static_cast<std::uint8_t>(count))); ++sent; } });
-    std::this_thread::sleep_for(900ms);
+    std::thread writer([&] {
+        try { for (int count = 0; count < 60; ++count) { ends.main->Send(Bytes(60000, static_cast<std::uint8_t>(count))); ++sent; } }
+        catch (ChannelClosed const& closed) { Check(false, std::string("nobody is thought dead: ") + closed.what()); }
+    });
+    std::this_thread::sleep_for(3500ms);
+    Check(!quiet.main->Closed() && !quiet.worker->Closed(), "a computer that has nothing to say is still there");
     Check(sent < 60, "a writer waits for a slow reader");
     bool all = true;
     for (int count = 0; count < 60; ++count) all = all && ends.worker->Receive(5s) == Bytes(60000, static_cast<std::uint8_t>(count));
@@ -443,12 +465,18 @@ void EmptyRecords(protection::Protection const& protection)
 
 void Tcp()
 {
-    std::uint16_t port = 0;
+    // The first one free for both, below those that the system gives to any program (tests/loopback_computers.py has the others).
+    std::uint16_t port = 32000;
     std::unique_ptr<StreamListener> listener;
-    for (std::uint16_t candidate = 52000; !listener; ++candidate)
+    std::unique_ptr<DatagramSocket> second;
+    while (!second)
     {
-        try { listener = std::make_unique<StreamListener>(candidate, true); port = candidate; }
-        catch (std::runtime_error const&) { if (candidate == 52200) throw; }
+        try
+        {
+            listener = std::make_unique<StreamListener>(port, true);
+            second = std::make_unique<DatagramSocket>(port, true);
+        }
+        catch (std::runtime_error const&) { if (++port == 32200) throw; }
     }
     CheckRefused<std::runtime_error>([&] { StreamListener other(port, true); }, "cannot be used", "a port has one listener");
     Endpoint const here{0x7F000001, port};
@@ -471,16 +499,15 @@ void Tcp()
     CheckRefused<StreamClosed>([&] { Connect(here, 2s); }, "", "nobody answers on a closed port");
 
     DatagramSocket first(0, true);
-    DatagramSocket second(port, true);
     first.Send(Text("hello"), here);
-    auto const received = second.Receive(5s);
+    auto const received = second->Receive(5s);
     Check(received && received->datagram == Text("hello"), "a datagram arrives");
-    second.Send(Text("back"), received->from);
+    second->Send(Text("back"), received->from);
     auto const back = first.Receive(5s);
     Check(back && back->datagram == Text("back") && back->from.port == port, "and can be answered");
     first.Send(Text("x"), {0x7F000001, 1});
     first.Send(Text("still"), here);
-    Check(second.Receive(5s).has_value() && !first.Receive(10ms), "a datagram to nobody breaks nothing");
+    Check(second->Receive(5s).has_value() && !first.Receive(10ms), "a datagram to nobody breaks nothing");
     Check(ParseAddress(" 192.168.1.20 ") == 0xC0A80114U && AddressText(0xC0A80114U) == "192.168.1.20", "an address is read and shown");
     Check(!ParseAddress("192.168.1") && !ParseAddress("pc") && !ParseAddress("") && !ParseAddress("1.2.3.4.5"), "something else is not an address");
 }
@@ -518,6 +545,7 @@ int main()
         Messages(*protection);
         SizeLimits(*protection);
         WrongCodes(*protection);
+        ALongMessageOnItsWay(*protection);
         SomeoneInTheMiddle(*protection);
         Strangers(*protection);
         Silence(*protection);

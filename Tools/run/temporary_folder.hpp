@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/temporary_folder.hpp
+ * @file
  * @brief A folder of this process, removed with its object, or by the next one when this process was killed.
  */
 #pragma once

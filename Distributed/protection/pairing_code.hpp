@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protection/pairing_code.hpp
+ * @file
  * @brief The code a worker shows and a person types once: 16 characters, 80 random bits.
  */
 #pragma once

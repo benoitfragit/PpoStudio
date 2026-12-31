@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/network/graph_network_library.cpp
+ * @file
  * @brief Shared graph PPO module and fixed-contract compatibility adapter.
  * @details The shared module binds a task's semantic identity when each policy or learner
  * is created. The fixed-contract adapter remains for native ABI regression tests.

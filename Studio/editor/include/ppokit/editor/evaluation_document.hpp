@@ -1,15 +1,16 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/evaluation_document.hpp
+ * @file
  * @brief The evaluation suites of a project (eval/<suite>.json), as the studio edits them (no GUI).
  * @details One editable suite per file. A suite is played on a range of seeds (or a list
  * the file already had), a number of episodes per seed, gates on the metrics (the built-in
  * ones and the m.rate / m.mean of the task's episode metrics), and, optionally, a rhythm
  * during training and the criteria that rank the BEST policy. Each suite is checked by the
  * parser of ppokit-run itself (eval::ParseEvaluationSuite), so the studio never saves a
- * suite that training would refuse. Saving writes eval/<name>.json and removes the file
- * of a suite deleted or renamed in the editor.
+ * suite that training would refuse. Saving writes a suite back into the file it was read
+ * from, whatever its name. A new suite, or one renamed in the editor, goes to
+ * eval/<suite>.json, and the file of a suite deleted or renamed in the editor is removed.
  */
 #pragma once
 
@@ -66,6 +67,15 @@ struct EditableSuite final
     /** @brief Further conditions for the training to be finished (train --until-passed). */
     std::vector<EditableGate> goal;
     std::vector<EditableRank> ranking;
+    /** @brief What the project holds of it: the file in eval/, and the name and the text it has there. */
+    struct OnDisk final
+    {
+        /** @brief Empty for a suite that was never saved. */
+        std::filesystem::path file;
+        std::string name;
+        std::string text;
+    };
+    OnDisk onDisk;
 
     /** @brief The seeds of a campaign. */
     std::vector<std::uint32_t> Seeds() const;
@@ -109,9 +119,10 @@ public:
     /** @brief Whether another program changed, added or removed a suite file since the last load or save. */
     bool ChangedOnDisk() const { return JsonTextsOf(folder_) != onDisk_; }
     /**
-     * @brief Writes every suite and removes the files of the suites that are gone.
-     * @return False, with the reason in `error`, when a suite is invalid, two share a name or
-     *         the files ChangedOnDisk; nothing is written then.
+     * @brief Writes the suites that changed and removes the files of the suites that are gone.
+     * @return False, with the reason in `error`: a suite is invalid, two share a name or the files
+     *         ChangedOnDisk (nothing is written then), or a file cannot be written or removed (what
+     *         the page shows stays unsaved, and the next Save goes on).
      */
     bool Save(std::string& error);
     /**
@@ -122,8 +133,12 @@ public:
 
 private:
     void Load();
+    /** @brief The file of each suite: the one it has while it keeps its name, else a free one after its name. */
+    std::vector<std::filesystem::path> FilesToSave() const;
     /** @brief The suites as their file texts, by name, for Dirty. */
     std::vector<std::string> Snapshot() const;
+    /** @brief What the files hold now is what the page shows: nothing is unsaved. */
+    void TakeAsSaved();
     std::string FreeName(std::string const& stem) const;
     /**
      * @brief What a new suite asks for: "success.rate", else the one flag that the other suites
@@ -140,6 +155,9 @@ private:
     /** @brief File names of the suites as last loaded or saved. */
     std::vector<std::filesystem::path> files_;
     std::vector<std::string> saved_;
+    /** @brief The last answer of Dirty, and the suites it was given for. */
+    mutable bool dirty_ = false;
+    mutable std::vector<EditableSuite> compared_;
     /** @brief The suite files as last loaded or saved. */
     FileTexts onDisk_;
 };

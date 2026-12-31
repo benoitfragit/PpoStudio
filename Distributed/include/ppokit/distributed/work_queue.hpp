@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/work_queue.hpp
+ * @file
  * @brief Numbered items of work given to several computers by packets, each done exactly once.
  * @details Pure bookkeeping: no thread, no clock, no network. Whoever uses it from several threads locks it.
  *

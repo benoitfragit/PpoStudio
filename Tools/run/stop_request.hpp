@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/stop_request.hpp
+ * @file
  * @brief A graceful stop asked from the terminal (Ctrl+C, SIGTERM), merged with the stop of
  *        the Studio control channel into one decision.
  * @details The first signal raises a flag and, at once, prints the notice given to
@@ -61,7 +61,16 @@ public:
     static bool Requested() noexcept;
     /** @brief The number of that signal, for who ends the process as it would have done; 0 before. */
     static int Signal() noexcept;
+    /** @brief The number of the signal that the last instance heard, once it is gone; 0 when it heard none. */
+    static int Last() noexcept;
 };
+
+/**
+ * @brief Ends the process as `signal` ends one that does not catch it, once what it was caught for is done.
+ * @details Who started the process sees no difference: neither the exit code of a success, nor a script that goes on after
+ * the Ctrl+C that was meant to end it.
+ */
+[[noreturn]] void EndAsSignal(int signal) noexcept;
 
 /**
  * @brief The stop decision of a run: the Studio's (a control channel) or the terminal's

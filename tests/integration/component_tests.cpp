@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/component_tests.cpp
+ * @file
  * @brief Component DLLs: loading and its messages, manifests and configurations, the
  *        wiring rules of graph.json, values and gradients through a graph (one row and
  *        batches), a learner training with a trainable component, and observers
@@ -245,6 +245,12 @@ void ThroughAGraph(schema::TaskSchema const& task)
     Check(actor.OutputOf(actor.Find("scaled")).values[1] == -2.F, "scale multiplies by its configured weight");
     graph::Signal const gated = actor.OutputOf(actor.Find("gated"));
     Check(gated.values[0] == 0.25F && gated.mask == mask, "a set output follows its input's mask");
+
+    // What a component keeps for each row counts in the memory of a pass.
+    std::size_t values = 0;
+    for (graph::NodeId each = 0; each < actor.NodeCount(); ++each) values += actor.At(each).OutputShape().Size();
+    std::size_t const cache = actor.At(actor.Find("scaled")).CacheSize();
+    Check(cache >= 2 && actor.RowSize() == values + cache, "a row holds the outputs of the blocks and the cache of a component");
 
     // The trainable component's parameter gradient agrees with a finite difference.
     actor.ZeroGradients();

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/schema/json_validation.cpp
+ * @file
  * @brief Implementation of the private JSON validation helpers (documented in the header).
  */
 #include "json_validation.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/kernels.hpp
+ * @file
  * @brief The arithmetic loops shared by every block and by Adam, in the widest vectors of the processor.
  * @details A block describes its sums; the loops that compute them are here, once. Every learner
  * (one agent, a team, any algorithm) runs them through the blocks.

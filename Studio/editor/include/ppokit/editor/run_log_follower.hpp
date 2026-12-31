@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/run_log_follower.hpp
+ * @file
  * @brief Follows the journal of a run on disk at the cost of what was added, not of its length.
  * @details The journal grows by whole lines while the run trains, but it is not append-only: a
  * resumed run rewrites the history it keeps, a fresh one starts the file again. The follower reads

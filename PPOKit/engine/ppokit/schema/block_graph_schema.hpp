@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/schema/block_graph_schema.hpp
+ * @file
  * @brief Actor and critic block graphs of a task, read from `graph.json` (`ppokit.graph/2`).
  * @details Version 2 describes each network as named blocks (nodes) wired port to port
  * (edges), the format of the network editor. Shapes are never written: inputs take theirs

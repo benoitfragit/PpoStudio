@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protocol/wire.hpp
+ * @file
  * @brief Numbers and texts in the bytes of a message: least significant byte first, on every computer.
  * @details What is read comes from another computer: a WireReader never reads past the end, and each length is compared
  * with what is left before any memory is asked for.

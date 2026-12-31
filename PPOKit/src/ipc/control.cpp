@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file control.cpp
+/** @file
  * @brief Bounded, explicitly serialized control datagrams and a single outstanding command per session.
  */
 #include "ppokit/ipc/control.hpp"
@@ -31,6 +31,8 @@ constexpr auto TickInterval = 10ms;
 constexpr auto Retry = 120ms;
 constexpr auto Heartbeat = 250ms;
 constexpr auto Silence = 3s;
+/** @brief What one turn of the worker adds to a silence at most: a computer that slept woke its supervisor up too. */
+constexpr auto LongestTurn = 1s;
 constexpr auto CommandDeadline = 10s;
 constexpr std::uint32_t Magic = 0x50504B43; // PPKC
 enum class Type : std::uint16_t
@@ -219,8 +221,10 @@ struct Supervisor::Impl
 {
     Socket socket;
     Session session{};
-    std::uint16_t peer = 0;
-    std::uint64_t sequence = 0, lastStatus = 0;
+    /** @brief Shared with the thread of KeepAlive(); the rest belongs to the thread that calls Tick(). */
+    std::atomic<std::uint16_t> peer{0};
+    std::atomic<std::uint64_t> sequence{0};
+    std::uint64_t lastStatus = 0;
     State state = State::Starting;
     std::string error;
     bool stop = false, accepted = false, deadlineReported = false;
@@ -230,6 +234,10 @@ struct Supervisor::Impl
     std::optional<CommandResult> result;
     std::uint64_t resultCorrelation = 0;
     Clock::time_point seen{}, sent{}, issued{};
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool done = false;
+    std::thread life;
 
     Impl()
     {
@@ -237,6 +245,24 @@ struct Supervisor::Impl
         std::uniform_int_distribution<unsigned> byte(0, 255);
         for (auto &value : session)
             value = static_cast<std::uint8_t>(byte(random));
+    }
+    ~Impl()
+    {
+        if (!life.joinable())
+            return;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            done = true;
+        }
+        wake.notify_all();
+        life.join();
+    }
+    /** @brief The thread of KeepAlive(). */
+    void Live()
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        while (!wake.wait_for(lock, Heartbeat, [this] { return done; }))
+            socket.Send(peer, session, {Type::Heartbeat, ++sequence, 0, {}});
     }
     bool Queue(Type type, Command command, std::string payload)
     {
@@ -365,6 +391,11 @@ void Supervisor::Tick()
         s.sent = now;
     }
 }
+void Supervisor::KeepAlive()
+{
+    if (!impl_->life.joinable())
+        impl_->life = std::thread(&Impl::Live, impl_.get());
+}
 bool Supervisor::Request(Command command)
 {
     // Commands with a payload have their own request (SetRewards, Observe).
@@ -427,7 +458,9 @@ struct Worker::Impl
     std::uint64_t sequence = 0, lastCommand = 0;
     Frame reply;
     bool handshake = false, waitingForWeights = false;
-    Clock::time_point lastSeen{}, lastSend{};
+    /** @brief Time without a word from the supervisor, as Loop() lived it. */
+    Clock::duration silence{};
+    Clock::time_point turn = Clock::now(), lastSend{};
     std::thread thread;
 
     Impl(std::string const &endpoint, bool train)
@@ -458,7 +491,7 @@ struct Worker::Impl
             handshake = true;
         if (!handshake)
             return;
-        lastSeen = Clock::now();
+        silence = {};
         bool const command =
             (frame.type >= Type::Pause && frame.type <= Type::SetRewards) || frame.type == Type::Observe;
         if (!command)
@@ -557,7 +590,9 @@ struct Worker::Impl
         {
             socket.Drain(address.session, [&](std::uint16_t from, Frame const &f) { Read(from, f); });
             auto const now = Clock::now();
-            if (handshake && now - lastSeen >= Silence)
+            silence += std::min<Clock::duration>(now - turn, LongestTurn);
+            turn = now;
+            if (handshake && silence >= Silence)
             {
                 handshake = false;
                 // A detached observer must not leave an autonomous job permanently paused.

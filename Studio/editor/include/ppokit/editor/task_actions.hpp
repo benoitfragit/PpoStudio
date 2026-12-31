@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/task_actions.hpp
+ * @file
  * @brief The kind of an action of task.json, as the studio changes it (no GUI).
  * @details An action group is continuous (Gaussian head), on/off (Bernoulli head) or one
  * choice among several (categorical head). Changing the kind rewrites the group in task.json:

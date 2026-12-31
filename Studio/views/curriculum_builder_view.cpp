@@ -3,6 +3,7 @@
 #include "scenario_view.hpp"
 
 #include "ppokit/runtime/curriculum_draft.hpp"
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 
 #include <algorithm>
@@ -129,7 +130,7 @@ void ScenarioView::DrawStageTools(std::size_t index)
         if (ImGui::MenuItem("Earlier", nullptr, false, index > 0)) ChangeStage(StageEdit::Earlier, index);
         if (ImGui::MenuItem("Later", nullptr, false, index + 1 < count)) ChangeStage(StageEdit::Later, index);
         ImGui::Separator();
-        remove = ImGui::MenuItem("Delete", nullptr, false, count > 1);
+        remove = ImGui::MenuItem("Remove", nullptr, false, count > 1);
         ImGui::EndPopup();
     }
     // Both dialogs belong to the inspector. The menu closes as soon as an item is chosen.
@@ -143,19 +144,19 @@ void ScenarioView::DrawStageTools(std::size_t index)
     {
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool const enter = ImGui::InputText("Name", stageName_.data(), stageName_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-        if ((ImGui::Button("Apply name") || enter) && ChangeStage(StageEdit::Rename, index, stageName_.data()))
+        if ((ImGui::Button("Apply name") || enter || AnswerPressed()) && ChangeStage(StageEdit::Rename, index, stageName_.data()))
             ImGui::CloseCurrentPopup();
-        if (Button("Cancel")) ImGui::CloseCurrentPopup();
+        if (Button("Cancel") || CancelPressed()) ImGui::CloseCurrentPopup();
         if (statusIsError_ && !status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
         ImGui::EndPopup();
     }
-    if (remove) ImGui::OpenPopup("Delete stage");
-    if (ImGui::BeginPopup("Delete stage"))
+    if (remove) ImGui::OpenPopup("Stage removal");
+    if (ImGui::BeginPopup("Stage removal"))
     {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.F);
         ImGui::Text("Remove '%s' and its rehearsal weights?", externalPlan_->stages[index].name.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::Button("Remove stage"))
+        if (ImGui::Button("Remove stage") || AnswerPressed())
         {
             ChangeStage(StageEdit::Remove, index);
             ImGui::CloseCurrentPopup();
@@ -216,7 +217,7 @@ void ScenarioView::DrawStageRuleOptions(std::size_t index)
         if (metric.empty())
             HelpMark("Set conditions under Evaluation > Suite settings > Pass if. A suite with no conditions passes on its first run.");
         else if (editor::IsRateMetric(metric))
-            HelpMark("Enter the minimum rate above, from 0 to 1. For 80%, enter 0.8.");
+            HelpMark("Enter the minimum rate above, from 0 to 1. For 80 %, enter 0.8.");
         else
             HelpMark("Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Suite settings > Pass if.");
     }

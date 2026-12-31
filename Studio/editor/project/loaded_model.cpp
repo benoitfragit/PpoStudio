@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/loaded_model.cpp
+ * @file
  * @brief Reads the model identity ppokit-run prints (documented in the header).
  */
 #include "ppokit/editor/loaded_model.hpp"
+
+#include "ppokit/editor/text_match.hpp"
 
 #include <cstddef>
 #include <string_view>
@@ -17,13 +19,6 @@ constexpr std::string_view DigestPrefix = "SHA-256 ";
 constexpr std::string_view UpdateLabel = "  update ";
 /** @brief ppokit-run separates fields with two spaces, so that a path may hold single ones. */
 constexpr std::string_view FieldSeparator = "  ";
-/** @brief Characters of the digest shown in a status line. */
-constexpr std::size_t ShortDigestLength = 12;
-
-bool StartsWith(std::string_view text, std::string_view prefix) noexcept
-{
-    return text.substr(0, prefix.size()) == prefix;
-}
 
 /** @brief "Model <role>  <file>": the role and the file, or nothing for another line. */
 std::optional<LoadedModel> ReadModelLine(std::string_view line)
@@ -85,19 +80,6 @@ void LoadedModelTracker::Read(std::string const& line)
         model_ = std::move(pending_);
     }
     pending_.reset();
-}
-
-std::string DescribeLoadedModel(LoadedModel const& model)
-{
-    // The path is the program's text: its file name follows the last separator of either kind.
-    std::size_t const separator = model.file.find_last_of("/\\");
-    std::string const name = separator == std::string::npos ? model.file : model.file.substr(separator + 1);
-    std::string digest = model.sha256.substr(0, ShortDigestLength);
-    if (model.sha256.size() > ShortDigestLength)
-    {
-        digest += "...";
-    }
-    return model.role + ", update " + model.update + ", SHA-256 " + digest + "  " + name;
 }
 
 } // namespace ppokit::editor

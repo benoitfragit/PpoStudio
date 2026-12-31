@@ -13,7 +13,7 @@ namespace {
 using distributed::Bytes;
 
 constexpr std::uint8_t Magic[] = {'P', 'P', 'T', 'R'};
-constexpr std::uint8_t FormatVersion = 1;
+constexpr std::uint8_t FormatVersion = 2;
 constexpr std::size_t HeaderSize = sizeof Magic + 2 + sizeof(std::uint64_t);
 constexpr char const* KindNames[] = {"sweep", "first_rung", "next_rung"};
 
@@ -61,7 +61,7 @@ TrialMessage ReadTrialMessage(Bytes const& bytes)
     if (bytes.size() < HeaderSize || !std::equal(std::begin(Magic), std::end(Magic), bytes.begin())) throw std::runtime_error("this is not a message of a trial");
     std::uint8_t const* const fields = bytes.data() + sizeof Magic;
     if (fields[0] != FormatVersion) throw std::runtime_error("this trial is in another version of its format: use the same PPOStudio on every computer");
-    if (fields[1] < static_cast<std::uint8_t>(TrialMessageKind::Order) || fields[1] > static_cast<std::uint8_t>(TrialMessageKind::Failed))
+    if (fields[1] < static_cast<std::uint8_t>(TrialMessageKind::Order) || fields[1] > static_cast<std::uint8_t>(TrialMessageKind::Working))
         throw std::runtime_error("this is no known message of a trial");
     TrialMessage message;
     message.kind = static_cast<TrialMessageKind>(fields[1]);

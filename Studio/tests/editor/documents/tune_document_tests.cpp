@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/tune_document_tests.cpp
+ * @file
  * @brief "Find good settings" without a training: the search space around a training.json
  *        (every candidate valid, nothing proposed at a bound), the rungs of the halving, the
  *        ranking, summary.json read back as it was written, the leaderboard and the changes
@@ -392,7 +392,7 @@ void Words()
     Check(!lines.empty() && Has(lines[0], "0.0003 -> 0.0009") && Has(lines[0], "3x larger"),
         "a change shows both values and how much larger");
     Check(!lines.empty() && lines[0].find("actor_learning_rate") == std::string::npos
-            && lines[0].size() > std::string("Actor learning rate: 0.0003 -> 0.0009 (3x larger).").size(),
+            && lines[0].size() > std::string("Learning rate: 0.0003 -> 0.0009 (3x larger).").size(),
         "a change uses the title and the explanation of the setting, not its key");
     std::vector<std::string> const smaller = editor::DescribeTuneChanges({{PpoParameter::Epochs, 4.0, 2.0}});
     Check(smaller.size() == 1 && Has(smaller[0], "4 -> 2") && Has(smaller[0], "2x smaller"), "a smaller value says so");

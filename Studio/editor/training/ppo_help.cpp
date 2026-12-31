@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/ppo_help.cpp
+ * @file
  * @brief Help texts of the PPO hyper-parameters, metrics and reward views.
  */
 #include "ppokit/editor/ppo_help.hpp"
@@ -11,7 +11,7 @@ namespace ppokit::editor {
 std::vector<HelpEntry> const& PpoParameterHelp()
 {
     static std::vector<HelpEntry> const entries{
-        {"gamma", "Discount factor (gamma)",
+        {"gamma", "Horizon (gamma)",
             "Weight of future rewards: a reward k steps ahead counts gamma^k. The horizon the agent plans for is "
             "about 1 / (1 - gamma) steps.",
             "0.95 to 0.999. 0.99 is about 100 steps.",
@@ -28,7 +28,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "0.1 to 0.3; 0.2 is the usual value.",
             "If clip_fraction stays above about 0.3 or approx_kl grows, lower it (or the learning rate). If "
             "learning is very slow and clip_fraction is near 0, it can be raised."},
-        {"actor_learning_rate", "Actor learning rate",
+        {"actor_learning_rate", "Learning rate",
             "Adam step size of the policy network.",
             "1e-4 to 3e-3; 3e-4 is a safe start.",
             "Too high: approx_kl spikes, entropy collapses, the return drops after improving. Too low: flat "
@@ -37,7 +37,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "Adam step size of the value network.",
             "Same order as the actor, often 1 to 3 times higher.",
             "Compare value loss at a stable target scale before testing a different rate."},
-        {"entropy_coefficient", "Entropy bonus",
+        {"entropy_coefficient", "Exploration",
             "Reward for keeping the action distribution wide: it slows the collapse of exploration.",
             "0 to 0.01 for continuous actions; around 0.01 for on/off actions and choices.",
             "If exploration collapses early (action_std_mean near 0 for continuous actions, entropy near 0 for "
@@ -90,11 +90,11 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "Fixes weights, sampling and shuffling: two runs with the same seed and settings are identical.",
             "Any integer.",
             "Compare settings over several seeds: one seed proves nothing about convergence."},
-        {"rollout_steps", "Rollout steps",
+        {"rollout_steps", "Data per update",
             "Environment steps collected before each update.",
             "1024 to 8192 for a single agent.",
             "Longer rollouts give smoother advantages but fewer updates; they should cover several episodes."},
-        {"environments", "Environments",
+        {"environments", "Parallel environments",
             "Copies of the environment stepped together to collect each rollout, each with its own seed and "
             "episodes. They share the rollout steps equally, so an update still trains on the same number of steps. "
             "Their steps run on several threads (launch setting \"Collection threads\") when the environment "
@@ -107,7 +107,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "When a minibatch's sampled KL reaches 1.5 times this target, its actor step is skipped. "
             "A separate critic can still step. An optimizer shared by actor and critic skips the whole step.",
             "0 (off), or 0.01 to 0.05.",
-            "Many skips (actor_kl_skips) mean the actor steps are too large: lower the actor learning rate."},
+            "Many skips (actor_kl_skips) mean the actor steps are too large: lower the learning rate."},
         {"learning_rate_schedule", "Learning rate schedule",
             "constant keeps actor_learning_rate. kl_adaptive adjusts it after each update from the update's KL: "
             "divided by 1.5 when the KL passes twice target_kl, multiplied by 1.5 when it is below half of it, "
@@ -115,12 +115,12 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "constant; kl_adaptive with target_kl 0.01 to 0.02 for a new project.",
             "Use kl_adaptive when the right learning rate is unknown or changes during training (curriculum). "
             "Follow actor_learning_rate in Training > Progress: pinned at a bound means the bound decides."},
-        {"minimum_actor_learning_rate", "Lowest actor learning rate",
+        {"minimum_actor_learning_rate", "Lowest learning rate",
             "The KL-adaptive schedule never lowers the actor learning rate below this value.",
             "1e-6 to 1e-5.",
             "If the rate sits on it and approx_kl stays high, the steps are large for another reason: check "
             "the advantages and the gradient norm."},
-        {"maximum_actor_learning_rate", "Highest actor learning rate",
+        {"maximum_actor_learning_rate", "Highest learning rate",
             "The KL-adaptive schedule never raises the actor learning rate above this value.",
             "1e-3 to 1e-2.",
             "Lower it if the return becomes unstable when the rate climbs."},
@@ -129,7 +129,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "entropy_schedule_updates updates, then keeps it: wide exploration first, precise actions later.",
             "constant; linear to 0 over the expected length of the run.",
             "Not every problem needs it: keep constant when exploration must last (sparse rewards, curriculum)."},
-        {"final_entropy_coefficient", "Final entropy bonus",
+        {"final_entropy_coefficient", "Final exploration",
             "Entropy coefficient the schedule reaches. exponential needs it above 0.",
             "0 (linear) or a tenth of the initial value (exponential).",
             "Raise it if the policy stops exploring once the schedule ends."},
@@ -172,16 +172,16 @@ std::vector<HelpEntry> const& PpoParameterHelp()
 std::vector<HelpEntry> const& DqnParameterHelp()
 {
     static std::vector<HelpEntry> const entries{
-        {"gamma", "Discount factor (gamma)",
+        {"gamma", "Horizon (gamma)",
             "Weight of future rewards. At 0.99, a reward 100 steps later counts for about a third; at 0.95, for almost "
             "nothing.",
             "0.95 to 0.999; less when an action is paid within a few steps.",
             "Too low: the agent ignores delayed outcomes. Too high: slower and less stable learning."},
-        {"rollout_steps", "Steps per update",
+        {"rollout_steps", "Data per update",
             "Environment steps collected and stored in the replay memory before each update.",
             "256 to 4096.",
             "Fewer steps with the same optimizer steps reuse each observation more often."},
-        {"environments", "Environments",
+        {"environments", "Parallel environments",
             "Copies of the environment stepped together, each with its own seed and episodes. They share the steps "
             "of an update equally.",
             "1 to 32.",
@@ -246,16 +246,16 @@ std::vector<HelpEntry> const& DqnParameterHelp()
 std::vector<HelpEntry> const& SacParameterHelp()
 {
     static std::vector<HelpEntry> const entries{
-        {"gamma", "Discount factor (gamma)",
+        {"gamma", "Horizon (gamma)",
             "Weight of future rewards. At 0.99, a reward 100 steps later counts for about a third; at 0.95, for almost "
             "nothing.",
             "0.99; 0.95 when an action is paid within a few steps.",
             "Too low: the agent ignores delayed outcomes. Too high: slower and less stable learning."},
-        {"rollout_steps", "Steps per update",
+        {"rollout_steps", "Data per update",
             "Environment steps collected and stored in the replay memory before each update.",
             "1 (learn after every step) to 1024.",
             "Fewer steps with the same optimizer steps reuse each observation more often."},
-        {"environments", "Environments",
+        {"environments", "Parallel environments",
             "Copies of the environment stepped together, each with its own seed and episodes. They share the steps "
             "of an update equally.",
             "1 to 16.",
@@ -375,7 +375,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
         {"entropy", "Entropy",
             "Width of the action distribution, summed over action components (SAC: measured on the actions it takes).",
             "Decreases slowly as the policy becomes confident.",
-            "Check legal actions and sampled actions before changing the entropy bonus."},
+            "Check legal actions and sampled actions before changing the exploration."},
         {"approx_kl", "Approximate KL",
             "How far an update moved the policy from the one that collected the data.",
             "Below about 0.02 per update.",
@@ -449,7 +449,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
         {"max_approx_kl", "Largest approximate KL",
             "Largest approximate KL of the minibatches of the update.",
             "Below the target KL.",
-            "Above it often: the update is too large for the data; lower the actor learning rate or epochs."},
+            "Above it often: the update is too large for the data; lower the learning rate or epochs."},
         {"max_sampled_kl", "Largest sampled KL",
             "Largest sampled KL, minus the mean log ratio, of the minibatches; it decides the skipped actor "
             "steps. Small negative values are estimation noise.",
@@ -464,7 +464,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "when one loss trains shared blocks).",
             "Follows the scale of the value targets; steadier with value normalization.",
             "Very large values with large returns: enable value normalization rather than lowering the rate."},
-        {"effective_actor_learning_rate", "Actor learning rate used",
+        {"effective_actor_learning_rate", "Learning rate used",
             "Learning rate the actor stepped with in this update, after the kl_adaptive schedule.",
             "Constant without a schedule; between its bounds with kl_adaptive.",
             "Pinned at the lower bound: the policy moves too fast even with tiny steps; check rewards and clip."},
@@ -472,7 +472,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "Learning rate the critic stepped with in this update; the actor's KL never changes it.",
             "The critic_learning_rate setting.",
             "Shown to check that only the actor rate adapts."},
-        {"effective_entropy_coefficient", "Entropy bonus used",
+        {"effective_entropy_coefficient", "Exploration used",
             "Entropy coefficient of this update, after the entropy schedule.",
             "The entropy_coefficient setting, decaying with a schedule.",
             "Reaching the final value before the policy is good: lengthen entropy_schedule_updates."},
@@ -524,7 +524,7 @@ std::vector<HelpEntry> const& PpoMetricHelp()
         {"actor_kl_skips", "Skipped actor steps",
             "Minibatches whose actor step was skipped because the sampled KL passed its limit.",
             "0 most of the time.",
-            "Frequent skips waste data: lower the actor learning rate or raise the target KL slightly."},
+            "Frequent skips waste data: lower the learning rate or raise the target KL slightly."},
     };
     return entries;
 }
@@ -536,7 +536,7 @@ std::vector<HelpEntry> const& RewardViewHelp()
             "Mean contribution of each channel to the reward per step, with its weight: what the agent optimizes.",
             "Compare channels on the same scale.", "A channel that dominates drives the behaviour."},
         {"episode_mean", "Per episode",
-            "Mean weighted sum of each channel per completed episode: its share of the episode return.",
+            "Mean weighted sum of each channel per completed episode: its share of the return per episode.",
             "Follow the return of one episode.", "Empty while no episode has ended in the window."},
         {"cumulative", "Cumulative",
             "Weighted sum of each channel since the start of the run.",

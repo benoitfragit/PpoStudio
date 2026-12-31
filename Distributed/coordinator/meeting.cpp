@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/meeting.cpp
+ * @file
  * @brief Codes, introductions and tickets.
  */
 #include "coordinator/meeting.hpp"

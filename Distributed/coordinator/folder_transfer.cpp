@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/folder_transfer.cpp
+ * @file
  * @brief The files of a folder in messages, and back.
  */
 #include "ppokit/distributed/folder_transfer.hpp"

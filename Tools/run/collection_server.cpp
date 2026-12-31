@@ -17,6 +17,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 
 namespace ppokit::tools {
@@ -86,6 +87,9 @@ public:
         : messages_(messages), folder_(std::filesystem::current_path()), opponents_(folder_ / "opponents"),
           player_(setup, threads, opponents_), campaigns_(setup, threads, folder_ / "episodes"), environments_(setup.environments)
     {
+        // Those of a former training: this one sends all that it plays against.
+        std::error_code ignored;
+        std::filesystem::remove_all(opponents_, ignored);
     }
 
     void Answer(Bytes const& message, std::atomic<bool> const& interrupted)

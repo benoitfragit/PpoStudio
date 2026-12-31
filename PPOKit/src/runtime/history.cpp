@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/history.cpp
+ * @file
  * @brief Snapshots of the policy along a run: staged folders committed by a rename, thinned
  *        to a bounded, log-like set, with an index that the folders can rebuild.
  */
@@ -323,6 +323,35 @@ bool Matches(HistoryIndex const& index, fs::file_time_type written, fs::path con
     return true;
 }
 
+/**
+ * @brief ScanHistory for the writer of the history, which reads only the policies that the former index does not tell.
+ * @details A policy with the size listed there and older than the index did not change since (Matches): its digest is taken
+ * from there. One of the same date is read, since a clock may count in steps of several milliseconds, and so is the one just
+ * committed, whatever its date. Nothing opens a policy on the word of the index: it says when a timeline is out of date.
+ * @param committed Update of the snapshot just committed, or nothing.
+ */
+HistoryIndex UpdatedIndex(fs::path const& checkpoints, HistorySettings const& settings, std::optional<std::uint64_t> committed)
+{
+    fs::path const file = HistoryFolder(checkpoints) / HistoryIndexFile;
+    std::error_code timeError;
+    fs::file_time_type const written = fs::last_write_time(file, timeError);
+    std::optional<HistoryIndex> const former = timeError ? std::nullopt : ParseIndex(file);
+    std::vector<HistorySnapshot> const listed = former ? former->snapshots : std::vector<HistorySnapshot>{};
+    HistoryIndex index{settings.every, settings.keep, {}};
+    for (std::uint64_t const update : SnapshotUpdates(checkpoints))
+    {
+        fs::path const policy = HistorySnapshotFolder(checkpoints, update) / HistoryPolicyFile;
+        auto const known = std::find_if(listed.begin(), listed.end(), [&](HistorySnapshot const& snapshot) {
+            std::error_code sizeError;
+            std::error_code dateError;
+            return snapshot.update == update && update != committed && fs::file_size(policy, sizeError) == snapshot.bytes
+                && !sizeError && fs::last_write_time(policy, dateError) < written && !dateError;
+        });
+        index.snapshots.push_back(known != listed.end() ? *known : Measure(checkpoints, update));
+    }
+    return index;
+}
+
 /** @brief The settings an existing index records, or the defaults. */
 HistorySettings RecordedSettings(fs::path const& checkpoints)
 {
@@ -453,7 +482,7 @@ HistoryIndex CommitSnapshot(fs::path const& checkpoints, std::uint64_t update, H
     {
         RecoverLeftovers(HistoryFolder(checkpoints), &PublishableSnapshot);
         Thin(checkpoints, std::max(settings.keep, MinimumHistoryKeep));
-        HistoryIndex const index = ScanHistory(checkpoints, settings);
+        HistoryIndex const index = UpdatedIndex(checkpoints, settings, update);
         WriteIndex(checkpoints, index);
         return index;
     }
@@ -481,7 +510,7 @@ std::size_t DropHistoryAfter(fs::path const& checkpoints, std::uint64_t update)
             ++removed;
         }
     }
-    WriteIndex(checkpoints, ScanHistory(checkpoints, RecordedSettings(checkpoints)));
+    WriteIndex(checkpoints, UpdatedIndex(checkpoints, RecordedSettings(checkpoints), std::nullopt));
     return removed;
 }
 

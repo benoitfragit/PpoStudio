@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/child_process.hpp
+ * @file
  * @brief A program started by this one, that never outlives it, and the pipes to it.
  * @details On Windows it runs in a job object closed with its owner, on Linux in its own process group with a parent-death
  * signal. That signal is sent when the thread that started the program ends: start it from a thread that lives as long

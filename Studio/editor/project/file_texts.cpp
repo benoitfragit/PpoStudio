@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file editor/project/file_texts.cpp
+ * @file
  * @brief What the files of a page hold on disk (ppokit/editor/file_texts.hpp).
  */
 #include "ppokit/editor/file_texts.hpp"
 
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -42,6 +43,15 @@ FileTexts JsonTextsOf(std::filesystem::path const& folder)
         }
     }
     return TextsOnDisk(files);
+}
+
+std::string FileStamp(std::filesystem::path const& file)
+{
+    std::error_code error;
+    auto const written = std::filesystem::last_write_time(file, error);
+    if (error) return "none";
+    std::uintmax_t const size = std::filesystem::file_size(file, error);
+    return std::to_string(written.time_since_epoch().count()) + " " + (error ? std::string("none") : std::to_string(size));
 }
 
 } // namespace ppokit::editor

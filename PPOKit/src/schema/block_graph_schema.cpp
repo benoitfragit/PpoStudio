@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/schema/block_graph_schema.cpp
+ * @file
  * @brief Parsing of `ppokit.graph/2` block graphs and construction of executable graphs.
  * @details Parsing runs in four passes per network: blocks and their parameters, edges
  * resolved to ports, a topological order, then shape inference. Shapes are inferred by

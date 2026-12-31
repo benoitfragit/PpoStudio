@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/studio_app.hpp
+ * @file
  * @brief The studio: the start screen, or the project the user opened; with a question
  *        before unsaved changes are lost (going back, or quitting).
  */
@@ -39,6 +39,8 @@ public:
     StudioApp(std::filesystem::path recentFile, std::vector<std::filesystem::path> programs, StudioFolders folders = {});
 
     void Draw();
+    /** @brief In place of Draw while the window is minimised: the run of the project goes on, and so does a close asked before. */
+    void Follow();
     /** @brief Where the window is on the desktop: the player of the demo opens over a part of it. */
     void SetDesktopPosition(ImVec2 position) noexcept { desktopPosition_ = position; }
 
@@ -64,6 +66,11 @@ public:
 
     /** @brief The window asks to close: true when it may (nothing unsaved), else a question is shown. */
     bool RequestQuit();
+    /**
+     * @brief Whether the close that was asked waits for a frame: the page takes the value being typed, then the question is asked.
+     *        A minimised window must come back for it.
+     */
+    bool QuitWaitsForWindow() const noexcept { return quitAfterField_ || pending_ == Pending::Quit; }
     /** @brief Whether the user confirmed quitting (after RequestQuit). */
     bool QuitConfirmed() const noexcept { return quitConfirmed_; }
 
@@ -93,6 +100,8 @@ private:
     std::optional<ImVec2> desktopPosition_;
     Pending pending_ = Pending::None;
     Pending stopping_ = Pending::None;
+    /** @brief The window asked to close while a field had the cursor: asked again once its page took the value. */
+    bool quitAfterField_ = false;
     bool quitConfirmed_ = false;
 };
 

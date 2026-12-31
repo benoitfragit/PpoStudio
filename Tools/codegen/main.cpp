@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file codegen/main.cpp
+ * @file
  * @brief Command-line generator of PPOKit headers.
  *
  *     ppokit-codegen layout   <task.json>              <output.hpp>

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/environment/python_game.hpp
+ * @file
  * @brief Games written in Python (tutorials/python-games.md on the website): the interpreter that runs them
  *        and the window that shows them.
  */

@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/input_shift_panel.cpp
- * @brief Implementation of the "Try another input" section (studio/input_shift_panel.hpp).
+ * @file
+ * @brief Implementation of the "Try another input" section (input_shift_panel.hpp).
  */
 #include "input_shift_panel.hpp"
 
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/number_text.hpp"
 
 #include <algorithm>
@@ -31,14 +32,6 @@ constexpr int RangeDigits = 3;
 std::string Exact(float value)
 {
     return editor::GeneralText(value, std::numeric_limits<float>::max_digits10);
-}
-
-/** @brief The path and the date of a file: another text when the file was written again. */
-std::string Stamp(fs::path const& file)
-{
-    std::error_code error;
-    auto const time = fs::last_write_time(file, error);
-    return file.u8string() + "|" + (error ? std::string("none") : std::to_string(time.time_since_epoch().count())) + "\n";
 }
 
 } // namespace
@@ -74,7 +67,7 @@ tools::ShiftInputs const* InputShiftPanel::Read(
     std::string stamp;
     for (fs::path const& file : {recording, policy, project.Task(), project.Network(), project.Training()})
     {
-        stamp += Stamp(file);
+        stamp += file.u8string() + "|" + editor::FileStamp(file) + "\n";
     }
     Reading& reading = readings_[recording];
     if (reading.stamp == stamp)
@@ -157,9 +150,7 @@ std::optional<InputShift> InputShiftPanel::Draw(schema::Project const& project, 
     ImGui::BeginDisabled(!usable);
     bool const clicked = AccentButton("Open in the viewer");
     ImGui::EndDisabled();
-    ImVec2 const from = ImGui::GetItemRectMin();
-    ImVec2 const to = ImGui::GetItemRectMax();
-    start_ = ImVec2(0.5F * (from.x + to.x), 0.5F * (from.y + to.y));
+    start_ = ItemCenter();
     if (usable)
     {
         MutedWrapped("The replay opens paused. Space plays and pauses, F8 and F7 change the input, R puts it back. The "

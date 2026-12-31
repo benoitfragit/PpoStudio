@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/studio_theme.cpp
+ * @file
  * @brief Studio fonts, colors and shared widgets.
  */
 #include "studio_theme.hpp"
@@ -170,8 +170,9 @@ void StyleImNodes()
     colors[ImNodesCol_NodeOutline] = IM_COL32(86, 102, 126, 90);
     colors[ImNodesCol_TitleBar] = IM_COL32(43, 55, 69, 255);
     colors[ImNodesCol_TitleBarHovered] = IM_COL32(55, 70, 86, 255);
+    // Dark enough for the light name and the muted kind written on it.
     colors[ImNodesCol_TitleBarSelected] = ImGui::ColorConvertFloat4ToU32(
-        ImVec4(PrimaryAccent.x * 0.7F, PrimaryAccent.y * 0.7F, PrimaryAccent.z * 0.7F, 1.F));
+        ImVec4(PrimaryAccent.x * 0.4F, PrimaryAccent.y * 0.4F, PrimaryAccent.z * 0.4F, 1.F));
     colors[ImNodesCol_Link] = ImGui::ColorConvertFloat4ToU32(
         ImVec4(PrimaryAccent.x, PrimaryAccent.y, PrimaryAccent.z, 0.75F));
     colors[ImNodesCol_LinkHovered] = ImGui::ColorConvertFloat4ToU32(PrimaryAccent);
@@ -327,22 +328,13 @@ void TitleText(char const* text, float scale)
     ImGui::PopFont();
 }
 
-void Heading(char const* title, char const* description)
-{
-    TitleText(title, HeadingScale);
-    if (description != nullptr && description[0] != '\0')
-    {
-        MutedWrapped(description);
-    }
-    ImGui::Spacing();
-}
-
 bool AccentButton(char const* label)
 {
+    // The full accent at rest, as Train: a darker one reads as a button that cannot be clicked.
     ImVec4 const accent = PrimaryAccent;
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(accent.x * 0.72F, accent.y * 0.72F, accent.z * 0.72F, 1.F));
+    ImGui::PushStyleColor(ImGuiCol_Button, accent);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(accent.x * 0.88F, accent.y * 0.88F, accent.z * 0.88F, 1.F));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(accent.x * 0.72F, accent.y * 0.72F, accent.z * 0.72F, 1.F));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.02F, 0.05F, 0.1F, 1.F));
     bool const pressed = ImGui::Button(label);
     ImGui::PopStyleColor(4);

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/sac_document_tests.cpp
+ * @file
  * @brief What the studio writes for SAC, read back by the parsers of ppokit-run: the "sac" section of
  *        training.json, "map": "tanh" of task.json and a critic "from": "action".
  * @details Returns 77 (skipped) while the parsers of this build do not know SAC.

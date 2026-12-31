@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file ppokit/component/sdk.hpp
+ * @file
  * @brief C++ SDK to write PPOKit components: a class in, the C ABI table out.
  * @details Header-only, C++17, no dependency. Write a class deriving from Component, with
  * a static Describe() giving its ports, capabilities and configuration, then list the
@@ -93,7 +93,10 @@ public:
     /** @brief Exposes parameters to PPOKit's optimizer; implies Differentiable(). */
     Manifest& Trainable() { trainable_ = differentiable_ = true; return *this; }
     Manifest& Stateful() { stateful_ = true; return *this; }
-    /** @brief Uses its seed for random draws; outputs then depend on the seed. */
+    /**
+     * @brief Uses its seed for random draws; outputs then depend on the seed, and on how many times a training calls the
+     *        component, which another version of PPOKit may change.
+     */
     Manifest& NonDeterministic() { deterministic_ = false; return *this; }
     Manifest& ThreadSafe() { threadSafe_ = true; return *this; }
     Manifest& Batch() { batch_ = true; return *this; }

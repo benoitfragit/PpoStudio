@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/ppo_schedules.hpp
+ * @file
  * @brief Optional schedules of a PPO run (training.json): the actor learning rate adapted to
  *        the measured KL, and a decreasing entropy coefficient. Shared by PPO and MAPPO.
  * @details Both are off by default ("constant"): the learners then use actor_learning_rate

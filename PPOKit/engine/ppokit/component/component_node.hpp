@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/component/component_node.hpp
+ * @file
  * @brief A DLL component as a block of a PPOKit graph.
  * @details The node exposes the float "in" ports of the manifest as graph ports; a bool
  * mask port is bound to the presence mask of the set it masks, so it is never wired by
@@ -87,6 +87,7 @@ public:
         output_.assign(rows * outputShape_.Size(), 0.F);
         cache_.assign(rows * rowCacheSize_, 0);
     }
+    std::size_t CacheSize() const noexcept override { return rowCacheSize_ / sizeof(float); }
 
     graph::Signal Forward(graph::Signal const* inputs, std::size_t rows) override
     {

@@ -19,12 +19,12 @@ constexpr double SmallGain = 0.05;
 /** @brief Standard errors a change between the two halves must exceed. */
 constexpr double ClearGain = 2.0;
 
-/** @brief First update of the uninterrupted stage and reward weights the run ends with. */
-std::uint64_t RegimeStart(runtime::RunLog const& log)
+/** @brief First update of the uninterrupted stage (rehearsals aside) and reward weights the run ends with. */
+std::uint64_t RegimeStart(runtime::RunLog const& log, std::optional<std::uint64_t> learnedSince)
 {
     auto row = log.updates.rbegin();
     for (auto next = row + 1; next != log.updates.rend(); row = next++)
-        if (next->stage != row->stage || next->update + 1 != row->update) break;
+        if ((learnedSince ? next->update < *learnedSince : next->stage != row->stage) || next->update + 1 != row->update) break;
     std::uint64_t start = row->update;
     for (auto const& change : log.weightChanges)
         if (change.fromUpdate <= log.updates.back().update) start = std::max(start, change.fromUpdate);
@@ -93,10 +93,10 @@ std::optional<std::string> Stalled(Campaigns const& campaigns, runtime::Evaluati
 }
 } // namespace
 
-std::optional<std::string> StalledGate(runtime::RunLog const& log)
+std::optional<std::string> StalledGate(runtime::RunLog const& log, std::optional<std::uint64_t> learnedSince)
 {
     if (log.updates.empty()) return {};
-    auto const start = RegimeStart(log);
+    auto const start = RegimeStart(log, learnedSince);
     auto const last = log.updates.back().update;
     std::map<std::string, Campaigns> suites;
     for (auto const& campaign : log.evaluations)

@@ -6,6 +6,7 @@
 #include "ppokit/editor/probe_series.hpp"
 #include "ppokit/editor/run_compare.hpp"
 
+#include "learned_stage.hpp"
 #include "learning_plateau.hpp"
 #include "sac_journal.hpp"
 
@@ -24,8 +25,6 @@ constexpr double UselessFit = .01;
 constexpr double NarrowedSpread = .5;
 /** @brief Fall of a continuous entropy, summed over the action dimensions, that counts as narrow. */
 constexpr double NarrowedNats = 1;
-/** @brief Share of the target KL under which an update hardly moves the policy. */
-constexpr double SmallKlShare = .05;
 
 std::optional<double> Sample(runtime::NamedValues const& values, std::string const& name)
 {
@@ -63,7 +62,8 @@ Window Returns(runtime::UpdateRecord const* first)
     return result;
 }
 
-bool Complete(runtime::RunLog const& log)
+/** @brief Whether the last updates can be compared. With rehearsals left out, WithoutRehearsals saw to the missing ones. */
+bool Complete(runtime::RunLog const& log, bool rehearsed)
 {
     if (log.updates.size() < Span) return false;
     auto const first = log.updates.end() - Span;
@@ -73,7 +73,7 @@ bool Complete(runtime::RunLog const& log)
         if (row.update <= previous) return false;
         previous = row.update;
     }
-    if (log.updates.back().update - first->update != Span - 1) return false;
+    if (!rehearsed && log.updates.back().update - first->update != Span - 1) return false;
     std::vector<double> weights;
     std::set<std::string> names;
     for (auto const& channel : log.header.channels)
@@ -164,15 +164,14 @@ struct Extremes final
     double recentMinimum = 0;
 };
 
-/** @brief Nothing when an update lacks a finite sample. */
-std::optional<Extremes> SinceStart(runtime::RunLog const& log, std::string const& name)
+/** @brief Nothing when an update lacks a finite sample. `recent` points to the last HealthWindow updates judged. */
+std::optional<Extremes> SinceStart(runtime::RunLog const& log, runtime::UpdateRecord const* recent, std::string const& name)
 {
     Extremes result;
-    auto const recent = log.updates.size() - HealthWindow;
     for (std::size_t i = 0; i < HealthWindow; ++i)
     {
         auto const old = Sample(log.updates[i].ppo, name);
-        auto const now = Sample(log.updates[recent + i].ppo, name);
+        auto const now = Sample(recent[i].ppo, name);
         if (!old || !now) return {};
         result.first += *old / HealthWindow;
         result.recent += *now / HealthWindow;
@@ -187,19 +186,18 @@ std::optional<Extremes> SinceStart(runtime::RunLog const& log, std::string const
  * @details The spread is read directly when it is journaled (teams). Otherwise only a
  * negative entropy proves continuous actions: an entropy of categories has a floor at zero.
  */
-std::string Narrowed(runtime::RunLog const& log)
+std::string Narrowed(runtime::RunLog const& log, runtime::UpdateRecord const* recent)
 {
     auto const change = [&](std::string const& what, Extremes const& values, std::string const& unit) {
-        auto const* recent = log.updates.data() + (log.updates.size() - HealthWindow);
         return what + " " + Show(values.first) + unit + " over updates " + std::to_string(log.updates.front().update)
             + "-" + std::to_string(log.updates[HealthWindow - 1].update) + ", " + Show(values.recent) + unit
-            + " over updates " + std::to_string(recent->update) + "-" + std::to_string(log.updates.back().update) + ".";
+            + " over updates " + std::to_string(recent->update) + "-" + std::to_string(recent[HealthWindow - 1].update) + ".";
     };
-    auto const spread = SinceStart(log, "action_std_mean");
+    auto const spread = SinceStart(log, recent, "action_std_mean");
     if (spread && spread->recentMinimum > 0)
         return spread->recentMaximum <= NarrowedSpread * spread->first
             ? change("Mean action deviation", *spread, "") : "";
-    auto const entropy = SinceStart(log, "entropy");
+    auto const entropy = SinceStart(log, recent, "entropy");
     if (!entropy) return {};
     bool const continuous = entropy->recentMaximum < 0 && entropy->first - entropy->recentMaximum >= NarrowedNats;
     bool const categories = entropy->first >= .1 && entropy->recentMinimum >= 0 && entropy->recentMaximum <= .01;
@@ -235,7 +233,7 @@ void PlateauLeads(runtime::RunLog const& log, runtime::UpdateRecord const* first
             + ". Test: vary only the critic rate, both up and down, in paired restarts, and check the scale of the "
               "returns. An unchanged score with a better fit weakens this lead.");
     // The entropy of SAC is held by its temperature: an entropy bonus is no setting of it.
-    if (auto const narrowed = IsSacJournal(log) ? std::string() : Narrowed(log); !narrowed.empty())
+    if (auto const narrowed = IsSacJournal(log) ? std::string() : Narrowed(log, first + TrendDistance); !narrowed.empty())
         findings.push_back("Narrow action distribution may limit exploration." + evidence + narrowed
             + " A run that succeeds narrows too. Test: restart from the same checkpoint with a higher entropy "
               "coefficient or minimum deviation, on paired seeds. No gain on held-out seeds weakens this lead.");
@@ -292,15 +290,18 @@ runtime::ProbeRecord const* RecentCriticProbe(runtime::RunLog const& log, std::v
 std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vector<HealthCard> const& cards,
     std::vector<LearningQuestion> const& questions)
 {
-    if (cards.empty() || !Complete(log)) return {};
-    auto const* first = log.updates.data() + (log.updates.size() - Span);
+    // With rehearsals, the updates of the stage being learned are the ones that compare.
+    auto const learned = WithoutRehearsals(log);
+    auto const& judged = learned ? learned->log : log;
+    if (cards.empty() || !Complete(judged, learned.has_value())) return {};
+    auto const* first = judged.updates.data() + (judged.updates.size() - Span);
     auto const* recent = first + TrendDistance;
     auto const before = Returns(first);
     auto const after = Returns(recent);
     if (!std::isfinite(before.mean) || !std::isfinite(after.mean)
         || !std::isfinite(before.pooled) || !std::isfinite(after.pooled)) return {};
     bool const falling = cards.front().trend == Trend::Down && before.pooled > after.pooled;
-    auto evidence = " Mean update return " + before.range + " = " + Show(before.mean)
+    auto evidence = " Mean update return " + (learned ? "at stage '" + first->stage + "' " : "") + before.range + " = " + Show(before.mean)
         + ", " + after.range + " = " + Show(after.mean) + ". ";
     std::size_t transitions = 0;
     std::size_t boundary = 0;
@@ -321,7 +322,8 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
     }
 
     // A flat return alone may be a finished run: only a suite that keeps failing makes it a plateau.
-    auto const stalled = cards.front().trend == Trend::Flat ? StalledGate(log) : std::nullopt;
+    auto const stalled = cards.front().trend != Trend::Flat ? std::nullopt
+        : StalledGate(log, learned ? std::optional(learned->since) : std::nullopt);
     if (stalled) evidence += *stalled + " ";
     std::vector<std::string> findings;
     if (falling || stalled)
@@ -358,14 +360,15 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
             minClip = i ? std::min(minClip, clip) : clip;
         }
         if (pace)
-            findings.push_back("Actor learning rate may be too high." + evidence + "Recent rate " + Show(rate)
+            findings.push_back("Learning rate may be too high." + evidence + "Recent rate " + Show(rate)
                 + ", minimum KL " + Show(minKl) + " (target " + Show(*target) + "), minimum clip fraction "
                 + Show(minClip) + ". Test: lower only the actor rate in paired restarts. Look for lower KL "
                   "and recovery on held-out seeds. Check advantage outliers if neither improves.");
     }
-    bool collapse = !IsSacJournal(log) && std::any_of(questions.begin(), questions.end(), [](auto const& q) {
+    // Rehearsals leave that question without an answer: what follows reads the updates of the stage alone.
+    bool collapse = !IsSacJournal(log) && (learned || std::any_of(questions.begin(), questions.end(), [](auto const& q) {
         return q.technical == "entropy" && q.health == Health::Watch;
-    });
+    }));
     // MAPPO journals zero for categorical-only policies. Differential entropy has no zero floor.
     for (std::size_t i = 0; collapse && i < Span; ++i)
         if (Sample(first[i].ppo, "action_std_mean").value_or(0) != 0) collapse = false;
@@ -381,7 +384,7 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
               "Test: compare sampled actions on fixed observations. Check legal actions and Gaussian spread. "
               "Diverse samples weaken this lead.");
     if (stalled) PlateauLeads(log, first, evidence, findings);
-    if (auto const rare = Sparse(log, stalled.has_value()); !rare.empty())
+    if (auto const rare = Sparse(judged, stalled.has_value()); !rare.empty())
         findings.push_back("Sparse reward may leave little feedback." + evidence
             + rare + "Test: replay a known success and a failure. Check raw events, weights and returned rewards. "
               "Frequent distinct feedback weakens this lead.");
@@ -390,28 +393,45 @@ std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vect
 
 namespace {
 
-/** @brief Why an absence of findings says nothing about this run, or empty when its last updates were screened. */
-std::string WhyNotJudged(runtime::RunLog const& log)
+/**
+ * @brief Why an absence of findings says nothing about this run, or empty when its last updates were screened.
+ * @param log The updates judged: without the rehearsals when `ofStage` (" of stage 'fast'") names the stage being learned.
+ */
+std::string WhyNotJudged(runtime::RunLog const& log, std::string const& ofStage)
 {
     std::string const span = std::to_string(Span);
     if (log.updates.size() < Span)
-        return "It needs " + span + " updates and this run has " + std::to_string(log.updates.size()) + ": train longer.";
+        return "It needs " + span + " updates" + ofStage + " and this run has " + std::to_string(log.updates.size()) + ": train longer.";
     auto const first = log.updates.end() - Span;
     if (std::any_of(first, log.updates.end(), [](auto const& row) { return row.rewards.episodes == 0; }))
-        return "No episode ended during some of its last " + span + " updates: train longer, or make the episodes "
+        return "No episode ended during some of the last " + span + " updates: train longer, or make the episodes "
                "shorter than an update.";
+    if (std::any_of(first, log.updates.end(), [](auto const& row) { return Sample(row.ppo, "learnable_rows") == 0.0; }))
+        return "No agent could act during some of the last " + span + " updates: train longer.";
     if (std::any_of(log.weightChanges.begin(), log.weightChanges.end(),
             [&](auto const& change) { return change.fromUpdate >= first->update; }))
         return "The reward weights changed during the last " + span + " updates: train longer with these weights.";
-    if (!Complete(log))
-        return "Some values of its last " + span + " updates are missing or not finite. Training may have diverged: read "
+    if (!Complete(log, !ofStage.empty()))
+        return "Some values of the last " + span + " updates are missing or not finite. Training may have diverged: read "
                "the health verdicts, then try a lower learning rate from an earlier checkpoint.";
     if (std::any_of(first, log.updates.end(), [&](auto const& row) { return row.stage != first->stage; }))
-        return "The curriculum stage changed during the last " + span + " updates: train longer on this stage.";
+        return "The curriculum stage changed during the last " + span + " updates: train longer.";
     return {};
 }
 
+/** @brief The stage being learned when rehearsals interrupt it, as the sentences name it: " of stage 'fast'". */
+std::string OfStage(std::optional<LearnedStage> const& learned)
+{
+    return learned ? " of stage '" + learned->log.updates.back().stage + "'" : std::string{};
+}
+
 } // namespace
+
+std::string WhyNotJudged(runtime::RunLog const& log)
+{
+    auto const learned = WithoutRehearsals(log);
+    return WhyNotJudged(learned ? learned->log : log, OfStage(learned));
+}
 
 std::vector<std::string> AssistantText(runtime::RunLog const& log, std::vector<std::string> const& findings,
     RunComparison const* reference, std::string const& xray)
@@ -426,7 +446,8 @@ std::vector<std::string> AssistantText(runtime::RunLog const& log, std::vector<s
     if (auto const reason = findings.empty() ? WhyNotJudged(log) : std::string{}; !reason.empty())
         lines.push_back("Cannot judge this run yet. " + reason);
     else if (findings.empty())
-        lines.push_back("No known problem pattern in the last " + std::to_string(Span) + " updates. This does not prove that "
+        lines.push_back("No known problem pattern in the last " + std::to_string(Span) + " updates" + OfStage(WithoutRehearsals(log))
+            + ". This does not prove that "
             "learning goes well: check the evaluation results.");
     else
         lines.emplace_back("Possible reasons why learning is not progressing. A pattern is not a proof: run the test "

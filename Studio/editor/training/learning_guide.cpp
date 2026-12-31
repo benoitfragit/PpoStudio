@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/learning_guide.cpp
+ * @file
  * @brief Texts of "How it learns" (PPO, MAPPO) and the time shares of a run.
  */
 #include "ppokit/editor/learning_guide.hpp"
@@ -34,23 +34,10 @@ std::string Whole(std::size_t value)
     return std::to_string(value);
 }
 
-/** @brief A setting of a journal start event, or nothing. */
-std::optional<double> SettingOf(runtime::NamedValues const& settings, char const* wanted)
-{
-    for (auto const& [name, value] : settings)
-    {
-        if (name == wanted)
-        {
-            return value;
-        }
-    }
-    return std::nullopt;
-}
-
 /** @brief A whole setting of a journal start event, or nothing when absent or not positive. */
 std::optional<std::size_t> WholeOf(runtime::NamedValues const& settings, char const* wanted)
 {
-    std::optional<double> const value = SettingOf(settings, wanted);
+    std::optional<double> const value = runtime::ValueOf(settings, wanted);
     if (!value || !std::isfinite(*value) || *value < 1.0)
     {
         return std::nullopt;
@@ -61,7 +48,7 @@ std::optional<std::size_t> WholeOf(runtime::NamedValues const& settings, char co
 /** @brief A value of the "timing" block of an update, or 0. */
 double TimingOf(runtime::UpdateRecord const& update, char const* wanted)
 {
-    std::optional<double> const value = SettingOf(update.timing, wanted);
+    std::optional<double> const value = runtime::ValueOf(update.timing, wanted);
     return value && std::isfinite(*value) && *value > 0.0 ? *value : 0.0;
 }
 
@@ -343,10 +330,10 @@ LearningNumbers NumbersOf(runtime::RunLog const& log)
     LearningNumbers numbers;
     numbers.epochs = WholeOf(settings, "epochs");
     numbers.minibatch = WholeOf(settings, "minibatch");
-    numbers.clip = SettingOf(settings, "clip");
-    numbers.gamma = SettingOf(settings, "gamma");
-    numbers.lambda = SettingOf(settings, "lambda");
-    numbers.targetKl = SettingOf(settings, "target_kl");
+    numbers.clip = runtime::ValueOf(settings, "clip");
+    numbers.gamma = runtime::ValueOf(settings, "gamma");
+    numbers.lambda = runtime::ValueOf(settings, "lambda");
+    numbers.targetKl = runtime::ValueOf(settings, "target_kl");
     return numbers;
 }
 
@@ -545,7 +532,7 @@ Series StepsPerSecondSeries(runtime::RunLog const& log)
     series.label = "Environment steps per second";
     for (runtime::UpdateRecord const& update : log.updates)
     {
-        std::optional<double> const value = SettingOf(update.timing, "environment_steps_per_second");
+        std::optional<double> const value = runtime::ValueOf(update.timing, "environment_steps_per_second");
         if (value && std::isfinite(*value))
         {
             series.updates.push_back(static_cast<double>(update.update));

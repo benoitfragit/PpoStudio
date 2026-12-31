@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/code_digest.hpp
+ * @file
  * @brief One digest of everything in a project that can act on this computer.
  */
 #pragma once

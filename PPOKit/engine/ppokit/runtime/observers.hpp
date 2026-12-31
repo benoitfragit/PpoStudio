@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/observers.hpp
+ * @file
  * @brief The observers of a graph (Visualiseur blocks), called after each environment step.
  * @details An observer only watches: it receives, for every agent of the step, the signals
  * graph.json wires to it (observation and world groups, actions, reward channels) and

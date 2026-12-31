@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/artifact_tests.cpp
+ * @file
  * @brief Versioned artifacts: header round trip, refusals that say what changed, an exact
  *        resume (the next update gives the same weights bit for bit), policy checkpoints,
  *        and damaged files that leave the learner untouched.

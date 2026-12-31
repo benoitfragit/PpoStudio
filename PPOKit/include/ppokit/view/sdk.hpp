@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file ppokit/view/sdk.hpp
+ * @file
  * @brief C++ SDK of a Visualiseur DLL: the observer that sends frames, and the views that
  *        draw them in ppokit-viewer.
  * @details The observer half is a component (ppokit/component/sdk.hpp) declared Observer();
@@ -59,7 +59,7 @@
 namespace ppokit::view {
 
 /**
- * @brief Sends the inputs of an observer as frames, to "host" (default 127.0.0.1) on
+ * @brief Sends the inputs of an observer as frames to this computer (127.0.0.1), on
  *        "port", at most "rate" frames per second. Nothing is allocated per step.
  */
 class FrameSender final
@@ -182,6 +182,13 @@ void* CreateView(char const* config, char* error, std::size_t errorSize) noexcep
         if (error != nullptr && errorSize > 0)
         {
             std::snprintf(error, errorSize, "%s", failure.what());
+        }
+    }
+    catch (...)
+    {
+        if (error != nullptr && errorSize > 0)
+        {
+            std::snprintf(error, errorSize, "%s", "unknown exception");
         }
     }
     return nullptr;

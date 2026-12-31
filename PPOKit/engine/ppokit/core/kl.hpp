@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/kl.hpp
+ * @file
  * @brief KL estimates of a PPO minibatch and the guard that skips an actor step.
  * @details Two estimates of KL(old || new) per sample, from the log ratio
  * log r = log pi_new(a|s) - log pi_old(a|s):

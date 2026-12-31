@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/heads/gaussian.hpp
+ * @file
  * @brief Diagonal Gaussian action head: log-density, entropy and gradients, axis by axis.
  * @details A continuous action is sampled per axis from N(mean, exp(logStd)^2).
  * PPO needs, for every axis taking part in the action:

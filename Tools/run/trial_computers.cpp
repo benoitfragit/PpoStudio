@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "trial_computers.hpp"
 
+#include "program_silence.hpp"
 #include "project_copy.hpp"
 #include "trial_messages.hpp"
 
@@ -33,7 +34,7 @@ class RemoteTrials final
 public:
     RemoteTrials(std::string computer, std::size_t threads, distributed::RemoteProgram& program, KnownFiles const& known,
         std::vector<TrialJob> const& jobs, TrialBoard& board)
-        : computer_(std::move(computer)), threads_(threads), program_(program), known_(known), jobs_(jobs), board_(board)
+        : computer_(std::move(computer)), threads_(threads), program_(program), heard_(program, AllowedSilence()), known_(known), jobs_(jobs), board_(board)
     {
     }
     /** @brief What was not finished is given back. */
@@ -60,7 +61,7 @@ public:
                 Start(*trial);
             }
             if (running_.empty()) return;
-            if (std::optional<Bytes> const message = program_.Receive(AskEvery)) Hear(ReadTrialMessage(*message));
+            if (std::optional<Bytes> const message = heard_.Receive(AskEvery)) Hear(ReadTrialMessage(*message));
         }
     }
 
@@ -83,6 +84,7 @@ private:
 
     void Hear(TrialMessage const& message)
     {
+        if (message.kind == TrialMessageKind::Working) return;
         auto const entry = running_.find(message.trial);
         if (entry == running_.end()) throw std::runtime_error("it answered a trial that it was not asked.");
         TrialJob const& job = jobs_[static_cast<std::size_t>(message.trial)];
@@ -125,6 +127,8 @@ private:
     std::string computer_;
     std::size_t threads_;
     distributed::RemoteProgram& program_;
+    /** @brief A program that hangs is lost: its trials start again elsewhere. */
+    ProgramSilence heard_;
     KnownFiles const& known_;
     std::vector<TrialJob> const& jobs_;
     TrialBoard& board_;
@@ -154,7 +158,7 @@ void TrialComputers::Work(std::size_t computer, std::vector<TrialJob> const& job
     catch (std::exception const& error)
     {
         helper.computer.reset();
-        board.Say(name + " carries out no other trial; what it had not finished starts again elsewhere. " + error.what());
+        board.Say(name + " carries out no other trial: " + ReasonOf(name, error.what()) + " What it had not finished starts again elsewhere.");
     }
 }
 

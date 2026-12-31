@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/blocks_extra.hpp
+ * @file
  * @brief Blocks added after the first version of the graph engine: layer normalization,
  *        embedding of category numbers, pooling over a grid, a recurrent memory (LSTM) and
  *        self-attention between the entities of a set.

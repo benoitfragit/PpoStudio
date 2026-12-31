@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file new/project_build.cpp
+ * @file
  * @brief The lines that build a project made by ppokit-new (ppokit/tools/project_build.hpp).
  */
 #include "ppokit/tools/project_build.hpp"

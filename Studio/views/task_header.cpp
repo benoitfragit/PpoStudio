@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file task_header.cpp
+ * @file
  * @brief The environment check never changes the state of the Train button.
  */
 #include "task_header.hpp"
@@ -36,14 +36,16 @@ void DrawReport(editor::EnvironmentReport const& report)
 
 } // namespace
 
-TaskAction DrawTaskHeader(bool runner, bool checking, std::optional<editor::EnvironmentReport> const& report)
+TaskAction DrawTaskHeader(bool runner, bool checking, std::optional<editor::EnvironmentReport> const& report,
+    char const* refusal)
 {
     constexpr char Purpose[] = "What the agent sees, controls and is rewarded for, as the environment defines it.";
     bool const compact = ImGui::GetContentRegionAvail().x < 18.F * ImGui::GetFontSize();
     ViewAction const Open{compact ? "Open JSON" : "Open task.json",
         "Open the file in your text editor. Rebuild the environment library after a change."};
     ViewAction const check = checking ? ViewAction{"Stop", "Stop checking the environment."}
-        : ViewAction{compact ? "Check game" : "Check environment", "Play a few games with random actions using the saved settings. Nothing is saved."};
+        : ViewAction{compact ? "Check game" : "Check environment",
+              refusal ? refusal : "Play a few games with random actions using the saved settings. Nothing is saved.", !refusal};
     // Keep Open task.json on the right when the check button shrinks to Stop.
     auto const clicked = runner ? ViewHeader("Task", Purpose, {check, Open}) : ViewHeader("Task", Purpose, {Open});
     if (runner && checking) MutedWrapped("Checking environment...");

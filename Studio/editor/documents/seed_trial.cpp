@@ -113,11 +113,6 @@ std::size_t CountOf(Json const& summary, char const* settings, char const* key)
     return 0;
 }
 
-std::string Seeds(std::size_t count)
-{
-    return std::to_string(count) + (count == 1 ? " seed" : " seeds");
-}
-
 /** @brief Whether both values failed in every training, or never passed the suite: equal, and nothing learned. */
 bool NothingToCompare(SeedTrialResult const& result)
 {
@@ -247,7 +242,7 @@ SeedTrialText Verdict(SeedTrialResult const& result, std::string const& name)
         : result.inUse                            ? "Your settings now use " + tried + ". "
                                                   : "";
     std::string detail = outdated + "Better on " + std::to_string(result.better) + ", worse on " + std::to_string(result.worse)
-        + ", equal on " + std::to_string(result.equal) + " of " + Seeds(trial.seeds) + " (";
+        + ", equal on " + std::to_string(result.equal) + " of " + CountText(trial.seeds, "seed") + " (";
     detail += trial.speed ? "first update at which '" + trial.suite + "' passes, within " + std::to_string(trial.updates) + " updates"
                           : result.metric + " on '" + trial.suite + "' after " + std::to_string(trial.updates) + " updates";
     if (result.medianDifference) detail += ", median difference " + GeneralText(*result.medianDifference, ShownDigits);
@@ -300,7 +295,7 @@ std::string SeedTrialProblem(SeedTrial const& trial)
         return "This suite runs every " + std::to_string(trial.suiteInterval)
             + " updates during training: give each training at least as many.";
     if (std::size_t const fewest = FewestSeedsToConclude(1); trial.seeds < fewest)
-        return "Fewer than " + Seeds(fewest) + " cannot tell a difference from luck.";
+        return "Fewer than " + CountText(fewest, "seed") + " cannot tell a difference from luck.";
     return {};
 }
 

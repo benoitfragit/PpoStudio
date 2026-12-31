@@ -32,7 +32,7 @@ class Computers(LoopbackComputers):
     """Two workers, added on this one."""
 
     def __init__(self, folder):
-        super().__init__(runner, worker, folder, threads=2, names=("PC-Salon", "PC-Bureau"))
+        super().__init__("shared_work " + (part or "eval"), runner, worker, folder, threads=2, names=("PC-Salon", "PC-Bureau"))
 
     def run(self, *arguments, expected_exit=0):
         result = subprocess.run([runner, *arguments], env=self.environment, capture_output=True, encoding="utf-8", errors="replace")
@@ -90,8 +90,15 @@ def evaluations(shared, folder):
 
     shared.run("eval", "--project", project, "--suite", "together")
     expected_together = (checkpoints / "evaluation_together.json").read_bytes()
-    report, _ = evaluate("--suite", "together", report="evaluation_together.json", shared_with=both, alone=True)
+    report, text = evaluate("--suite", "together", report="evaluation_together.json", alone=True)
     check(report == expected_together, "a suite of one environment stays here")
+    check(not any(name in text for name in both), "nobody is looked for when no suite can be shared:\n" + text)
+    # Its three seeds are not all won by a policy that hardly learned.
+    (project / "eval/qualification.json").unlink()
+    text = shared.run("eval", "--project", project, "--computers")
+    check((checkpoints / "evaluation_many.json").read_bytes() == expected and (checkpoints / "evaluation_together.json").read_bytes() == expected_together,
+          "every suite, shared or not, gives the report of one computer")
+    check(all(text.count(name + " helps with 2 threads.") == 1 for name in both), "the suites that can be shared are, by the same computers:\n" + text)
 
     # A computer that goes away in the middle: its seeds are played by the others.
     write_suite(project, "long", 60000)
@@ -108,6 +115,7 @@ def evaluations(shared, folder):
     text = "".join(lines)
     check(process.wait() == 0, text)
     check("PC-Bureau plays no more of this evaluation" in text, "the test killed it too late:\n" + text)
+    check("PC-Bureau: " not in text, "a sentence names it twice:\n" + text)
     check((checkpoints / "evaluation_long.json").read_bytes() == expected_long, "a lost computer changed the report")
 
     report, text = evaluate(*many, report="evaluation_many.json", shared_with=both[:1])
@@ -154,6 +162,48 @@ def copy_example(folder, name):
     return project
 
 
+def programs(home):
+    """The processes of serve-trial whose files are in `home`."""
+    found = []
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            command = (process / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"serve-trial" in command and any(str(home).encode() in word for word in command):
+            found.append(int(process.name))
+    return found
+
+
+def a_program_that_hangs(shared, folder, project):
+    """Its computer answers and it says nothing: its trials start again elsewhere. One that only takes long is left alone."""
+    for name in ("alone", "hangs"):
+        (folder / (name + ".json")).write_text(json.dumps({"schema": "ppokit.sweep/1", "updates": 1500, "seeds": [1, 2, 3, 4, 5], "suite": "many",
+                                                           "rank_by": "win.rate", "settings": [{"name": "current"}]}))
+    shared.run("sweep", "--project", project, "--spec", folder / "alone.json", "--parallel", "4")
+    log = folder / "hangs.log"
+    with open(log, "w", encoding="utf-8") as output:
+        sweep = subprocess.Popen([runner, "sweep", "--project", project, "--spec", folder / "hangs.json", "--computers"],
+                                 env=dict(shared.environment, PPOKIT_COMPUTERS_SILENCE="3"), stdout=output, stderr=subprocess.STDOUT)
+    try:
+        await_that(lambda: "on PC-Salon" in log.read_text(encoding="utf-8"), "PC-Salon has a trial")
+        # Its computer says so a little before the program is there.
+        for program in await_that(lambda: programs(folder / "PC-Salon"), "the program of PC-Salon runs"):
+            os.kill(program, signal.SIGSTOP)
+        code = sweep.wait(timeout=90)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("the sweep waits for a program that hangs:\n" + log.read_text(encoding="utf-8")) from None
+    finally:
+        sweep.kill()
+        sweep.wait()
+    text = log.read_text(encoding="utf-8")
+    check(code == 0 and "PC-Salon carries out no other trial" in text and "it has said nothing for 3 s" in text, text)
+    check("PC-Bureau carries out no other trial" not in text and "on PC-Bureau" in text, "a trial longer than that is no silence:\n" + text)
+    expected, given = results(folder / "alone.sweep"), results(folder / "hangs.sweep")
+    check(expected == given and len(given) == 5, "the trials given back give the same results")
+    await_that(lambda: not programs(folder / "PC-Salon"), "a program that hangs is ended")
+
+
 def trials(shared, folder):
     here, elsewhere = copy_example(folder, "here"), copy_example(folder, "elsewhere")
     spec = {"schema": "ppokit.sweep/1", "updates": 6, "seeds": [1, 2, 3], "suite": "many", "rank_by": "win.rate",
@@ -189,6 +239,7 @@ def trials(shared, folder):
         stopped.send_signal(signal.SIGINT)
         check(stopped.wait(timeout=30) == -signal.SIGINT, "Ctrl+C ends a sweep")
         check(not list((folder / "temporary").iterdir()), "a sweep that was stopped leaves its copy of the project")
+        a_program_that_hangs(shared, folder, here)
 
     search = ("--budget-updates", "9", "--seeds", "2", "--suite", "many", "--rank-by", "win.rate")
     tune = subprocess.Popen([runner, "tune", "--project", here, *search, "--parallel", "2"], env=shared.environment,
@@ -204,6 +255,7 @@ def trials(shared, folder):
     # 1: the search ended, and no candidate did better than the current settings.
     check(process.wait() in (0, 1) and process.returncode == tune.wait(), text)
     check("PC-Bureau carries out no other trial" in text and "on PC-Salon" in text, text)
+    check("PC-Bureau: " not in text, "a sentence names it twice:\n" + text)
     rungs = [index for index, line in enumerate(lines) if line.lower().startswith("rung ")]
     check(len(rungs) > 1 and any("on PC-Salon" in line for line in lines[rungs[1]:]), "a trial goes on elsewhere from its folder:\n" + text)
     summaries = [without_times(json.loads((project / "checkpoints/tune/summary.json").read_text())) for project in (here, elsewhere)]

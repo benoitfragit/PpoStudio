@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/program_messages.hpp
+ * @file
  * @brief The other end of a RemoteProgram: how a program started by ppokit-worker talks to the main one.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/reach_campaign.hpp
+ * @file
  * @brief What the tests of campaigns play: the reach game, small suites and scripted policies.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/tools/scaffold.cpp
+ * @file
  * @brief The projects ppokit-new and the studio's "New project" write: small tasks that
  *        already train, with every file of a project.
  * @details The default template "reach" (a point that moves to a target) is written from
@@ -753,7 +753,7 @@ std::string ProjectTemplate::TrainCommand(std::string const& project, bool curri
     std::string command = "ppokit-run train --project .";
     if (curriculum)
     {
-        // No --updates: ppokit-run ignores it with --until-curriculum.
+        // No --updates: the last stage ends the training, not a number of updates.
         command += " --until-curriculum";
     }
     else

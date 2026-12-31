@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/graph_learner.hpp
+ * @file
  * @brief PPO learner on PPOKit block graphs: Gaussian, Bernoulli and categorical heads, any block wiring.
  * @details Same interface and same update as the rl_tools GaussianMlpLearner (Decide, Mean,
  * Value, Update, LogStd), so the collector, the evaluator and the examples use either one.

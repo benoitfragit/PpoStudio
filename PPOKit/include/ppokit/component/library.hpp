@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/component/library.hpp
+ * @file
  * @brief Loading component DLLs: their manifests, configurations and instances.
  * @details A Library is a loaded DLL with the components it lists. Libraries are shared:
  * opening the same file twice gives the same Library, which stays loaded while a graph

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/computers_check.hpp
+ * @file
  * @brief `ppokit-run computers check`: tries the other computers with a project, and writes one report a person can read or send.
  * @details It does what a user does, with the commands a user types, on throw-away copies of the project: the same evaluation and
  * the same training alone then with the others, compared byte for byte; the bench; a computer that is unplugged in the middle.

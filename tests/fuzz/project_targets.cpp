@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/project_targets.cpp
+ * @file
  * @brief The files a project is made of, which a person writes by hand.
  */
 #include "fuzz_target.hpp"

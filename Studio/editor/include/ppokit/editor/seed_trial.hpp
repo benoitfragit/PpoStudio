@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/seed_trial.hpp
+ * @file
  * @brief "Try one change on several seeds": one setting of training.json at its current value
  *        and at another one, trained on the same seeds by `ppokit-run sweep`, and its verdict.
  * @details Everything here is pure and has no GUI. A trial is an ordinary sweep whose

@@ -19,6 +19,16 @@ using runtime::RunLog;
 using Samples = std::map<std::uint64_t, double>;
 using TaskMetrics = std::map<std::pair<std::string, std::string>, Samples>;
 constexpr double Missing = std::numeric_limits<double>::quiet_NaN();
+/** @brief The training statistics compared. Not every algorithm has them all: DQN has no entropy, SAC no KL. */
+constexpr char const* Statistics[] = {"entropy", "approx_kl", "explained_variance"};
+
+/** @brief Whether the algorithm of this run writes `statistic` in its journal. */
+bool Writes(RunLog const& log, std::string const& statistic)
+{
+    return std::any_of(log.updates.begin(), log.updates.end(), [&statistic](auto const& row) {
+        return std::any_of(row.ppo.begin(), row.ppo.end(), [&statistic](auto const& sample) { return sample.first == statistic; });
+    });
+}
 
 TaskMetrics Evaluations(RunLog const& log, std::string const& suite)
 {
@@ -108,12 +118,12 @@ std::string Window(RunLog const& log, std::vector<double>& weights, double& mean
         std::set<std::string> seen;
         for (auto const& [name, value] : it->ppo)
         {
-            if (!seen.insert(name).second) return "duplicate PPO sample";
+            if (!seen.insert(name).second) return "duplicate training sample";
             if (!std::isfinite(value) || ((name == "learnable_rows" || name == "critic_rows") && value <= 0))
-                return "non-finite or inactive PPO sample";
+                return "non-finite or inactive training sample";
         }
-        for (auto name : {"entropy", "approx_kl", "explained_variance"})
-            if (!seen.count(name)) return "missing PPO sample";
+        for (auto name : Statistics)
+            if (!seen.count(name) && Writes(log, name)) return "missing training sample";
         for (auto const& channel : rewards.channels)
             if (channel.nonFinite || !std::isfinite(channel.stepMean) || !std::isfinite(channel.episodeMean)
                 || !std::isfinite(channel.weightedStepMean)) return "non-finite reward";
@@ -147,6 +157,8 @@ std::string CompareWindow(RunLog const& a, RunLog const& b, std::vector<std::str
     if (a.header.channels.size() != b.header.channels.size()) return "different reward channels";
     for (std::size_t i = 0; i < a.header.channels.size(); ++i)
         if (a.header.channels[i].name != b.header.channels[i].name) return "different reward channels";
+    for (auto name : Statistics)
+        if (Writes(a, name) != Writes(b, name)) return "different algorithms";
     std::vector<double> wa, wb;
     double ma = 0, mb = 0;
     if (auto reason = Window(a, wa, ma); !reason.empty()) return "A: " + reason;
@@ -199,8 +211,8 @@ RunComparison CompareRuns(RunLog const& a, RunLog const& b, std::filesystem::pat
     else
     {
         result.curves.push_back({ReturnSeries(a), ReturnSeries(b)});
-        for (auto name : {"entropy", "approx_kl", "explained_variance"})
-            result.curves.push_back({MetricSeries(a, name), MetricSeries(b, name)});
+        for (auto name : Statistics)
+            if (Writes(a, name) || Writes(b, name)) result.curves.push_back({MetricSeries(a, name), MetricSeries(b, name)});
         auto const other = Evaluations(b, suite);
         for (auto const& [key, samples] : Evaluations(a, suite))
         {

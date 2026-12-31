@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/collection/message.hpp
+ * @file
  * @brief The two messages between a learner and the collectors of its rollout: what both begin and end with.
  * @details A *snapshot* goes from the learner to a collector: the actor, what it reads its observations
  * through, and for each environment its generator, its memory and its episode. A *segment* comes

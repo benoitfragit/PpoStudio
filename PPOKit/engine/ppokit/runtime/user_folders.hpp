@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/user_folders.hpp
+ * @file
  * @brief Where PPOStudio keeps what belongs to its user and to no project.
  */
 #pragma once

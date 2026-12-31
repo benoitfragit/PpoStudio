@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/demonstrations/demonstrations.cpp
+ * @file
  * @brief Reading, checking and writing the demonstrations of a project.
  */
 #include "ppokit/demonstrations/demonstrations.hpp"

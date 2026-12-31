@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/observation_normalizer.hpp
+ * @file
  * @brief Optional normalization of the observation the networks read (task.json "normalize").
  * @details A task may ask, per observation group, for its values to be centered and scaled
  * before they enter the actor and the critic:

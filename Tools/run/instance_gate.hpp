@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/instance_gate.hpp
+ * @file
  * @brief Lets one thread create or destroy an environment while the others wait between two steps.
  * @details An environment library only promises that its environments may be stepped together:
  * they are created and destroyed one at a time, while no other one is called

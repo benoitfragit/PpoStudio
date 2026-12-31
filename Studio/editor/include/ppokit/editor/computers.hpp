@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/computers.hpp
+ * @file
  * @brief The other computers as ppokit-run describes them, and what the studio says of them (no GUI, no network).
  * @details The formats are those of docs/reference/computers.md: the lines of `computers watch --json`, the answer of
  * `computers estimate --json` and checkpoints/computers.json. A key that is missing takes its default and one that is

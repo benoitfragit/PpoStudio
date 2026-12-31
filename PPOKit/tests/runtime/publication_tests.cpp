@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file tests/publication_tests.cpp
+/** @file
  * @brief Replay each observable stop point of a two-artifact checkpoint publication.
  */
 #include "ppokit/runtime/publication.hpp"
@@ -270,16 +270,21 @@ int main()
                     && state->rewardWeights == std::vector<double>({-2.0, 0.0}), "replay lost generation context");
         }
 
-        Save(project, 1);
-        fs::copy(matching, root / ".publication-ready", fs::copy_options::recursive);
-        std::ofstream(root / ".publication-ready" / "policy", std::ios::binary | std::ios::trunc) << "damaged";
-        RequireRefusal([&] { runtime::RecoverPublication(project); });
-        Require(ReadText(project.LatestCheckpoint()) == "training 1"
-                && ReadText(project.TrainingPolicy()) == "policy 1",
-            "a damaged prepared generation modified the valid generation");
-        fs::remove_all(root / ".publication-ready");
-        Require(runtime::VerifyPublication(project)->update == 1,
-            "the valid generation was lost after refusing damaged staging");
+        for (char const* damaged : {"training", "policy"})
+        {
+            Save(project, 1);
+            fs::copy(matching, root / ".publication-ready", fs::copy_options::recursive);
+            std::ofstream(root / ".publication-ready" / damaged, std::ios::binary | std::ios::trunc) << "damaged";
+            RequireRefusal([&] { runtime::RecoverPublication(project); });
+            // The next save finishes a former one first: it checks it as well.
+            RequireRefusal([&] { Save(project, 3); });
+            Require(ReadText(project.LatestCheckpoint()) == "training 1"
+                    && ReadText(project.TrainingPolicy()) == "policy 1",
+                "a damaged prepared generation modified the valid generation");
+            fs::remove_all(root / ".publication-ready");
+            Require(runtime::VerifyPublication(project)->update == 1,
+                "the valid generation was lost after refusing damaged staging");
+        }
 
         ConcurrentPublishers(project);
         ArchivedRunIsPutBack(project.root);

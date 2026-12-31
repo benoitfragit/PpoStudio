@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection.cpp
+ * @file
  * @brief One rollout, step after step, without its learner; and the threads that share the environments of this program.
  */
 #include "collection.hpp"
@@ -147,7 +147,8 @@ void RequireSound(CollectionLog const& log, EnvironmentSpan span, LogShape const
             "an impossible number of matches");
 }
 
-RangeCollector::RangeCollector(RunSetup const& setup, CollectionStart const& start, std::filesystem::path const& opponents)
+RangeCollector::RangeCollector(
+    RunSetup const& setup, CollectionStart const& start, std::filesystem::path const& opponents, SparePolicies& spare)
     : span_(start.span), shape_(ShapeOf(setup)), environments_(setup, start.seed, start.span.count, 1, false, start.span.first),
       collector_(setup.network, setup.project.root, start.span.count),
       nobody_(setup.task, {}, setup.environment->Info().agentCapacity, setup.settings.seed), observations_(start.span.count),
@@ -164,7 +165,8 @@ RangeCollector::RangeCollector(RunSetup const& setup, CollectionStart const& sta
         weights_ = std::move(weights);
     }
     if (start.matches)
-        opponents_.emplace(*setup.environment, setup.network, setup.project.root, *start.matches, span_.first, start.matchDraws, opponents);
+        opponents_.emplace(
+            *setup.environment, setup.network, setup.project.root, *start.matches, span_.first, start.matchDraws, opponents, spare);
 }
 
 void RangeCollector::ApplyStage(StageToPlay const& stage)
@@ -341,8 +343,9 @@ LocalPlayer::LocalPlayer(RunSetup const& setup, std::size_t threads, std::filesy
 CollectionState LocalPlayer::Prepare(CollectionStart const& start)
 {
     collectors_.clear();
+    if (start.matches) spare_.Bound(SparePoliciesWithin(SpareMemory, setup_.graphs));
     for (EnvironmentSpan const span : SpansOf(start.span, threads_))
-        collectors_.push_back(std::make_unique<RangeCollector>(setup_, start.Of(span), opponents_));
+        collectors_.push_back(std::make_unique<RangeCollector>(setup_, start.Of(span), opponents_, spare_));
     return State();
 }
 

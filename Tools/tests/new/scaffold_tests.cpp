@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/scaffold_tests.cpp
+ * @file
  * @brief The templates of ppokit-new (tools::WriteNewProject): the list, the default one
  *        that writes what it always wrote, and for each template a project whose files load
  *        (project.json, task.json, network.json, training.json, the evaluation suites) and
@@ -465,6 +465,8 @@ void TemplateWritesAProject(fs::path const& root, tools::ProjectTemplate const& 
             what + ": network.json names the Visualiseur the project builds");
         Check(Has(FilesOf(folder).at("eval/validation.json"), "\"" + known.ValidationSuite(name) + "\""),
             what + ": the validation suite is named after the project");
+        Check(Has(FilesOf(folder).at("environment.cpp"), "static constexpr bool ParallelInstances = true;"),
+            what + ": its games, which share nothing, may run on several threads");
     }
     if (known.hasCurriculum)
     {

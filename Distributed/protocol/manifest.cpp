@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protocol/manifest.cpp
+ * @file
  * @brief Which files another computer may write here.
  */
 #include "protocol/manifest.hpp"

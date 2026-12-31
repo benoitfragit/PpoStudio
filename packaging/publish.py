@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Gives the sixteen packages of a version to the website: python3 packaging/publish.py DIR [--check]
+"""Gives the sixteen packages of a version to the website: python3 packaging/publish.py DIR [--check [--release-only]]
 
 1. checks that DIR holds the sixteen archives, that each is the file of its catalog entry, and that the audit passed;
 2. creates the release v<version> of ppostudio-production with them (a draft until every file is there);
@@ -9,7 +9,8 @@
    and no older one.
 
 It needs the GitHub CLI, with GH_TOKEN allowed to write the contents of ppostudio-production. After a failure, "Re-run
-failed jobs" finishes the work with the same archives: a published release is never changed. --check stops after 1.
+failed jobs" finishes the work with the same archives: a published release is never changed. --check stops after 1. With
+--release-only, it asks for the eight Release archives, all that a pull request builds: they are never published.
 """
 
 import argparse
@@ -34,10 +35,10 @@ def gh(*arguments, given=None, may_fail=False):
     return done.stdout if done.returncode == 0 else None
 
 
-def packages_in(folder, version):
+def packages_in(folder, version, configs):
     """The catalog entries, in the order the site shows them."""
     entries = []
-    for product, system, arch, config in itertools.product(("runtime", "sdk"), ("windows", "linux"), ("x64", "x86"), ("release", "debug")):
+    for product, system, arch, config in itertools.product(("runtime", "sdk"), ("windows", "linux"), ("x64", "x86"), configs):
         extension = "zip" if system == "windows" else "tar.gz"
         file = folder / f"ppostudio-{product}-{version}-{system}-{arch}-{config}.{extension}"
         if not file.is_file():
@@ -129,9 +130,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=pathlib.Path)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--release-only", action="store_true")
     arguments = parser.parse_args()
+    if arguments.release_only and not arguments.check:
+        parser.error("--release-only goes with --check: only the sixteen packages are published")
     version = version_of_the_sources()
-    entries = packages_in(arguments.folder, version)
+    entries = packages_in(arguments.folder, version, ("release",) if arguments.release_only else ("release", "debug"))
     quality = audit_in(arguments.folder, version)
     print(f"the {len(entries)} packages of {version} are complete, and passed the audit")
     if not arguments.check:

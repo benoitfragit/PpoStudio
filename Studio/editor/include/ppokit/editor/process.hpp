@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/process.hpp
+ * @file
  * @brief A program started by the studio (training, evaluation, inference), with its
  *        console output collected line by line while it runs.
  * @details The output (stdout and stderr together) is read by a background thread into a

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file control.hpp
+/** @file
  * @brief Session-scoped UDP control for a supervised process. Only IPv4 loopback peers are accepted.
  */
 #pragma once
@@ -67,6 +67,12 @@ class Supervisor final
     /** @brief Private CLI endpoint. Keep this session capability out of console and journal output. */
     std::string Endpoint() const;
     void Tick();
+    /**
+     * @brief Gives the signs of life from a thread, until the supervisor is destroyed.
+     * @details For a program with a window: minimised, held by its title bar or behind a file dialog, it
+     *          calls no Tick, and a run that hears nothing for three seconds ends its pause by itself.
+     */
+    void KeepAlive();
     /** @brief Queue a command. Stop supersedes all pending commands and remains latched. */
     bool Request(Command command);
     bool SetRewards(runtime::WeightRequest const &request);

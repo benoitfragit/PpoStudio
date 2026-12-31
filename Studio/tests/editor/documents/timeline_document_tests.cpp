@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/timeline_document_tests.cpp
+ * @file
  * @brief The time machine's reader: the history read as the trainer reads it (a stale index
  *        never trusted), a timeline read strictly (each fault named), a project without them
  *        read as empty, a damaged file reported without hiding the rest, "where it clicked" in
@@ -384,20 +384,26 @@ void SaysWhereItClicked()
     editor::Timeline const passing = Scores("validation", {-0.5, -0.28, 1.0625, 1.8}, {false, false, true, true});
     Check(editor::FirstPassing(passing) == std::optional<std::size_t>(2), "the first passing snapshot is found");
     Check(editor::DescribeClick(passing)
-            == "It clicked at update 10: the first snapshot that passes 'validation' (mean return 1.06, up from -0.28 "
+            == "It clicked at update 10: the first snapshot that passes 'validation' (return per episode 1.06, up from -0.28 "
                "at update 5).",
         "the first snapshot that passes is where it clicked: " + editor::DescribeClick(passing));
+    for (double const before : {1.0, 1.00001})
+        Check(Has(editor::DescribeClick(Scores("validation", {before, 1.0}, {false, true})),
+                  "(return per episode 1, the same as at update 0)"),
+            "two scores that read the same are not up: "
+                + editor::DescribeClick(Scores("validation", {before, 1.0}, {false, true})));
+    Check(Has(editor::DescribeClick(Scores("validation", {2.0, 1.0}, {false, true})), "(return per episode 1, down from 2 at update 0)"),
+        "a lower score that passes is down");
 
     editor::Timeline const rising = Scores("validation", {-0.6, -0.3, 1.1, 1.0, 1.8}, {false, false, false, false, false});
     Check(editor::BiggestJump(rising) == std::optional<std::size_t>(2), "the biggest rise is found");
     Check(editor::DescribeClick(rising)
-            == "No snapshot passes 'validation' yet. The biggest jump is between updates 5 and 10: the mean return "
-               "goes from -0.3 to 1.1.",
+            == "No snapshot passes 'validation' yet. Biggest jump of the return per episode: -0.3 to 1.1, updates 5 to 10.",
         "without a passing snapshot, the biggest jump is told: " + editor::DescribeClick(rising));
 
     editor::Timeline const falling = Scores("v", {1.0, 0.5, 0.5}, {false, false, false});
     Check(!editor::BiggestJump(falling).has_value(), "a score that never rises has no jump");
-    Check(editor::DescribeClick(falling) == "No snapshot passes 'v' yet, and the mean return never rises from one "
+    Check(editor::DescribeClick(falling) == "No snapshot passes 'v' yet, and the return per episode never rises from one "
                                             "snapshot to the next.",
         "a score that never rises is said so: " + editor::DescribeClick(falling));
 

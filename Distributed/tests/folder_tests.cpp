@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/folder_tests.cpp
+ * @file
  * @brief A folder in messages: whole or not there, without what the other one has, and never outside its place.
  */
 #include "check.hpp"

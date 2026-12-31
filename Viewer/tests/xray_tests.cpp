@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/xray_tests.cpp
+ * @file
  * @brief Decision X-ray files (ppokit.xray/1): round trip, one-seek records, refused damaged
  *        files, and the return-to-go and advantage curves against hand-computed values.
  */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/evaluation_document.cpp
+ * @file
  * @brief Reading, checking and writing the evaluation suites of a project.
  */
 #include "ppokit/editor/evaluation_document.hpp"
@@ -9,6 +9,7 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 #include <map>
 #include <set>
@@ -78,6 +79,33 @@ eval::EvaluationSuite ToSuite(EditableSuite const& editable)
     return suite;
 }
 
+/** @brief Whether two lists of conditions are written the same; each field is named, so that a new one cannot be forgotten. */
+bool SameGates(std::vector<EditableGate> const& first, std::vector<EditableGate> const& second)
+{
+    return std::equal(first.begin(), first.end(), second.begin(), second.end(), [](EditableGate const& left, EditableGate const& right) {
+        auto const& [metric, atLeast, threshold] = left;
+        // The bits of the number: -0 is not written as 0.
+        return metric == right.metric && atLeast == right.atLeast && std::memcmp(&threshold, &right.threshold, sizeof(double)) == 0;
+    });
+}
+
+/** @brief Whether two suites are written the same; as SameGates, a new field does not compile until it is compared. */
+bool SameSuite(EditableSuite const& first, EditableSuite const& second)
+{
+    auto const& [name, firstSeed, seedCount, seedList, episodesPerSeed, campaignEnvironment, duringTraining, everyUpdates,
+        gates, goal, ranking, onDisk] = first;
+    static_cast<void>(onDisk); // Where it was read from: nothing that is written.
+    return name == second.name && firstSeed == second.firstSeed && seedCount == second.seedCount && seedList == second.seedList
+        && episodesPerSeed == second.episodesPerSeed && campaignEnvironment == second.campaignEnvironment
+        && duringTraining == second.duringTraining && everyUpdates == second.everyUpdates && SameGates(gates, second.gates)
+        && SameGates(goal, second.goal)
+        && std::equal(ranking.begin(), ranking.end(), second.ranking.begin(), second.ranking.end(),
+            [](EditableRank const& left, EditableRank const& right) {
+                auto const& [metric, higher] = left;
+                return metric == right.metric && higher == right.higher;
+            });
+}
+
 /** @brief A suite name (an identifier) without the case of its letters: what its file is known by on some disks. */
 std::string WithoutCase(std::string name)
 {
@@ -91,6 +119,12 @@ bool SameFile(std::filesystem::path const& first, std::filesystem::path const& s
 {
     std::error_code absent;
     return std::filesystem::equivalent(first, second, absent) && !absent;
+}
+
+/** @brief Whether a suite stays in the file it was read from: only a name changed on the page renames its file. */
+bool KeepsItsFile(EditableSuite const& suite)
+{
+    return !suite.onDisk.file.empty() && suite.name == suite.onDisk.name;
 }
 
 /** @brief Whether a suite already has this name. */
@@ -184,12 +218,13 @@ void EvaluationDocument::Load()
     for (std::filesystem::path const& path : paths)
     {
         suites.push_back(ToEditable(eval::LoadEvaluationSuite(path, metrics_)));
+        suites.back().onDisk = {path.filename(), suites.back().name, eval::SuiteToJson(ToSuite(suites.back()))};
         files.push_back(path.filename());
     }
     suites_ = std::move(suites);
     files_ = std::move(files);
     onDisk_ = std::move(texts);
-    saved_ = Snapshot();
+    TakeAsSaved();
 }
 
 std::vector<std::string> EvaluationDocument::Snapshot() const
@@ -252,6 +287,7 @@ std::size_t EvaluationDocument::Duplicate(std::size_t index)
 {
     EditableSuite copy = suites_.at(index);
     copy.name = FreeName(copy.name + "_copy");
+    copy.onDisk = {};
     suites_.insert(suites_.begin() + static_cast<std::ptrdiff_t>(index) + 1, std::move(copy));
     return index + 1;
 }
@@ -304,12 +340,46 @@ std::string EvaluationDocument::Problem(std::size_t index) const
 
 bool EvaluationDocument::Dirty() const
 {
-    return Snapshot() != saved_;
+    // The pages ask at every frame: the texts are written again only once a suite has changed.
+    if (!std::equal(suites_.begin(), suites_.end(), compared_.begin(), compared_.end(), SameSuite))
+    {
+        dirty_ = Snapshot() != saved_;
+        compared_ = suites_;
+    }
+    return dirty_;
+}
+
+void EvaluationDocument::TakeAsSaved()
+{
+    saved_ = Snapshot();
+    compared_ = suites_;
+    dirty_ = false;
+}
+
+std::vector<std::filesystem::path> EvaluationDocument::FilesToSave() const
+{
+    std::vector<std::filesystem::path> files(suites_.size());
+    std::set<std::string> taken;
+    for (std::size_t index = 0; index < suites_.size(); ++index)
+    {
+        if (!KeepsItsFile(suites_[index])) continue;
+        files[index] = suites_[index].onDisk.file;
+        taken.insert(WithoutCase(files[index].u8string()));
+    }
+    for (std::size_t index = 0; index < suites_.size(); ++index)
+    {
+        if (!files[index].empty()) continue;
+        std::string const& name = suites_[index].name;
+        files[index] = name + ".json";
+        for (std::size_t number = 2; !taken.insert(WithoutCase(files[index].u8string())).second; ++number)
+            files[index] = name + "_" + std::to_string(number) + ".json";
+    }
+    return files;
 }
 
 bool EvaluationDocument::Save(std::string& error)
 {
-    std::map<std::string, std::string> names;
+    std::map<std::string, std::size_t> names;
     std::set<std::string> exactNames;
     for (std::size_t index = 0; index < suites_.size(); ++index)
     {
@@ -324,14 +394,12 @@ bool EvaluationDocument::Save(std::string& error)
             error = "two suites are named '" + suites_[index].name + "'";
             return false;
         }
-        auto const [other, added] = names.emplace(WithoutCase(suites_[index].name), suites_[index].name);
-        // Two files of a disk that tells them apart may stay as they are.
-        auto const onDisk = [this](std::string const& name) {
-            return std::find(files_.begin(), files_.end(), std::filesystem::path(name + ".json")) != files_.end();
-        };
-        if (!added && (!onDisk(other->second) || !onDisk(suites_[index].name)))
+        auto const [other, added] = names.emplace(WithoutCase(suites_[index].name), index);
+        // Two suites that stay in their files may keep such names.
+        if (!added && (!KeepsItsFile(suites_[other->second]) || !KeepsItsFile(suites_[index])))
         {
-            error = "'" + other->second + "' and '" + suites_[index].name + "' are the same file on some disks: rename one";
+            error = "'" + suites_[other->second].name + "' and '" + suites_[index].name
+                + "' are the same file on some disks: rename one";
             return false;
         }
     }
@@ -340,18 +408,30 @@ bool EvaluationDocument::Save(std::string& error)
         error = ChangedOnDiskText;
         return false;
     }
+    std::vector<std::filesystem::path> const files = FilesToSave();
     std::vector<std::filesystem::path> written;
     try
     {
         std::filesystem::create_directories(folder_);
         for (std::size_t index = 0; index < suites_.size(); ++index)
         {
-            std::filesystem::path const file = suites_[index].name + ".json";
+            EditableSuite& suite = suites_[index];
             std::string const text = Text(index);
-            artifacts::WriteFileAtomically(
-                folder_ / file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{},
-                "evaluation suite");
-            written.push_back(file);
+            // A suite that did not change stays as someone laid it out.
+            if (!KeepsItsFile(suite) || text != suite.onDisk.text)
+            {
+                artifacts::WriteFileAtomically(
+                    folder_ / files[index], [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{},
+                    "evaluation suite");
+                // The suite that had this file before, renamed on the page, is no longer there.
+                for (EditableSuite& former : suites_)
+                    if (SameFile(folder_ / former.onDisk.file, folder_ / files[index])) former.onDisk = {};
+                suite.onDisk = {files[index], suite.name, text};
+                // Part of the page is in the files: none of it is saved until all of it is.
+                saved_.assign(1, {});
+                dirty_ = true;
+            }
+            written.push_back(files[index]);
         }
     }
     catch (std::exception const& failure)
@@ -370,29 +450,37 @@ bool EvaluationDocument::Save(std::string& error)
         error = failure.what();
         return false;
     }
-    // The files of suites removed or renamed in the editor go with them.
+    // The files of suites removed or renamed in the editor go with them. One that stays would still be a suite.
+    std::vector<std::filesystem::path> kept;
     for (std::filesystem::path const& old : files_)
     {
         if (std::find(written.begin(), written.end(), old) != written.end())
         {
             continue;
         }
-        std::error_code ignored;
+        std::error_code failure;
         auto const same = std::find_if(written.begin(), written.end(),
             [&](std::filesystem::path const& file) { return SameFile(folder_ / old, folder_ / file); });
         if (same != written.end())
         {
             // Renamed by the case of its letters only: the file just written takes the new name.
-            std::filesystem::rename(folder_ / old, folder_ / *same, ignored);
+            std::filesystem::rename(folder_ / old, folder_ / *same, failure);
         }
         else
         {
-            std::filesystem::remove(folder_ / old, ignored);
+            std::filesystem::remove(folder_ / old, failure);
+        }
+        if (failure)
+        {
+            kept.push_back(old);
+            error = old.u8string() + " cannot be removed: " + failure.message() + ". Close the program that uses it and save again.";
         }
     }
-    files_ = written;
+    files_ = std::move(written);
+    files_.insert(files_.end(), kept.begin(), kept.end());
     onDisk_ = JsonTextsOf(folder_);
-    saved_ = Snapshot();
+    if (!kept.empty()) return false;
+    TakeAsSaved();
     error.clear();
     return true;
 }

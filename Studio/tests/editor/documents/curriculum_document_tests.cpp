@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file editor/tests/curriculum_document_tests.cpp
+ * @file
  * @brief The curriculum file edited in the Studio: which values may change, which new values
  *        are taken, what is refused before the file is written, what the progress saved with
  *        a training means for the next Train, and the stage line of the run page.
@@ -242,6 +242,14 @@ void NewValuesAreChecked()
             && CurriculumEditProblem(curriculum, "/stages/0/payload/wind", "strong") == "A number is expected."
             && CurriculumEditProblem(curriculum, "/stages/0/payload/wind", std::nan("")) == "A number is expected.",
         "a whole number stays whole, a switch a switch, a number finite");
+    ppokit::schema::TaskSchema const task = Task();
+    SettingsJson byHand = curriculum;
+    byHand["stages"][0]["payload"]["wind"] = SettingsJson::parse("[1, 2]");
+    byHand["stages"][0]["payload"]["windmills"] = 1U;
+    Check(CurriculumEditProblem(byHand, "/stages/0/payload/wind/0", 1.5, &task).empty()
+            && CurriculumEditProblem(byHand, "/stages/0/payload/team_size/0", 2.5, &task) == "A whole number is expected."
+            && CurriculumEditProblem(byHand, "/stages/0/payload/windmills", 1.5, &task) == "A whole number is expected.",
+        "a number that the task declares with decimals takes them, also written 1 by hand, and no other does");
     Check(CurriculumEditProblem(curriculum, "/stages/0/promotion/threshold", 0.7).empty()
             && CurriculumEditProblem(curriculum, "/stages/0/promotion/threshold", 1.0).empty()
             && CurriculumEditProblem(curriculum, "/stages/0/promotion/threshold", 0.01).empty()

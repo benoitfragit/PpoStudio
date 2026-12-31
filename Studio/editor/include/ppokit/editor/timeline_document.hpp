@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/timeline_document.hpp
+ * @file
  * @brief The training time machine as the Studio reads it: the snapshots a run kept of its
  *        policy (`checkpoints/history/`, read as the trainer reads it) and what `ppokit-run
  *        timeline` made of them for each suite (`checkpoints/timeline/<suite>/timeline.json`).
@@ -199,8 +199,8 @@ std::optional<std::size_t> BiggestJump(Timeline const& timeline);
 /**
  * @brief "Where it clicked", in one plain sentence.
  * @details The first snapshot that passes the suite when there is one ("It clicked at update
- * 50: the first snapshot that passes 'validation' (mean return 1.06, up from -0.28 at update
- * 45)."); otherwise the biggest jump of the mean return; otherwise that nothing rose yet.
+ * 50: the first snapshot that passes 'validation' (return per episode 1.06, up from -0.28 at update
+ * 45)."); otherwise the biggest jump of the return per episode; otherwise that nothing rose yet.
  * @return The sentence; empty for a timeline without snapshot.
  */
 std::string DescribeClick(Timeline const& timeline);

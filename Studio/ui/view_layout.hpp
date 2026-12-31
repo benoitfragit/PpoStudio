@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/view_layout.hpp
+ * @file
  * @brief The parts every view of the studio is made of: one reading column, a header that
  *        says what the view is for, flat sections, settings with their explanation and their
  *        state, a status line in plain words, and sentences with blanks to fill in.
@@ -42,6 +42,8 @@ namespace ppokit::studio {
 
 /** @brief Widest reading column of a view, in pixels at the studio font size. */
 inline constexpr float ViewColumnWidth = 920.F;
+/** @brief What a page says while a program that runs forbids its edits. */
+inline constexpr char ReadOnlyWhileRunning[] = "Read only while a program runs.";
 
 /**
  * @brief Opens the reading column of a view: left-aligned, at most ViewColumnWidth wide.
@@ -62,7 +64,7 @@ struct ViewAction final
     char const* tooltip = nullptr;
     /** @brief False draws the action dimmed and ignores clicks. */
     bool enabled = true;
-    /** @brief True outlines the action in the accent: the one that keeps the work (Save). */
+    /** @brief True outlines the action in the accent while it is enabled: the one that keeps the work (Save). */
     bool emphasized = false;
 };
 
@@ -156,6 +158,12 @@ void StatusLine(editor::Health health, char const* sentence, char const* detail 
  */
 void ContinueLine(float width, float gap = -1.F);
 
+/** @brief End of the visible part of an ImGui label: its "##identifier" suffix is not shown. */
+char const* VisibleEnd(char const* label) noexcept;
+
+/** @brief Middle of the item drawn last, in screen coordinates. */
+ImVec2 ItemCenter();
+
 /**
  * @brief Opens a list of settings: one row each, with the explanation on the left, the value
  *        in the middle and the state on the right. Narrow rows stack these in one cell.
@@ -235,14 +243,6 @@ bool AdvancedSettingsLink(std::size_t count, bool& shown);
  * @param width Width of the bar, in pixels.
  */
 void ThinBar(float fraction, float width);
-
-/**
- * @brief A thin horizontal bar with one part filled: where a range sits within its limits.
- * @param from Start of the filled part, from 0 to 1 (clamped).
- * @param to End of the filled part, from 0 to 1 (clamped); a part too short to see is drawn as a tick.
- * @param width Width of the bar, in pixels.
- */
-void RangeBar(float from, float to, float width);
 
 /**
  * @brief A field where a number is typed. A text that is not one number when the field is left

@@ -5,14 +5,18 @@
 #include "file_dialogs.hpp"
 #include "launch_settings.hpp"
 #include "open_file.hpp"
+#include "page_keys.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
+
+#include "ppokit/editor/recent_projects.hpp"
 
 #include <imgui.h>
 
 #include <algorithm>
 #include <exception>
+#include <utility>
 
 namespace ppokit::studio {
 namespace {
@@ -47,8 +51,10 @@ std::string FreeOnnxName(fs::path const& folder, Action action)
 
 } // namespace
 
-ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> const& programs, Action action)
+ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> const& programs, Action action,
+    std::optional<editor::TrainedAgents> agents)
     : root_(fs::absolute(project.root)), project_(project.manifestName.empty() ? root_ : project.Manifest()),
+      agents_(std::move(agents)),
       destination_((root_ / (action == Action::ImportOnnx ? "import" : "export")).u8string())
 {
     request_.action = action;
@@ -65,6 +71,14 @@ ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> c
             runner_ = program;
             break;
         }
+}
+
+std::string ExportPanel::Missing() const
+{
+    if (request_.action == Action::ImportOnnx || !agents_ || source_ == 2) return {};
+    if (!agents_->latest && agents_->best.empty()) return editor::TrainFirstHelp;
+    if (source_ == 0) return agents_->latest ? "" : editor::TrainFirstHelp;
+    return agents_->best.empty() ? "No BEST agent yet." : "";
 }
 
 void ExportPanel::Source(fs::path const& lastOnnxExport)
@@ -102,6 +116,7 @@ void ExportPanel::Source(fs::path const& lastOnnxExport)
         }
         MutedWrapped("Use an absolute path or a path relative to the project.");
     }
+    else if (auto const missing = Missing(); !missing.empty()) StatusLine(editor::Health::Watch, missing.c_str());
     else if (source_ == 1) MutedWrapped("BEST uses the first saved suite with a best agent, in file name order.");
     else MutedWrapped("LATEST uses the last training save.");
 }
@@ -147,9 +162,9 @@ void ExportPanel::Check()
     try
     {
         request_.source = static_cast<editor::ExportSource>(source_);
-        request_.destination = fs::u8path(destination_);
-        if (request_.action == Action::ImportOnnx) request_.onnx = fs::u8path(input_);
-        else request_.policy = fs::u8path(input_);
+        request_.destination = editor::TypedPath(destination_);
+        if (request_.action == Action::ImportOnnx) request_.onnx = editor::TypedPath(input_);
+        else request_.policy = editor::TypedPath(input_);
         job_.Start(runner_, project_, request_);
     }
     catch (std::exception const& error) { problem_ = error.what(); }
@@ -213,6 +228,8 @@ bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
     if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
         return false;
 
+    // Escape in a field gives its text back, and does not leave the panel with what was typed in the others.
+    bool const typing = ImGui::GetIO().WantTextInput;
     job_.Poll();
     bool const editing = !job_.Ready() && !job_.Saved() && !job_.Busy();
     if (editing) Form(lastOnnxExport);
@@ -223,7 +240,9 @@ bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
     ImGui::Separator();
     if (editing)
     {
+        ImGui::BeginDisabled(!Missing().empty());
         if (AccentButton("Check compatibility")) Check();
+        ImGui::EndDisabled();
     }
     else if (job_.Ready())
     {
@@ -247,7 +266,7 @@ bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
             problem_ = "Could not open this folder. Copy the path above.";
     }
     if (editing || !job_.Busy()) NextButton("Cancel");
-    bool const close = ImGui::Button(job_.Saved() ? "Close" : "Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    bool const close = ImGui::Button(job_.Saved() ? "Close" : "Cancel") || (!typing && CancelPressed());
     if (close) ImGui::CloseCurrentPopup();
     if (!problem_.empty()) StatusLine(editor::Health::Problem, problem_.c_str());
     if (!job_.Log().empty())

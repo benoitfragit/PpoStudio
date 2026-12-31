@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/runtime/step_end.hpp
+ * @file
  * @brief Whether an episode goes on after a step, really ended, or was stopped from outside.
  */
 #pragma once

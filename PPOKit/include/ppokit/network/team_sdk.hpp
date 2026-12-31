@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/network/team_sdk.hpp
+ * @file
  * @brief C++ SDK to write the network DLL of a team (network_abi.h, ppokit_team_*): two
  *        classes in, the C API out.
  * @details Header-only, C++17. The DLL keeps its own networks and learning engine (e.g. a

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/campaign_player_tests.cpp
+ * @file
  * @brief The campaign of a suite on several threads: the results of one thread, whatever their
  *        number; the failure of the first group that fails; a stop and a pause heard by every
  *        thread; environments created and destroyed alone; and a report that refuses groups that

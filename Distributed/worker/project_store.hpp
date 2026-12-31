@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/project_store.hpp
+ * @file
  * @brief The projects received from the main computers, each one whole and verified, in a folder of the worker.
  */
 #pragma once

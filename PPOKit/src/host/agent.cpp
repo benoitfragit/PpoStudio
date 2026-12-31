@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file agent.cpp
+ * @file
  * @brief ppokit::host::Agent over the C functions of ppokit_graph_network (agent_engine.cpp).
  */
 #include "ppokit/host/agent.hpp"

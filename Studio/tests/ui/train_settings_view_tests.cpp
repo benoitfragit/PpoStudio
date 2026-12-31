@@ -1,22 +1,25 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/train_settings_view_tests.cpp
+ * @file
  * @brief The PPO settings editor, run headless: every group drawn, with and without
  *        warnings, a save that keeps the other sections, a revert, a new file and an invalid one.
  */
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -149,6 +152,175 @@ void NumbersTyped()
     Check(Typed(0.0003, "-") == 0.0003, "a sign alone too");
 }
 
+/** @brief The first number of the page from `top` down: the pointer becomes a text cursor over it. */
+ImVec2 NumberFrom(ppokit::studio::TrainSettingsView& view, float top)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = top; y < io.DisplaySize.y; y += 8.F)
+    {
+        for (float x = 8.F; x < io.DisplaySize.x; x += 24.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view);
+            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) return ImVec2(x, y);
+        }
+    }
+    Check(false, "the page has a number to type");
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief Ctrl+Z gives back the value a field had before it was typed in, and one field or one button at a time. */
+void OneChangePerGesture(std::filesystem::path const& folder)
+{
+    std::filesystem::path const path = folder / "gestures.json";
+    WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 } })");
+    ppokit::studio::TrainSettingsView view(path);
+    ImGuiIO& io = ImGui::GetIO();
+    auto const value = [&view](PpoParameter parameter) { return view.Document().Values()[parameter]; };
+    double const rate = value(PpoParameter::ActorLearningRate);
+    double const steps = value(PpoParameter::RolloutSteps);
+    ImVec2 const first = NumberFrom(view, 4.F);
+    ImVec2 const second = NumberFrom(view, first.y + 32.F);
+    auto const type = [&](ImVec2 field, char const* text) {
+        Click(view, field);
+        for (char const* key = text; *key != '\0'; ++key)
+        {
+            io.AddInputCharacter(static_cast<unsigned int>(*key));
+            Frame(view);
+        }
+    };
+    // Straight from one field to the next, then Enter.
+    type(first, "0.0007");
+    type(second, "4096");
+    for (bool const down : {true, false})
+    {
+        io.AddKeyEvent(ImGuiKey_Enter, down);
+        Frame(view);
+    }
+    Frame(view);
+    Check(value(PpoParameter::ActorLearningRate) == 0.0007 && value(PpoParameter::RolloutSteps) == 4096.0, "both fields are typed in: "
+            + std::to_string(value(PpoParameter::ActorLearningRate)) + ", " + std::to_string(value(PpoParameter::RolloutSteps)));
+    view.Document().Undo();
+    Check(value(PpoParameter::ActorLearningRate) == 0.0007 && value(PpoParameter::RolloutSteps) == steps,
+        "Ctrl+Z gives back the value of the last field alone: " + std::to_string(value(PpoParameter::ActorLearningRate)) + ", "
+            + std::to_string(value(PpoParameter::RolloutSteps)));
+    view.Document().Undo();
+    Check(value(PpoParameter::ActorLearningRate) == rate && !view.Document().CanUndo(),
+        "then of the first, as it was before the first key: " + std::to_string(value(PpoParameter::ActorLearningRate)));
+    // "/2", the first button after the field: each click is a change. It is lower than the field by its padding.
+    ImVec2 half(first.x, first.y + 6.F);
+    do
+    {
+        half.x += 4.F;
+        io.AddMousePosEvent(half.x, half.y);
+        Frame(view);
+    } while (half.x < io.DisplaySize.x && (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput || ImGui::GetCurrentContext()->HoveredId == 0));
+    type(first, "0.0008");
+    Click(view, half);
+    Click(view, half);
+    Check(value(PpoParameter::ActorLearningRate) == 0.0002, "typed, then halved twice: "
+            + std::to_string(value(PpoParameter::ActorLearningRate)));
+    for (double const expected : {0.0004, 0.0008, rate})
+    {
+        view.Document().Undo();
+        Check(value(PpoParameter::ActorLearningRate) == expected, "Ctrl+Z takes back one click, then what was typed: "
+                + std::to_string(value(PpoParameter::ActorLearningRate)) + " instead of " + std::to_string(expected));
+    }
+    ImGui::SetWindowFocus(nullptr);
+    Frame(view);
+}
+
+/** @brief Ctrl+S saves the number being typed: the cursor may still be in its field. */
+void SavedWhileTyping(std::filesystem::path const& folder)
+{
+    std::filesystem::path const path = folder / "typed.json";
+    WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 } })");
+    ppokit::studio::TrainSettingsView view(path);
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const field = NumberFrom(view, 4.F);
+    auto const chord = [&](ImGuiKey key) {
+        for (bool const down : {true, false})
+        {
+            io.AddKeyEvent(ImGuiMod_Ctrl, down);
+            io.AddKeyEvent(key, down);
+            Frame(view);
+        }
+        Frame(view);
+    };
+    auto const type = [&](char const* text) {
+        Click(view, field);
+        io.AddInputCharactersUTF8(text);
+        Frame(view);
+        Frame(view);
+        Check(io.WantTextInput, "the cursor is in the field");
+    };
+    type("0.0005");
+    chord(ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(path).find("0.0005") != std::string::npos,
+        "Ctrl+S writes the number being typed: " + ReadFile(path));
+    // A text that is not a number puts back the one before it, as Enter does.
+    type("0.0.07");
+    chord(ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(path).find("0.0005") != std::string::npos,
+        "what cannot be read is not saved in its place: " + ReadFile(path));
+    // Nothing to save: the file is not written again.
+    auto const written = std::filesystem::last_write_time(path) - std::chrono::hours(1);
+    std::filesystem::last_write_time(path, written);
+    chord(ImGuiKey_S);
+    Check(std::filesystem::last_write_time(path) == written, "Ctrl+S without a change leaves the file as it is");
+    // Ctrl+Z in a field is still for its text.
+    type("0.0007");
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_Z, true);
+    Frame(view);
+    Check(view.Document().CanUndo(), "Ctrl+Z in a field undoes no other setting");
+    io.AddKeyEvent(ImGuiKey_Z, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(view);
+    ImGui::SetWindowFocus(nullptr);
+    Frame(view);
+}
+
+/** @brief A run that starts or ends says that the page is read only without moving the settings. */
+void StaysInPlaceWhenLocked(std::filesystem::path const& folder)
+{
+    std::filesystem::path const path = folder / "locked.json";
+    WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 } })");
+    ppokit::studio::TrainSettingsView view(path);
+    auto const height = [&view] {
+        Frame(view);
+        Frame(view);
+        ImGuiWindow const* const window = ImGui::FindWindowByName("settings");
+        return window->DC.CursorMaxPos.y + window->Scroll.y;
+    };
+    float const before = height();
+    view.SetEditingAllowed(false);
+    std::string text;
+    Frame(view, &text);
+    Check(text.find("Read only while a program runs.") != std::string::npos && height() == before,
+        "the page stays in place: " + std::to_string(before) + " then " + std::to_string(height()));
+}
+
+/** @brief A setting has one name, on this page, in the settings of a run and with the other algorithms. */
+void OneNamePerSetting()
+{
+    std::map<std::string, std::string> names;
+    for (std::size_t index = 0; index < ppokit::core::PpoParameterCount; ++index)
+    {
+        auto const parameter = static_cast<PpoParameter>(index);
+        std::string const key = ppokit::core::SpecOf(parameter).name;
+        names[key] = ppokit::studio::TrainSettingsView::Label(parameter);
+        auto const* const help = ppokit::editor::FindHelp(key);
+        Check(help != nullptr && help->title == names[key], key + " is \"" + names[key] + "\" on every page, not \""
+                + (help != nullptr ? help->title : "") + '"');
+    }
+    for (auto const* const algorithm : {&ppokit::editor::DqnParameterHelp(), &ppokit::editor::SacParameterHelp()})
+        for (ppokit::editor::HelpEntry const& entry : *algorithm)
+            if (auto const known = names.find(entry.name); known != names.end())
+                Check(known->second == entry.title, known->first + " is \"" + known->second + "\" with every algorithm, not \""
+                        + entry.title + '"');
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -172,6 +344,10 @@ int Run()
   "optimizer": { "adam": "rltools" } })");
 
     NumbersTyped();
+    OneNamePerSetting();
+    SavedWhileTyping(folder);
+    OneChangePerGesture(folder);
+    StaysInPlaceWhenLocked(folder);
     {
         ppokit::studio::TrainSettingsView view(path);
         Frame(view);
@@ -273,11 +449,11 @@ int Run()
                 && panel.find("lambda 0.95") == std::string::npos,
             "shown, the advanced settings replace their summary");
         // The end of a schedule is shown once the schedule is on.
-        Check(panel.find("Final entropy bonus") == std::string::npos, "a setting the training does not use is not drawn");
+        Check(panel.find("Final exploration") == std::string::npos, "a setting the training does not use is not drawn");
         view.Document().Set(PpoParameter::EntropySchedule, static_cast<double>(ppokit::core::EntropySchedule::Linear));
         Frame(view);
         Frame(view, &panel);
-        Check(panel.find("Final entropy bonus") != std::string::npos, "with the schedule on, its end is drawn");
+        Check(panel.find("Final exploration") != std::string::npos, "with the schedule on, its end is drawn");
         view.Document().Undo();
         view.SetAdvancedShown(false);
         view.Document().Set(PpoParameter::Environments, 4);

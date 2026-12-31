@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file launch_settings.cpp
+/** @file
  * @brief Show the effective project defaults and replace selected arguments when launching.
  */
 #include "launch_settings.hpp"
 
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/runtime/team_diagnostics.hpp"
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h> // The frames a panel stays hidden while it is measured: the public header does not give them.
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
@@ -24,6 +27,8 @@ constexpr int MinimumStopSeconds = 1;
 constexpr int MaximumStopSeconds = 300;
 /** @brief Width of the fields of the panel, in font sizes. */
 constexpr float ValueFieldInEms = 15.F;
+/** @brief The same for a field whose text is longer. */
+constexpr float WidestFieldInEms = 24.F;
 /** @brief Bounds of an explicit number of collection threads, and the width of its field. */
 constexpr int MinimumCollectionThreads = 1;
 constexpr int MaximumCollectionThreads = 256;
@@ -81,6 +86,10 @@ void DrawPolicy(schema::Project const& project, schema::ProjectCommand command, 
     }
     catch (std::exception const& error) { defaultLabel = error.what(); }
     Field(label, "BEST is the best agent an evaluation kept, LATEST the last one trained.");
+    // The default says which agent it is: read whole.
+    float const em = ImGui::GetFontSize();
+    float const whole = ImGui::CalcTextSize(defaultLabel.c_str()).x + ImGui::GetFrameHeight() + 2.F * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetNextItemWidth(std::clamp(whole, em * ValueFieldInEms, em * WidestFieldInEms));
     ImGui::PushID(label);
     if (ImGui::BeginCombo("##policy", choice.role.empty() ? defaultLabel.c_str() : choice.role.c_str()))
     {
@@ -215,7 +224,7 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
         if (policy.role == "CUSTOM")
         {
             if (!policy.customFile.front()) throw std::runtime_error("Choose a custom policy file.");
-            args.insert(args.end(), {"--policy", policy.customFile.data()});
+            args.insert(args.end(), {"--policy", editor::TypedPath(policy.customFile.data()).u8string()});
         }
         else args.insert(args.end(), {"--model", policy.role});
     }
@@ -228,22 +237,36 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     if (ImGui::Button("Launch settings...")) ImGui::OpenPopup("Launch settings");
     ItemTooltip("Choose how the next Train, Evaluate or Play starts.");
 
-    // Limit the panel to the viewport; ImGui scrolls it when the screen is small.
+    // Limit the panel to the viewport; its choices scroll when the screen is small.
     ImVec2 const available = ImGui::GetMainViewport()->WorkSize;
     float const maxHeight = runnerOptions && competition_.Visible()
         ? available.y - 2.F * ImGui::GetFrameHeight() : available.y * 0.8F;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
         ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, maxHeight)));
     if (!ImGui::BeginPopup("Launch settings")) return;
+    // One frame measures the choices, the next one the panel around them: it is then shown at its size and place.
+    if (ImGui::IsWindowAppearing()) ImGui::GetCurrentWindow()->HiddenFramesCannotSkipItems = 2;
     KeepInViewport();
     // Escape in the window that adds a computer closes that window, not this panel with it.
     bool const focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
+    // In a field it gives the text back first.
+    bool const typing = ImGui::GetIO().WantTextInput;
     TitleText("Launch settings");
     HelpMark("For the launches of this window. Only explicit Save buttons write files.");
-    if (runnerOptions) DrawRunnerOptions(project, references, programs, computers);
-    if (!runnerOptions || advancedShown_) DrawStopTimeout();
+    // Done stays in view under the choices.
+    ImGuiStyle const& style = ImGui::GetStyle();
+    float const below = 2.F * style.ItemSpacing.y + ImGui::GetFrameHeight() + style.WindowPadding.y;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
+        ImVec2(available.x, std::max(ImGui::GetFrameHeight(), maxHeight - ImGui::GetCursorPosY() - below)));
+    if (ImGui::BeginChild("choices", ImVec2(0.F, 0.F),
+            ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened))
+    {
+        if (runnerOptions) DrawRunnerOptions(project, references, programs, computers);
+        if (!runnerOptions || advancedShown_) DrawStopTimeout();
+    }
+    ImGui::EndChild();
     ImGui::Spacing();
-    if (ImGui::Button("Done") || (focused && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+    if (ImGui::Button("Done") || (focused && !typing && CancelPressed()))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
@@ -252,7 +275,9 @@ void LaunchSettings::DrawStopTimeout()
 {
     Field("Wait when stopping", "Stop asks the training to save its checkpoint and end. A training that has not ended "
                                 "after this many seconds is ended by the Studio.");
-    ImGui::SliderInt("##stop-timeout", &stopTimeoutSeconds, MinimumStopSeconds, MaximumStopSeconds, "%d s");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ThreadsFieldWidthInEms);
+    ImGui::InputInt("s##stop-timeout", &stopTimeoutSeconds);
+    stopTimeoutSeconds = std::clamp(stopTimeoutSeconds, MinimumStopSeconds, MaximumStopSeconds);
 }
 
 bool LaunchSettings::DrawHistory()

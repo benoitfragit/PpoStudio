@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/studio_app.cpp
+ * @file
  * @brief Start screen, project window and the unsaved-changes question.
  */
 #include "studio_app.hpp"
 
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 
 #include "ppokit/editor/recent_projects.hpp"
@@ -107,6 +108,13 @@ bool StudioApp::StartDemo()
 
 bool StudioApp::RequestQuit()
 {
+    // The value being typed may be the only change: the page takes it first, while it draws the next frame.
+    // A close asked again before that frame waits for it too: the field is left already.
+    if (project_ && (quitAfterField_ || LeaveField()))
+    {
+        quitAfterField_ = true;
+        return false;
+    }
     if (project_ && project_->Unsaved())
     {
         pending_ = Pending::Quit;
@@ -145,6 +153,7 @@ void StudioApp::Draw()
     if (!project_)
     {
         start_.Draw();
+        CloseMenuOnEscape();
         if (std::optional<StartChoice> const choice = start_.TakeChoice())
         {
             if (choice->kind == StartChoice::Kind::Open)
@@ -165,6 +174,10 @@ void StudioApp::Draw()
     }
     if (desktopPosition_) project_->SetDesktopPosition(*desktopPosition_);
     project_->Draw();
+    if (std::exchange(quitAfterField_, false))
+    {
+        RequestQuit();
+    }
     if (stopping_ != Pending::None)
     {
         FinishClose(stopping_);
@@ -184,6 +197,13 @@ void StudioApp::Draw()
         }
     }
     DrawUnsavedQuestion();
+}
+
+void StudioApp::Follow()
+{
+    if (!project_) return;
+    project_->Follow();
+    if (stopping_ != Pending::None) FinishClose(stopping_);
 }
 
 void StudioApp::DrawUnsavedQuestion()
@@ -213,7 +233,7 @@ void StudioApp::DrawUnsavedQuestion()
     bool const quitting = pending_ == Pending::Quit;
     bool done = false;
     bool leave = false;
-    if (ImGui::Button("Cancel"))
+    if (ImGui::Button("Cancel") || CancelPressed())
     {
         done = true;
     }
@@ -226,7 +246,9 @@ void StudioApp::DrawUnsavedQuestion()
     }
     ItemTooltip("Leave without writing the changes.");
     ImGui::SameLine();
-    if (AccentButton("Save"))
+    bool const save = AccentButton("Save");
+    ImGui::SetItemDefaultFocus();
+    if (save || (!done && AnswerPressed()))
     {
         done = true;
         leave = project_->SaveAll();

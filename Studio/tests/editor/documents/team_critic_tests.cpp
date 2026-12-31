@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/editor/team_critic_tests.cpp
+ * @file
  * @brief The "team_critic" section made by choices: what is offered is what the parser accepts,
  *        and a section made this way is the one that was written by hand, to the same identity.
  */

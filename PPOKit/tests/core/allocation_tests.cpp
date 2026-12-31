@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/allocation_tests.cpp
+ * @file
  * @brief The hot paths of the common engine do not allocate: collection and update of a
  *        PPO policy with every head family, of a policy with convolutions, of a hosted
  *        MAPPO team, and of the collectors that play for a learner.

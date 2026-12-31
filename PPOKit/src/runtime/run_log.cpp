@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/run_log.cpp
+ * @file
  * @brief Writing and reading of the run journal (ppokit.run/1, one JSON object per line).
  */
 #include "ppokit/runtime/run_log.hpp"
@@ -297,6 +297,18 @@ std::filesystem::path KeepAside(std::filesystem::path const& path)
 
 } // namespace
 
+std::optional<double> ValueOf(NamedValues const& values, std::string_view name)
+{
+    for (auto const& [key, value] : values)
+    {
+        if (key == name)
+        {
+            return value;
+        }
+    }
+    return std::nullopt;
+}
+
 NamedValues PpoMetrics(core::UpdateStatistics const& statistics)
 {
     return {{"policy_loss", statistics.policyLoss}, {"value_loss", statistics.valueLoss},
@@ -498,24 +510,6 @@ bool SameChannels(RunHeader const& a, RunHeader const& b)
         }
     }
     return true;
-}
-
-/** @brief Weights in force after update `update` of a journal. */
-std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update)
-{
-    std::vector<double> weights;
-    for (RunChannel const& channel : log.header.channels)
-    {
-        weights.push_back(channel.weight);
-    }
-    for (WeightChange const& change : log.weightChanges)
-    {
-        if (change.fromUpdate <= update + 1)
-        {
-            weights = change.weights;
-        }
-    }
-    return weights;
 }
 
 /** @brief The header setting that says how many environments collect the updates that follow. */
@@ -725,21 +719,6 @@ RunLog ParseRunLog(std::string_view text, std::string_view sourceName)
     return ParseEvents(text, sourceName, 0, nullptr);
 }
 
-void AppendRunLogLine(RunLog& log, std::string_view line)
-{
-    Json const event = Json::parse(line);
-    if (event.value("event", std::string()) == "start")
-    {
-        RunLog restarted;
-        ReadEvent(event, restarted, true);
-        log = std::move(restarted);
-        return;
-    }
-    RunLog next = log;
-    ReadEvent(event, next, log.header.task.empty());
-    log = std::move(next);
-}
-
 RunLog LoadRunLog(std::filesystem::path const& path)
 {
     std::optional<std::string> const text = ReadJournal(path);
@@ -748,6 +727,23 @@ RunLog LoadRunLog(std::filesystem::path const& path)
         throw schema::SchemaError(path.filename().string(), "", "cannot open the journal");
     }
     return ParseRunLog(*text, path.filename().string());
+}
+
+std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update)
+{
+    std::vector<double> weights;
+    for (RunChannel const& channel : log.header.channels)
+    {
+        weights.push_back(channel.weight);
+    }
+    for (WeightChange const& change : log.weightChanges)
+    {
+        if (change.fromUpdate <= update + 1)
+        {
+            weights = change.weights;
+        }
+    }
+    return weights;
 }
 
 } // namespace ppokit::runtime

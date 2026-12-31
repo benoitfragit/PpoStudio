@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/run_report.hpp
+ * @file
  * @brief A training run explained in one self-contained HTML page (`ppokit-run report`).
  * @details The page is made only from a parsed run journal: header (task, duration,
  * updates, steps, episodes), the verdict of the health cards and learning questions

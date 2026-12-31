@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file viewer/main.cpp
+ * @file
  * @brief ppokit-viewer: a window on the world of a run, drawn by an example's Visualiseur view.
  * @details It listens for the frames a Visualiseur observer sends in UDP and hands them to
  * its view, which draws through the viewer. It attaches and detaches at any time: start it
@@ -219,19 +219,6 @@ void DrawReplayStatus(int height, ppokit::view::ReplayPlayer const& player, ppok
     DrawText(text, 10, height - 24, 16, Color{200, 200, 200, 255});
 }
 
-/** @brief Shows the X-ray beside the replay switched to, when it has one; says why on the console otherwise. */
-void SwitchXray(ppokit::viewer::XrayOverlay& xray, std::string const& replay)
-{
-    try
-    {
-        xray.Switch(replay);
-    }
-    catch (std::exception const& error)
-    {
-        std::cerr << "ppokit-viewer: no X-ray for " << replay << ": " << error.what() << '\n';
-    }
-}
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -286,7 +273,7 @@ int main(int argc, char** argv)
                     if (ppokit::viewer::SwitchReplay(playback, direction, options, library, session))
                     {
                         shown.reset();
-                        SwitchXray(xray, options.replays[playback.current].file);
+                        xray.Switch(options.replays[playback.current].file);
                     }
                     else if (direction != 0 && playback.refused)
                     {

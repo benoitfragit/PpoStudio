@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/run_series.hpp
+ * @file
  * @brief Curves of a run journal for the studio dashboard: one point per update.
  * @details Pure data, no ImGui: the dashboard plots these series and the tests check them.
  * Missing values (a NaN statistic, a window without completed episode) stay NaN so that
@@ -61,8 +61,8 @@ struct ChannelShare final
 
 /**
  * @brief Where the return comes from: the reward of each channel per episode, and its share.
- * @details Read from the latest update that completed an episode. The shares compare
- * absolute values, so that a penalty weighs as much as a bonus of the same size.
+ * @details Read from the updates of the "Return per episode" card (RunHealth), so that the rewards add up to its value.
+ * The shares compare absolute values, so that a penalty weighs as much as a bonus of the same size.
  * @param log A run journal.
  * @return One entry per channel, in header order; empty while no update completed an episode.
  */

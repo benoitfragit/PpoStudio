@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/support/echo_program.cpp
+ * @file
  * @brief Program started by the process tests: prints its arguments one per line (stdout and
  *        stderr), then waits with --wait, or exits with the code after --exit.
  */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/view_layout.cpp
+ * @file
  * @brief Drawing of the parts shared by the views (documented in the header).
  */
 #include "view_layout.hpp"
@@ -58,13 +58,6 @@ std::size_t pageTabShown = 0;
 std::optional<std::size_t> pageTabClicked;
 std::vector<ImVec2> pageTabCenters;
 
-/** @brief End of the visible part of an ImGui label: its "##identifier" suffix is not shown. */
-char const* VisibleEnd(char const* label) noexcept
-{
-    char const* const marker = std::strstr(label, "##");
-    return marker != nullptr ? marker : label + std::strlen(label);
-}
-
 /** @brief Width a button takes for `label`. */
 float ButtonWidth(char const* label)
 {
@@ -91,7 +84,7 @@ float ActionsWidth(std::initializer_list<ViewAction> actions, char const* note)
 bool DrawAction(ViewAction const& action)
 {
     ImGui::BeginDisabled(!action.enabled);
-    ImGui::PushStyleColor(ImGuiCol_Border, action.emphasized ? PrimaryAccent : FrameOutline);
+    ImGui::PushStyleColor(ImGuiCol_Border, action.emphasized && action.enabled ? PrimaryAccent : FrameOutline);
     bool const pressed = ImGui::Button(action.label);
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
@@ -107,17 +100,22 @@ void FaintLine(char const* text)
     ImGui::PopStyleColor();
 }
 
-/** @brief One tab: its name, a line under the one shown, and its dot. */
-void DrawPageTab(std::size_t index)
+/**
+ * @brief One tab: its name, a line under the one shown, and its dot. The last item is then the tab with its dot.
+ * @return Right end of the name: a dot that appears does not move the next tab.
+ */
+float DrawPageTab(std::size_t index)
 {
     PageTab const& tab = pageTabs[index];
     bool const shown = index == pageTabShown;
     float const em = ImGui::GetFontSize();
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * PageTabScale);
+    float const nameSize = ImGui::GetStyle().FontSizeBase * PageTabScale;
+    ImGui::PushFont(nullptr, nameSize);
     ImVec2 const text = ImGui::CalcTextSize(tab.label.c_str());
     float const mark = tab.mark == PageMark::None ? 0.F : em;
     ImVec2 const corner = ImGui::GetCursorScreenPos();
     ImVec2 const size(text.x + mark, ImGui::GetFrameHeight());
+    ImGui::PopFont();
     ImGui::PushID("page-tab");
     if (ImGui::InvisibleButton(tab.label.c_str(), size)) pageTabClicked = index;
     ImGui::PopID();
@@ -125,7 +123,7 @@ void DrawPageTab(std::size_t index)
     ItemTooltip(tab.help.c_str(), tab.mark == PageMark::Problem ? ImGuiHoveredFlags_None : ImGuiHoveredFlags_ForTooltip);
     pageTabCenters[index] = ImVec2(corner.x + size.x * 0.5F, corner.y + size.y * 0.5F);
     // Drawn as text of the window: the names of the pages can be read and copied like any other.
-    ImVec2 const next = ImGui::GetCursorScreenPos();
+    ImGui::PushFont(nullptr, nameSize);
     ImGui::SetCursorScreenPos(ImVec2(corner.x, corner.y + (size.y - text.y) * 0.5F));
     ImGui::TextColored(shown || hovered ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : MutedText, "%s", tab.label.c_str());
     ImGui::PopFont();
@@ -135,7 +133,9 @@ void DrawPageTab(std::size_t index)
             ImVec2(corner.x + text.x, corner.y + size.y), ImGui::GetColorU32(PrimaryAccent));
     }
     DrawPageMark(tab.mark, ImVec2(corner.x + size.x - em * 0.3F, pageTabCenters[index].y));
-    ImGui::SetCursorScreenPos(next);
+    ImGui::SetCursorScreenPos(corner);
+    ImGui::Dummy(size);
+    return corner.x + text.x;
 }
 
 /** @brief The title of a view, or the tabs of its menu entry, then the "?" of its purpose. */
@@ -145,14 +145,13 @@ void DrawTitle(char const* title, char const* purpose)
     pageTabCenters.assign(pageTabs.size(), ImVec2(0.F, 0.F));
     if (pageTabs.empty()) TitleText(title, ViewTitleScale);
     ImVec2 const start = ImGui::GetCursorScreenPos();
+    float nameEnd = 0.F;
     for (std::size_t index = 0; index < pageTabs.size(); ++index)
     {
-        if (index != 0) ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMax().x + ImGui::GetFontSize() * PageTabGapInEms, start.y));
-        DrawPageTab(index);
+        if (index != 0) ImGui::SetCursorScreenPos(ImVec2(nameEnd + ImGui::GetFontSize() * PageTabGapInEms, start.y));
+        nameEnd = DrawPageTab(index);
     }
     if (purpose != nullptr && purpose[0] != '\0') HelpMark(purpose);
-    // Dear ImGui refuses a group that ends on a moved cursor, outside of what it holds.
-    else if (!pageTabs.empty()) ImGui::SetCursorScreenPos(start);
     ImGui::EndGroup();
 }
 
@@ -237,9 +236,7 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
             {
                 clicked = index;
             }
-            ImVec2 const minimum = ImGui::GetItemRectMin();
-            ImVec2 const maximum = ImGui::GetItemRectMax();
-            lastActionCenters.emplace_back((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
+            lastActionCenters.push_back(ItemCenter());
             ++index;
         }
     }
@@ -276,6 +273,19 @@ void ContinueLine(float width, float gap)
     float const right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     float const space = gap < 0.F ? ImGui::GetStyle().ItemSpacing.x : gap;
     if (ImGui::GetItemRectMax().x + space + width <= right) ImGui::SameLine(0.F, space);
+}
+
+char const* VisibleEnd(char const* label) noexcept
+{
+    char const* const marker = std::strstr(label, "##");
+    return marker != nullptr ? marker : label + std::strlen(label);
+}
+
+ImVec2 ItemCenter()
+{
+    ImVec2 const minimum = ImGui::GetItemRectMin();
+    ImVec2 const maximum = ImGui::GetItemRectMax();
+    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
 }
 
 void StatusLine(editor::Health health, char const* sentence, char const* detail)
@@ -460,25 +470,6 @@ void ThinBar(float fraction, float width)
         drawList.AddRectFilled(start, ImVec2(start.x + filled, start.y + thickness), ImGui::GetColorU32(PrimaryAccent),
             thickness * 0.5F);
     }
-}
-
-void RangeBar(float from, float to, float width)
-{
-    float const line = ImGui::GetTextLineHeight();
-    float const thickness = ImGui::GetFontSize() * ThinBarInEms;
-    ImVec2 const corner = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(width, line));
-    ImVec2 const start(corner.x, corner.y + (line - thickness) * 0.5F);
-    ImDrawList& drawList = *ImGui::GetWindowDrawList();
-    drawList.AddRectFilled(start, ImVec2(start.x + width, start.y + thickness), ImGui::GetColorU32(FrameOutline),
-        thickness * 0.5F);
-    float const low = std::clamp(std::min(from, to), 0.F, 1.F);
-    float const high = std::clamp(std::max(from, to), 0.F, 1.F);
-    // A single value is still seen: its part is never thinner than the bar is thick.
-    float const filled = std::max((high - low) * width, thickness);
-    float const left = std::min(start.x + low * width, start.x + width - filled);
-    drawList.AddRectFilled(ImVec2(left, start.y), ImVec2(left + filled, start.y + thickness),
-        ImGui::GetColorU32(PrimaryAccent), thickness * 0.5F);
 }
 
 void FillInSentence::Place(float width)

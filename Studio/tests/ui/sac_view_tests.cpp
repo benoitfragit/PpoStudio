@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/sac_view_tests.cpp
+ * @file
  * @brief SAC in the window, headless on a copy of the cart example: the algorithms a task refuses, the change
  *        of an action map and its undo, and what the Training page says and repairs once SAC is chosen.
  * @details The last part needs parsers that know SAC: without them the test returns 77 (skipped).

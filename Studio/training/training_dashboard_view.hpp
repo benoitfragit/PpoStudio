@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/training_dashboard_view.hpp
+ * @file
  * @brief ImGui + ImPlot dashboard of a training run, read from its journal (metrics.jsonl).
  * @details A line says whether the run is still training; a summary line says, in plain
  * words, whether it is going well (editor/run_health.hpp). Six tabs:
@@ -115,6 +115,8 @@ public:
      *         one on screen and shows the error.
      */
     bool Refresh();
+    /** @brief Once per frame, or per turn of a minimised window: refreshes now and then, unless told not to follow. */
+    void FollowJournal();
 
     /** @brief Loaded journal, or null before the run wrote its start event. */
     runtime::RunLog const* Log() const noexcept { return log_ ? &*log_ : nullptr; }
@@ -188,6 +190,12 @@ private:
     void DrawRewards();
     /** @brief The return per episode: its latest value, what its trend means, its curve. */
     void DrawReturn();
+    /**
+     * @brief Keeps the height of a text that changes at each update, so that nothing under it moves while the run trains.
+     * @param top Where the text started, as GetCursorPosY.
+     * @param height The height kept, one of place_; a longer text raises it.
+     */
+    void KeepPlace(float top, float& height) const;
     /** @brief For imitation, in place of the rewards: its score on the tests, beside that of its teacher. */
     void DrawCopy();
     /** @brief "Where the return comes from": share, reward per episode and weight of each channel. */
@@ -277,6 +285,16 @@ private:
     editor::RunSummary summary_;
     /** @brief The summary once the run no longer trains (editor::SummariseEndedRun). */
     editor::RunSummary endedSummary_;
+    /** @brief While the run trains, the place kept for the texts that change with it, at this width of the page. */
+    struct Place final
+    {
+        float width = 0.F;
+        /** @brief Left edge of "Open report", after the age of the last update. */
+        float report = 0.F;
+        float verdict = 0.F;
+        float message = 0.F;
+    };
+    Place place_;
     bool curriculumCompleted_ = false;
     std::vector<editor::LearningQuestion> questions_;
     std::vector<editor::ChannelShare> breakdown_;

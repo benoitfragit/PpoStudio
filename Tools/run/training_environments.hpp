@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/training_environments.hpp
+ * @file
  * @brief The environments a training steps together, their seeds and their threads.
  */
 #pragma once

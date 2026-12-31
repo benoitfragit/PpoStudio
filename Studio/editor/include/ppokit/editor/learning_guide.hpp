@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/learning_guide.hpp
+ * @file
  * @brief "How it learns" and "Where the time goes": the texts the studio shows to explain PPO
  *        and MAPPO with the numbers of the project, and the time shares of a run.
  * @details No GUI. The Overview draws the steps of one PPO update as boxes (collect, advantages,

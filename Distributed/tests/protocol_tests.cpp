@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/protocol_tests.cpp
+ * @file
  * @brief The messages come back as they were written, and never otherwise; the paths of a project stay inside its folder.
  */
 #include "check.hpp"
@@ -158,7 +158,7 @@ void Messages()
     Whole("a status", Encode(Status{true, 3}), [](Bytes const& bytes) { Check(DecodeStatus(bytes).busy, "with what it says"); });
     Whole("a refusal", Encode(Refusal{RefusalReason::NotAllowed, "no"}), [](Bytes const& bytes) { Check(DecodeRefusal(bytes).text == "no", "with its reason"); });
     Project project;
-    project.name = "Cloudbreak";
+    project.name = "Harbor";
     project.folder = "game";
     project.manifest = Files({"game/a.so", "game/project.json"});
     project.manifest.files[0].executable = true;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/console_lines.hpp
+ * @file
  * @brief What a line of the console is about: an evaluation, a warning, good news.
  * @details The studio shows what the launched program writes. The program is not known in
  * advance, so the lines are sorted by the words they use: rules of thumb that say where to
@@ -38,14 +38,6 @@ struct ConsoleLine final
  * @return What the line is about.
  */
 ConsoleLine ClassifyConsoleLine(std::string_view line) noexcept;
-
-/**
- * @brief Whether a line contains a text searched, whatever the case.
- * @param line The line.
- * @param search The text typed in the search field; empty matches every line.
- * @return True when `line` contains `search`.
- */
-bool ConsoleLineContains(std::string_view line, std::string_view search) noexcept;
 
 /** @brief What the console lists: every line, those about evaluations, or the warnings. */
 enum class ConsoleFilter

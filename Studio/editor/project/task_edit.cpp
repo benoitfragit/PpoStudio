@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file task_edit.cpp
+ * @file
  * @brief Update one entry without reconstructing the file from the schema's defaults.
  */
 #include "ppokit/editor/task_edit.hpp"

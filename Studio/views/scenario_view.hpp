@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file scenario_view.hpp
+/** @file
  * @brief Inspection and validated editing of a project's scenario, and the page of the
  *        curriculum ppokit-run executes.
  */
@@ -38,6 +38,9 @@ public:
     /** @brief The provider authorizes this scalar path, and editing is currently enabled. */
     bool CanEdit(std::string const& pointer) const noexcept;
     bool Dirty() const noexcept { return dirty_ || externalDirty_; }
+    /** @brief Which of the two has unsaved changes: the scenario of the environment, or the curriculum. */
+    bool EnvironmentDirty() const noexcept { return dirty_; }
+    bool CurriculumDirty() const noexcept { return externalDirty_; }
     /** @brief Number of values of the scenario that differ from the file. */
     std::size_t UnsavedScenarioChanges() const;
     /** @brief Text typed in "Find a setting": only the settings whose name or place contains it are listed. */
@@ -79,6 +82,8 @@ public:
      * @return True for a supported value while editing is enabled.
      */
     bool CanEditExternal(std::string const& pointer) const noexcept;
+    /** @brief Whether task.json declares this value of the curriculum file with decimals (editor::TakesDecimals). */
+    bool TakesDecimals(std::string const& pointer) const;
     /**
      * @brief Saves the scenario (validated by the environment) and the curriculum.
      * @details A curriculum of the common format is first written apart and checked as a
@@ -188,7 +193,9 @@ private:
     void DrawStageEntry(nlohmann::ordered_json const& entry, nlohmann::ordered_json::json_pointer const& pointer);
     /** @brief The values of the curriculum file that hold for every stage. */
     void DrawCurriculumRest();
-    /** @brief What the last Save of the curriculum answered. */
+    /** @brief True when the last Save of the curriculum only answered "saved": the header says it, where it moves nothing. */
+    bool SavedInHeader() const noexcept;
+    /** @brief What else the last Save of the curriculum answered: why it was refused, or where the next Train restarts. */
     void DrawCurriculumSaveStatus() const;
     /** @brief Where the training stands in the common curriculum: its stage and the episodes counted, or that it is completed. */
     void DrawCurriculumProgress(std::optional<editor::CurriculumProgress> const& progress) const;
@@ -249,6 +256,9 @@ private:
     nlohmann::ordered_json externalCurriculum_;
     nlohmann::ordered_json savedExternalCurriculum_;
     bool externalDirty_ = false;
+    /** @brief Height of the status lines of the Environment and of the Curriculum while nothing was changed. */
+    float scenarioStatusHeight_ = 0.F;
+    float curriculumStatusHeight_ = 0.F;
     nlohmann::ordered_json externalProgress_;
     std::string externalCurriculumError_;
     /** @brief The plan ppokit-run reads from the curriculum file, or why it would refuse it. */

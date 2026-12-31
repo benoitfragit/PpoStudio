@@ -28,6 +28,10 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 add_test(NAME PPOKitGraphEngineTests COMMAND PPOKitGraphEngineTests)
 
+add_executable(PPOKitCheckpointIoTests graph/checkpoint_io_tests.cpp)
+target_link_libraries(PPOKitCheckpointIoTests PRIVATE PPOKit::Core PPOKit::Artifacts)
+add_test(NAME PPOKitCheckpointIoTests COMMAND PPOKitCheckpointIoTests)
+
 # The blocks and activations of graph/blocks_extra.hpp, engine and schema together.
 add_executable(PPOKitGraphBlocksExtraTests graph/graph_blocks_extra_tests.cpp)
 target_link_libraries(PPOKitGraphBlocksExtraTests PRIVATE PPOKit::Editor PPOKit::Schema PPOKit::Core)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/project_window_tests.cpp
+ * @file
  * @brief The studio on a copy of the reach project, headless: every section draws, the
  *        Overview says where the project stands (and nothing before a first training), the
  *        menu opens the sections, Train / Evaluate / Play start the real program
@@ -17,7 +17,9 @@
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/editor/tune_document.hpp"
+#include "ppokit/live/datagram.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
@@ -208,6 +210,13 @@ void LaunchChoices()
     try { (void)choices.Arguments(Command::Evaluate, {"eval"}); }
     catch (std::runtime_error const&) { rejected = true; }
     Check(rejected, "an empty custom file cannot launch a different policy by accident");
+    if (std::filesystem::path const home = editor::DefaultProjectsFolder().parent_path(); !home.empty())
+    {
+        std::snprintf(choices.evaluation.customFile.data(), choices.evaluation.customFile.size(), "~/agent.ppokit");
+        Check(choices.Arguments(Command::Evaluate, {"eval"})
+                == std::vector<std::string>{"eval", "--policy", (home / "agent.ppokit").u8string()},
+            "a custom file typed with ~ is in the home folder");
+    }
 
     // Collection threads: automatic leaves the command as it is, a number replaces the declared one.
     studio::LaunchSettings threads;
@@ -322,6 +331,44 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     Click(host, ImVec2(5.F, 470.F));
     Frame(host);
     io.DisplaySize = previousSize;
+}
+
+/** @brief What Play does by default is the longest choice of the panel: it is read whole. */
+void DefaultPolicyIsReadWhole(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.settings.SetAdvancedShown(true);
+    Frame(host);
+    Click(host, host.buttonCenter);
+    Frame(host);
+    ImGuiWindow const* const popup = LaunchSettingsHost::Popup();
+    Check(popup != nullptr, "launch settings open");
+    if (popup == nullptr) return;
+    ImGuiIO& io = ImGui::GetIO();
+    ImGuiWindow const* choices = nullptr;
+    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && window->ParentWindow == popup) choices = window;
+    Check(choices != nullptr, "the choices are in the panel");
+    if (choices == nullptr) return;
+    ImGuiID const field = ImHashStr("##policy", 0, ImHashStr("Play with", 0, choices->ID));
+    auto const over = [&](float x, float y) {
+        io.AddMousePosEvent(x, y);
+        Frame(host);
+        return ImGui::GetCurrentContext()->HoveredId == field;
+    };
+    float const middle = popup->Pos.x + popup->Size.x * 0.7F;
+    float y = popup->Pos.y;
+    while (y < popup->Pos.y + popup->Size.y && !over(middle, y)) y += 6.F;
+    float left = middle;
+    float right = middle;
+    while (over(left - 2.F, y)) left -= 2.F;
+    while (over(right + 2.F, y)) right += 2.F;
+    float const needed = ImGui::CalcTextSize("Project default (BEST, else LATEST)").x + ImGui::GetFrameHeight()
+        + ImGui::GetStyle().FramePadding.x;
+    Check(right - left >= needed, "its field is " + std::to_string(right - left) + " wide for " + std::to_string(needed));
+    Click(host, ImVec2(io.DisplaySize.x - 2.F, io.DisplaySize.y - 2.F));
+    Frame(host);
 }
 
 /** @brief The folder where ppokit-run keeps the other computers, for this program and those it starts. */
@@ -1158,7 +1205,15 @@ void UnbuiltProject(std::filesystem::path const& folder)
     {
         return;
     }
-    Check(!window.Network()->ValidationText().empty(), "until then the Network page misses the library the network names");
+    Check(window.Network()->ValidationText() == studio::ProjectWindow::NotBuiltStatus,
+        "until then the Network page says it in the words of the launches, without the list of the places searched: "
+            + window.Network()->ValidationText());
+    window.Show(Section::Network);
+    Frame(window);
+    Frame(window, &text);
+    Check(text.find(studio::ProjectWindow::NotBuiltStatus) != std::string::npos && text.find("looked for") == std::string::npos,
+        "under the graph too: " + text);
+    window.Show(Section::Overview);
     std::filesystem::copy_file(built, places.back(), std::filesystem::copy_options::overwrite_existing);
     std::filesystem::copy_file(PPOKIT_TEST_COMPONENTS,
         folder / (std::string("never_built_components") + std::filesystem::path(PPOKIT_TEST_COMPONENTS).extension().string()));
@@ -1318,12 +1373,15 @@ void OverviewFigures()
     checkpoint.update = 4210;
     studio::OverviewFigure const resumes = studio::LatestFigure(checkpoint, editor::TrainStart::Default);
     Check(resumes.value == "4210" && resumes.note == "Train resumes here", "LATEST says where Train resumes");
-    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note.find("starts over") != std::string::npos,
-        "a start from scratch chosen in the launch settings is said");
+    // The project itself may ask for it: the launch settings are not named.
+    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note == "Train starts from scratch.",
+        "a start from scratch is said, wherever it was chosen");
     Check(studio::LatestFigure(std::nullopt, editor::TrainStart::Default).value == "\xE2\x80\x94", "without checkpoint the figure is a dash");
     Check(studio::LatestFigure(checkpoint, editor::TrainStart::Default, true).note == "Curriculum completed"
-            && studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, true).note.find("starts over") != std::string::npos,
+            && studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, true).note.find("from scratch") != std::string::npos,
         "a completed curriculum leaves nothing to resume: LATEST does not promise it");
+    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, false, true).note == "Last save of this training",
+        "while it trains, LATEST says nothing about the next Train");
 
     // Last evaluation.
     runtime::RunLog log;
@@ -1388,8 +1446,8 @@ void OverviewFigures()
     host.model.curriculum = line;
     std::string text;
     Frame(host, &text);
-    for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open progress", "Mean episode reward", "BEST", "0.875",
-             "LATEST", "4210", "Train resumes here", "Last evaluation", "failed", "Curriculum", "Stage 3 of 6: downwind", "78 % / 92 %"})
+    for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open progress", "Return per episode", "BEST", "0.875",
+             "LATEST", "4210", "Train resumes here", "Last evaluation during training", "failed", "Curriculum", "Stage 3 of 6: downwind", "78 % / 92 %"})
     {
         Check(text.find(part) != std::string::npos, std::string("the Overview shows: ") + part);
     }
@@ -1405,7 +1463,7 @@ void OverviewFigures()
     Frame(host, &text);
     Check(text.find("Trained") != std::string::npos && text.find("curves not on this computer") != std::string::npos
             && text.find("BEST") != std::string::npos && text.find("4210") != std::string::npos
-            && text.find("Open progress") == std::string::npos && text.find("Mean episode reward") == std::string::npos
+            && text.find("Open progress") == std::string::npos && text.find("Return per episode") == std::string::npos
             && text.find("Last evaluation") == std::string::npos,
         "trained elsewhere: its models, neither curve nor evaluation of a journal that is not here: [" + text + "]");
     host.model.trained = false;
@@ -1440,7 +1498,7 @@ void OverviewFigures()
     runtime::EvaluationRecord passed;
     passed.suite = "team_validation";
     passed.passed = true;
-    Check(studio::NoBestFigure({}, passed).note.find("No test keeps one") != std::string::npos,
+    Check(studio::NoBestFigure({}, passed).note.find("No suite keeps one. See Evaluation > Suite settings.") != std::string::npos,
         "a project whose suites keep no BEST says so, even after a pass");
     Check(studio::NoBestFigure({"team_confirmation"}, passed).note
             == "No BEST yet: 'team_validation' passed but keeps no BEST; a pass of 'team_confirmation' promotes one.",
@@ -2216,6 +2274,7 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
     {
         nlohmann::ordered_json byHand = expected;
         byHand["stages"][0]["payload"]["start_distance"] = nlohmann::ordered_json::parse("[0.6, 0.2]");
+        byHand["stages"][1]["payload"]["start_distance"] = nlohmann::ordered_json::parse("[1, 1]");
         WriteOrderedJson(file, byHand);
         std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(4));
         std::this_thread::sleep_for(std::chrono::milliseconds(1100));
@@ -2224,6 +2283,8 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
         Check(view.SetExternalScalar("/stages/1/promotion/window", std::uint64_t{50}) && window.SaveAll()
                 && view.Status() == "Curriculum saved.",
             "the rule of a stage is saved beside a value written by hand: " + view.Status());
+        Check(view.SetExternalScalar("/stages/1/payload/start_distance/1", 1.2),
+            "a number that the task declares with decimals takes them, also written \"1\" by hand: " + view.Status());
         Check(view.SetExternalScalar("/stages/0/payload/start_distance/0", 0.7) && !window.SaveAll()
                 && view.Status() == "Not saved: Stage 'near' sets Start distance from 0.7 to 0.2: the first number cannot be above the second.",
             "that value is checked once the page changes it: " + view.Status());
@@ -2289,11 +2350,11 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
             && page.find("The curriculum is completed when 80 % of 30 episodes succeed.") != std::string::npos
             && page.find("{ 30 }") == std::string::npos && page.find("| Start distance | from 0.5 to 1.5 |") != std::string::npos,
         "while a program runs the rule is a plain sentence and nothing can be changed: " + page);
-    Check(page.find("Read-only while a program is running.") != std::string::npos && page.find("process") == std::string::npos,
+    Check(page.find("Read only while a program runs.") != std::string::npos && page.find("process") == std::string::npos,
         "the page says why in plain words: " + page);
     running.view.SetEditingAllowed(false, true);
     Frame(running, &page);
-    Check(page.find("Read-only while training.") != std::string::npos, "and names the training when that is what runs: " + page);
+    Check(page.find("Read only while a program runs.") != std::string::npos, "in the same words during a training: " + page);
 
     // At a narrow width, the stage selector is still usable during a run.
     auto& io = ImGui::GetIO();
@@ -2875,7 +2936,7 @@ void BuildCurriculumInStudio(std::filesystem::path const& folder)
     {
         Click(window, more);
         Frame(window, &text);
-        for (auto action : {"Rename", "Earlier", "Later", "Delete"})
+        for (auto action : {"Rename", "Earlier", "Later", "Remove"})
             Check(text.find(action) != std::string::npos, std::string("stage menu offers ") + action);
         Click(window, ImVec2(1.F, 1.F));
         Check(!window.Unsaved(), "dismissing the stage menu changes nothing");
@@ -3116,6 +3177,38 @@ void StopTraining(std::filesystem::path const& folder, std::vector<std::filesyst
         "Stop ends training after an update, with a checkpoint: " + window.Status());
 }
 
+/** @brief A minimised window draws nothing: the end of its run, its journal and a close asked meanwhile are followed all the same. */
+void MinimisedWindow(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    schema::Project project = schema::LoadProject(CopyReach(folder));
+    project.externalCurriculum.clear();
+    schema::SaveProject(project);
+    studio::StudioApp app(folder / "recent.txt", programs);
+    Check(app.OpenProject(folder), "a project opens before the window is minimised");
+    Frame(app);
+    studio::ProjectWindow& window = *app.Project();
+    auto const followUntil = [&](std::function<bool()> const& done) {
+        for (int turn = 0; turn < 6000 && !done(); ++turn)
+        {
+            app.Follow();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return done();
+    };
+    Check(window.Launch(schema::ProjectCommand::Train), "a short training starts: " + window.Status());
+    Check(followUntil([&] { return ConsoleHas(window, "< exit code 0"); }), "the end of a run is seen without a frame: " + ConsoleText(window));
+    Check(followUntil([&] { return window.Dashboard().Log() != nullptr && window.Dashboard().Log()->updates.size() == 3; }),
+        "its journal is read without a frame");
+
+    window.Launching().budget = studio::LaunchSettings::Budget::Absolute;
+    window.Launching().updates = 1000000;
+    Check(window.Launch(schema::ProjectCommand::Train), "a long training starts: " + window.Status());
+    Check(!app.RequestQuit(), "closing the window waits for the training to save");
+    Check(!app.QuitWaitsForWindow(), "and needs no window for that");
+    Check(followUntil([&] { return app.QuitConfirmed(); }) && ConsoleHas(window, "Stopped on request"),
+        "once the training has stopped, the studio closes without a frame: " + ConsoleText(window));
+}
+
 /** @brief Click both buttons without racing the end of a real game. */
 void EnvironmentCheckOnTask()
 {
@@ -3185,6 +3278,21 @@ void SwitchingRewardRows(studio::ProjectWindow& window)
     auto const first = weight("Progress");
     auto const next = weight("Time");
     if (first.x < 0.F || next.x < 0.F) return;
+    // Ctrl+S takes the weight being typed, as it does on the other pages.
+    Click(window, next);
+    io.AddInputCharactersUTF8("0.375");
+    Frame(window);
+    Frame(window);
+    for (bool const down : {true, false})
+    {
+        io.AddKeyEvent(ImGuiMod_Ctrl, down);
+        io.AddKeyEvent(ImGuiKey_S, down);
+        Frame(window);
+    }
+    Frame(window);
+    Check(ReadOrderedJson(window.Project().Task())["rewards"]["Time"]["weight"] == 0.375 && !io.WantTextInput,
+        "Ctrl+S saves the weight being typed: " + ReadOrderedJson(window.Project().Task())["rewards"]["Time"].dump());
+    Check(window.ChangeRewardWeight("Time", 1.0), "and it is put back: " + window.Status());
     Click(window, first);
     io.AddInputCharactersUTF8("0.8125");
     std::string text;
@@ -3296,6 +3404,26 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     std::filesystem::remove_all(folder / "checkpoints");
     train();
     Check(given() && inForce() == 0.75, "a training from zero takes the weights of the page, also after an edit in another editor");
+
+    // The network changed since: the agent no longer fits it, and the way out is next to the reason.
+    std::uint64_t const updates = artifacts::ReadArtifactHeader(window.Project().LatestCheckpoint()).updates;
+    window.Network()->Change("a wider block", [](editor::GraphDocument& network) {
+        for (editor::EditorNode const& node : network.At(editor::Network::Actor).nodes)
+        {
+            if (!node.parameters.contains("width")) continue;
+            network.SetParameter(editor::Network::Actor, node.name, "width", node.parameters.at("width").get<int>() + 8);
+            return;
+        }
+        Check(false, "the actor has a block with a width");
+    });
+    Check(window.Network()->Dirty() && !window.Launch(schema::ProjectCommand::Train) && window.StatusIsError(),
+        "a training cannot go on with another network: " + window.Status());
+    ImVec2 const fresh = FindItem(window, "From scratch");
+    Check(fresh.x > 0.F, "the refusal offers to start from scratch");
+    Click(window, fresh);
+    train();
+    Check(artifacts::ReadArtifactHeader(window.Project().LatestCheckpoint()).updates <= updates && !window.StatusIsError(),
+        "and the next Train does: " + window.Status());
 }
 
 /** @brief A training that stops when a suite passes: Studio says so, and trains without it once the suite is off. */
@@ -3421,10 +3549,28 @@ void NothingToPlayBeforeTraining(std::filesystem::path const& folder, std::vecto
     window.Launching().inference.role = "LATEST";
     Check(window.NothingToRun(Command::Inference) == "Train first.", "LATEST is the agent of a training too");
     window.Launching().inference.role.clear();
+    window.Show(studio::ProjectWindow::Section::Evaluation);
+    Frame(window);
+    Frame(window);
+    Click(window, window.Evaluation()->LastHotspots().exportMenu);
+    Click(window, window.Evaluation()->LastHotspots().exportC99);
+    std::string panel;
+    Frame(window, &panel);
+    Check(panel.find("Check compatibility") != std::string::npos && panel.find("Train first.") != std::string::npos,
+        "the export panel has no agent to export: " + panel);
 
     Check(window.Launch(Command::Train), "Train starts: " + window.Status());
     WaitForProgram(window);
     Frame(window);
+    PollUntil(window, [] { return false; }, std::chrono::milliseconds(1200));
+    Frame(window, &panel);
+    Check(panel.find("LATEST uses the last training save.") != std::string::npos && panel.find("Train first.") == std::string::npos,
+        "the export panel still open sees the agent just saved: " + panel);
+    for (bool const down : {true, false})
+    {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, down);
+        Frame(window);
+    }
     Check(window.NothingToRun(Command::Evaluate).empty() && window.NothingToRun(Command::Inference).empty(),
         "once a training saved an agent the two buttons are back by themselves: " + window.NothingToRun(Command::Evaluate));
     Check(HoverTopBarFor(window, "Train first.") < 0.F, "and no button says to train first");
@@ -3585,6 +3731,12 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
         WaitForProgram(elsewhere);
     }
 
+    // A game that draws nothing leaves its score: there was nothing else to see.
+    Check(window.Launch(Command::Inference), "Play starts: " + window.Status());
+    WaitForProgram(window);
+    Check(!window.StatusIsError() && window.Status().rfind("Play finished: return per episode ", 0) == 0 && window.Status().back() == '.',
+        "Play without a player ends with the score: " + window.Status());
+
     // A file the user chose that is not there.
     window.Launching().inference.role = "CUSTOM";
     std::snprintf(window.Launching().inference.customFile.data(), window.Launching().inference.customFile.size(), "elsewhere.ppokit");
@@ -3605,6 +3757,34 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
     std::ofstream(folder / "eval" / "smoke.json") << kept;
 
 #ifndef _WIN32
+    // A training that can only start from scratch: the message has the button that asks for it.
+    {
+        std::filesystem::path const refusing = root / "refusing";
+        std::filesystem::create_directories(refusing);
+        std::ofstream(refusing / "ppokit-run") << "#!/bin/sh\necho \"$@\"\n"
+            "case \"$*\" in *--fresh*) exit 0;; esac\necho 'ppokit-run: the task changed: start from scratch (--fresh)' >&2\nexit 1\n";
+        std::filesystem::permissions(refusing / "ppokit-run", std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+        std::filesystem::path const trained = CopyReach(root / "refused");
+        std::filesystem::copy(folder / "checkpoints", trained / "checkpoints", std::filesystem::copy_options::recursive);
+        studio::ProjectWindow refused(trained, {refusing / "ppokit-run"});
+        Check(refused.Launch(Command::Train), "a training of another task starts: " + refused.Status());
+        WaitForProgram(refused);
+        Check(refused.StatusIsError() && refused.Status() == "Train failed: the task changed: start from scratch.",
+            "the status says the way out: " + refused.Status());
+        ImVec2 const fresh = FindItem(refused, "From scratch");
+        Check(fresh.x >= 0.F, "and offers it");
+        Click(refused, fresh);
+        Check(refused.Launching().start == studio::LaunchSettings::Start::Fresh
+                && refused.Status() == "The next Train starts from scratch. The former agent will be archived.",
+            "one click asks for it: " + refused.Status());
+        std::string text;
+        Frame(refused, &text);
+        Check(text.find("[ From scratch ]") == std::string::npos, "the offer goes with its message: " + text);
+        Check(refused.Launch(Command::Train), "the next Train starts: " + refused.Status());
+        WaitForProgram(refused);
+        Check(ConsoleHas(refused, "--fresh") && !refused.StatusIsError(), "from scratch: " + refused.Status());
+    }
+
     // A program ended from outside, and one that crashes: a shell that sends itself the signal.
     auto const endedBy = [&](char const* signal) {
         std::filesystem::path const own = CopyReach(root / (std::string("ended_by_") + signal));
@@ -3889,15 +4069,9 @@ void NetworkStillToDraw(std::filesystem::path const& into)
 #endif
 
 #if defined(PPOKIT_PONG_PROJECT) && !defined(_WIN32)
-/**
- * @brief The game window closed during Play (Esc, its close button) ends Play, which says so;
- *        a training goes on without its window.
- * @details The Pong example has a world and a visualiser. A shell script stands for
- *          ppokit-viewer: it lives a second, then exits as a closed window does.
- */
-void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
+/** @brief A copy of Pong with the libraries of the build, trained for one update. */
+void CopyPong(std::filesystem::path const& folder)
 {
-    using Command = schema::ProjectCommand;
     std::filesystem::create_directories(folder);
     std::filesystem::copy(PPOKIT_PONG_PROJECT, folder, std::filesystem::copy_options::recursive);
     auto network = ReadOrderedJson(folder / "network.json");
@@ -3908,6 +4082,107 @@ void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
     project.networkLibrary = PPOKIT_GRAPH_NETWORK;
     project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "1"}};
     schema::SaveProject(project);
+}
+
+/** @brief Watch beside an episode opens it: without a replay of this agent, one click records it first. */
+void WatchRecordsTheReplay(std::filesystem::path const& folder)
+{
+    using Command = schema::ProjectCommand;
+    using Section = studio::ProjectWindow::Section;
+    CopyPong(folder);
+    std::filesystem::path const log = folder / "viewer-starts.txt";
+    std::filesystem::path const fakeViewer = folder / "ppokit-viewer";
+    std::ofstream(fakeViewer) << "#!/bin/sh\necho \"$@\" >> '" << log.string() << "'\nexec sleep 60\n";
+    std::filesystem::permissions(fakeViewer, std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+    auto const opened = [&log] {
+        std::vector<std::string> replays;
+        std::ifstream stream(log);
+        for (std::string line; std::getline(stream, line);)
+            if (line.find(".ppkr") != std::string::npos) replays.push_back(line);
+        return replays;
+    };
+    studio::ProjectWindow window(folder, {RunnerProgram(), fakeViewer});
+    Check(window.Launch(Command::Train), "Pong trains: " + window.Status());
+    WaitForProgram(window);
+    PollUntil(window, [&] { return !window.ViewerRunning(); }, std::chrono::seconds(5));
+    Check(window.Launch(Command::Evaluate, "pong_validation"), "and is evaluated: " + window.Status());
+    WaitForProgram(window);
+    window.Show(Section::Evaluation);
+    Frame(window);
+    Frame(window);
+    window.Evaluation()->SelectSuite("pong_validation");
+    Frame(window);
+    auto const watch = [&] { Click(window, window.Evaluation()->LastHotspots().firstWatch); };
+    auto const settled = [&](std::size_t replays) {
+        return PollUntil(window, [&] { return !window.Running() && !window.ReplayViewerPending() && opened().size() == replays; },
+            std::chrono::seconds(60));
+    };
+
+    watch();
+    Check(window.Running() && LastCommand(window).find(" --replay") != std::string::npos,
+        "Watch records the replay that is missing: " + LastCommand(window) + " / " + window.Status());
+    Check(settled(1) && opened().back().find("evaluation_pong_validation.ppkr") != std::string::npos
+            && window.Status().rfind("Replay of episode ", 0) == 0,
+        "then opens the episode, without another click: " + window.Status());
+    watch();
+    Check(!window.Running() && settled(2), "once recorded, Watch opens it at once: " + window.Status());
+
+    // Left while it records: no window opens over another page.
+    std::filesystem::remove(folder / "checkpoints" / "evaluation_pong_validation.ppkr");
+    watch();
+    Check(window.Running(), "the replay that was removed is recorded again: " + window.Status());
+    window.Show(Section::Overview);
+    WaitForProgram(window);
+    window.Show(Section::Evaluation);
+    PollUntil(window, [] { return false; }, std::chrono::milliseconds(300));
+    Check(opened().size() == 2 && window.Status() == "Replay ready. Choose Watch next to an episode.",
+        "the page was left: the replay waits for a click: " + window.Status());
+
+    // Another suite is shown when it ends, with a replay of its own: that one was not asked for.
+    Check(window.Launch(Command::Evaluate, "pong_confirmation"), "the other suite is evaluated: " + window.Status());
+    WaitForProgram(window);
+    auto const show = [&](char const* suite) {
+        window.Evaluation()->SelectSuite(suite);
+        Frame(window);
+        Frame(window);
+    };
+    show("pong_confirmation");
+    watch();
+    Check(settled(3) && opened().back().find("evaluation_pong_confirmation.ppkr") != std::string::npos,
+        "and has its replay: " + window.Status());
+    show("pong_validation");
+    std::filesystem::remove(folder / "checkpoints" / "evaluation_pong_validation.ppkr");
+    watch();
+    Check(window.Running(), "the replay that was removed is recorded again: " + window.Status());
+    show("pong_confirmation");
+    WaitForProgram(window);
+    PollUntil(window, [] { return false; }, std::chrono::milliseconds(300));
+    Check(opened().size() == 3 && window.Status() == "Replay ready. Choose Watch next to an episode.",
+        "another suite was chosen: no episode of it opens: " + window.Status());
+    show("pong_validation");
+
+    // With changes to save the evaluation shown is not the one that would be recorded.
+    std::filesystem::remove(folder / "checkpoints" / "evaluation_pong_validation.ppkr");
+    window.Evaluation()->Document().Suite(0).episodesPerSeed += 1;
+    Frame(window);
+    watch();
+    Check(!window.Running() && window.Status() == "Save your changes, then evaluate again before recording.",
+        "unsaved changes come first: " + window.Status());
+    window.Evaluation()->Revert();
+    window.ReadyToClose();
+    PollUntil(window, [&] { return !window.ViewerRunning(); }, std::chrono::seconds(5));
+}
+
+/**
+ * @brief The game window closed during Play (Esc, its close button) ends Play, which says so;
+ *        a training goes on without its window.
+ * @details The Pong example has a world and a visualiser. A shell script stands for
+ *          ppokit-viewer: it lives a second, then exits as a closed window does.
+ */
+void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
+{
+    using Command = schema::ProjectCommand;
+    CopyPong(folder);
     std::filesystem::path const fakeViewer = folder / "ppokit-viewer";
     auto const viewerExits = [&](int code) {
         std::ofstream(fakeViewer) << "#!/bin/sh\nsleep 1\nexit " << code << "\n";
@@ -3963,6 +4238,26 @@ void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
     Click(window, window.StopButtonCenter());
     WaitForProgram(window);
     Check(window.Status() == "Train stopped, as you asked.", "and stops when asked: " + window.Status());
+
+    // Another viewer listens on the port already: the page says so, for a training that goes on and for Play that ends.
+    live::DatagramReceiver const other(0);
+    std::string refusal;
+    try { live::DatagramReceiver const second(other.Port()); }
+    catch (std::runtime_error const& taken) { refusal = taken.what(); }
+    std::ofstream(fakeViewer) << "#!/bin/sh\nsleep 1\necho 'ppokit-viewer: " << refusal << "' >&2\nexit 1\n";
+    std::string const uses = "another viewer already uses port " + std::to_string(other.Port()) + ". Close it";
+    std::string const change = ", or change \"port\" in network.json.";
+    Check(window.Launch(Command::Train), "a training starts beside another viewer: " + window.Status());
+    PollUntil(window, [&] { return window.StatusIsError(); }, std::chrono::seconds(10));
+    Check(window.Running() && window.Status() == "No live view: " + uses + " and press Open viewer" + change,
+        "a live view that cannot open is said on the page, and the training goes on: " + window.Status());
+    Click(window, window.StopButtonCenter());
+    WaitForProgram(window);
+    Check(window.Launch(Command::Inference), "Play starts beside another viewer: " + window.Status());
+    ended = PollUntil(window, [&] { return !window.Running(); }, std::chrono::seconds(30));
+    Frame(window);
+    Check(ended && window.Status() == "Play stopped: " + uses + change && window.StatusIsError(),
+        "and Play says it in the same words: " + window.Status());
 
     // A replay asked during Play takes the one game window: nothing is left to watch, Play ends too.
     std::ofstream(fakeViewer) << "#!/bin/sh\nexec sleep 30\n";
@@ -4469,6 +4764,454 @@ void ExternalCurriculumEditing(std::filesystem::path const& into)
     Check(!view.SetExternalScalar("/gates/0/maxSeconds", std::uint64_t{100}), "editing is disabled during a run");
 }
 
+/** @brief The first text field from the top left of the page, found as the mouse finds it: where the cursor becomes a text cursor. */
+template<typename View>
+ImVec2 FirstTextField(View& view)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 60.F; y < io.DisplaySize.y; y += 6.F)
+    {
+        for (float x = 200.F; x < io.DisplaySize.x; x += 20.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view);
+            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) return ImVec2(x, y);
+        }
+    }
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief Types `text` in place of what the field at `point` holds, without leaving the field. */
+template<typename View>
+void Retype(View& view, ImVec2 point, char const* text)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    Click(view, point);
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    Frame(view);
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(view);
+    for (char const* letter = text; *letter != '\0'; ++letter)
+    {
+        io.AddInputCharacter(static_cast<unsigned int>(*letter));
+        Frame(view);
+    }
+}
+
+/** @brief Presses `key`, with Ctrl when asked, then releases it; one frame more lets the page answer. */
+template<typename View>
+void Press(View& view, ImGuiKey key, bool control = false)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    if (control) io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(key, true);
+    Frame(view);
+    io.AddKeyEvent(key, false);
+    if (control) io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(view);
+    Frame(view);
+}
+
+/** @brief Types 47 as the width of a block of the network, and leaves the cursor in the field. */
+void TypeAWidth(studio::StudioApp& app)
+{
+    app.Project()->Show(studio::ProjectWindow::Section::Network);
+    Frame(app);
+    Frame(app);
+    studio::GraphEditorView& network = *app.Project()->Network();
+    std::string block;
+    for (auto const& node : network.Document().At(editor::Network::Actor).nodes)
+        if (block.empty() && node.parameters.contains("width")) block = node.name;
+    network.OpenSettings(block);
+    for (int frame = 0; frame < 6; ++frame) Frame(app);
+    // The field of the panel, by its identifier: a click in it would do the same.
+    ImGuiID field = 0;
+    int const actor = static_cast<int>(editor::Network::Actor);
+    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::string(window->Name).find("block-panel") != std::string::npos)
+            field = ImHashStr("Width", 0, ImHashStr(block.c_str(), 0, ImHashData(&actor, sizeof actor, window->ID)));
+    ImGui::ActivateItemByID(field);
+    ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+    Frame(app);
+    Frame(app);
+    Check(field != 0 && ImGui::GetActiveID() == field, "the cursor is in the width of a block");
+    for (char const digit : {'4', '7'})
+    {
+        ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(digit));
+        Frame(app);
+    }
+}
+
+/** @brief Closing the window while a value is being typed: the value counts, so the question is asked, and Save writes it. */
+void ClosingTakesTheValueBeingTyped(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
+    app.OpenProject(folder);
+    TypeAWidth(app);
+    app.RequestQuit();
+    Frame(app);
+    Frame(app);
+    std::string const asked = AppFrame(app);
+    Check(!app.QuitConfirmed() && app.Project()->Unsaved() && asked.find("[ Discard ]") != std::string::npos,
+        "closing the window with a width being typed asks what to do with it: " + asked);
+    if (app.QuitConfirmed()) return;
+    AppClick(app, LeaveButton("Save", {"Cancel", "Discard"}));
+    Check(app.QuitConfirmed() && ReadOrderedJson(folder / "network.json").dump().find("\"width\":47") != std::string::npos,
+        "and Save writes it: " + ReadText(folder / "network.json"));
+}
+
+/** @brief Closing a minimised window, from the task bar: it comes back for what the user must see, and no value being typed is lost. */
+void ClosingAMinimisedWindow(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
+    app.OpenProject(folder);
+    TypeAWidth(app);
+    for (char const* const close : {"first", "second"})
+    {
+        // No frame since the value was typed: its page has not taken it.
+        bool const quits = app.RequestQuit();
+        Check(!quits && app.QuitWaitsForWindow(), std::string("the window comes back for a value being typed, at the ") + close + " close");
+        if (quits) return;
+        app.Follow();
+    }
+    Frame(app);
+    Frame(app);
+    std::string asked = AppFrame(app);
+    Check(app.Project()->Unsaved() && asked.find("[ Discard ]") != std::string::npos, "then asks what to do with it: " + asked);
+    AppClick(app, LeaveButton("Cancel", {}));
+    Check(!app.QuitWaitsForWindow(), "after Cancel, no close waits any more");
+
+    Check(!app.RequestQuit() && app.QuitWaitsForWindow(), "the window comes back for the question about a change made before");
+    AppFrame(app);
+    AppFrame(app);
+    AppClick(app, LeaveButton("Discard", {"Cancel"}));
+    Check(app.QuitConfirmed(), "which is answered as usual");
+
+    studio::StudioApp unchanged(into / "recent.json", {RunnerProgram()});
+    unchanged.OpenProject(folder);
+    Frame(unchanged);
+    Check(unchanged.RequestQuit() && !unchanged.QuitWaitsForWindow(), "with nothing to ask, it closes at once and does not come back");
+}
+
+/** @brief Ctrl+S on the Curriculum page saves as its Save button does, also while a field has the cursor. */
+void ControlSSavesTheCurriculum(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    std::filesystem::path const file = folder / "curriculum.json";
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    Frame(window);
+    Check(window.Scenario().SetExternalScalar("/stages/0/promotion/window", std::uint64_t{40}) && window.Unsaved(), "a value is changed");
+    Press(window, ImGuiKey_S, true);
+    Check(!window.Unsaved() && ReadOrderedJson(file)["stages"][0]["promotion"]["window"] == 40U,
+        "Ctrl+S writes it: " + window.Scenario().Status());
+
+    ImVec2 const threshold = FirstTextField(window);
+    Check(threshold.x > 0.F, "the share of episodes to succeed is a field of the page");
+    Retype(window, threshold, "95");
+    Check(window.Unsaved(), "it is being typed");
+    Press(window, ImGuiKey_S, true);
+    Check(!window.Unsaved() && std::fabs(ReadOrderedJson(file)["stages"][0]["promotion"]["threshold"].get<double>() - 0.95) < 1e-12,
+        "Ctrl+S in the field takes what is typed and writes it: " + ReadOrderedJson(file)["stages"][0]["promotion"].dump());
+
+    window.Scenario().SetEditingAllowed(false);
+    auto const written = ReadText(file);
+    Press(window, ImGuiKey_S, true);
+    Check(ReadText(file) == written, "nothing is written while a program runs");
+}
+
+/** @brief The text of the frame, menus and questions included. */
+std::string Shown(studio::ProjectWindow& window)
+{
+    std::string text;
+    Frame(window, &text);
+    return text;
+}
+
+/** @brief Escape closes the menus, the lists and the questions, and changes nothing; Enter answers a question with its main button. */
+void EscapeCancelsAndEnterAnswers(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    auto const has = [](std::string const& text, char const* part) { return text.find(part) != std::string::npos; };
+    auto const menuOpen = [] { return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); };
+    std::filesystem::path const folder = CopyReach(into);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(Section::Curriculum);
+        Frame(window);
+        Frame(window);
+        studio::ScenarioView& view = window.Scenario();
+        std::size_t const stages = view.CurriculumStageCount();
+        ImVec2 const more = FindItem(window, "More actions");
+        Click(window, more);
+        Check(has(Shown(window), "Rename"), "the menu of the stage is open");
+        Press(window, ImGuiKey_Escape);
+        Check(!has(Shown(window), "Rename"), "Escape closes the menu of a stage");
+
+        // Its entries, one under the other, from the top of the menu.
+        auto const choose = [&](char const* entry) {
+            Click(window, more);
+            for (ImGuiWindow const* popup : ImGui::GetCurrentContext()->Windows)
+            {
+                if (!popup->Active || (popup->Flags & ImGuiWindowFlags_Popup) == 0) continue;
+                ImGuiID const wanted = ImHashStr(entry, 0, popup->ID);
+                for (float y = popup->Pos.y + 2.F; y < popup->Pos.y + popup->Size.y; y += 4.F)
+                {
+                    ImVec2 const point(popup->Pos.x + popup->Size.x * 0.5F, y);
+                    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+                    Frame(window);
+                    if (ImGui::GetCurrentContext()->HoveredId != wanted) continue;
+                    Click(window, point);
+                    return;
+                }
+            }
+            Check(false, std::string("the menu has the entry ") + entry);
+        };
+        choose("Rename");
+        Check(has(Shown(window), "Apply name"), "Rename asks for the name");
+        for (char const letter : {'x', 'y'})
+        {
+            ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(letter));
+            Frame(window);
+        }
+        Press(window, ImGuiKey_Escape);
+        Check(!has(Shown(window), "Apply name") && !window.Unsaved(), "one Escape gives the new name up, even from its field");
+
+        choose("Remove");
+        Check(has(Shown(window), "and its rehearsal weights?"), "Remove asks first");
+        Press(window, ImGuiKey_Escape);
+        Check(!has(Shown(window), "and its rehearsal weights?") && view.CurriculumStageCount() == stages, "Escape keeps the stage");
+        choose("Remove");
+        Press(window, ImGuiKey_Enter);
+        Check(!has(Shown(window), "and its rehearsal weights?") && view.CurriculumStageCount() + 1 == stages, "Enter removes it");
+        view.Reload();
+    }
+    {
+        // On the Network page Escape takes one thing at a time: the menu or the list, then the panel.
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(Section::Network);
+        for (int frame = 0; frame < 6; ++frame) Frame(window);
+        studio::GraphEditorView& network = *window.Network();
+        std::string block;
+        for (auto const& node : network.Document().At(editor::Network::Actor).nodes)
+            if (block.empty() && node.parameters.contains("activation")) block = node.name;
+        network.OpenSettings(block);
+        for (int frame = 0; frame < 6; ++frame) Frame(window);
+        ImVec2 const title = network.NodeCenter(block);
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(title.x, title.y);
+        Frame(window);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        Frame(window);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        Frame(window);
+        Check(menuOpen(), "a right click on a block opens its menu");
+        Press(window, ImGuiKey_Escape);
+        Check(!menuOpen() && network.SettingsNode() == block, "Escape closes the menu of the block, not the settings behind it");
+        ImVec2 const list = FindItem(window, "Activation");
+        Check(list.x > 0.F, "the settings have a list");
+        Click(window, list);
+        Check(menuOpen(), "the list is open");
+        Press(window, ImGuiKey_Escape);
+        Check(!menuOpen() && network.SettingsNode() == block && !network.Dirty(), "Escape closes the list and chooses nothing");
+        ImVec2 const launch = FindItem(window, "Launch settings...");
+        Check(launch.x > 0.F, "the launch settings are a button of the top bar");
+        Click(window, launch);
+        Check(menuOpen(), "the launch settings are open");
+        Press(window, ImGuiKey_Escape);
+        Check(!menuOpen() && network.SettingsNode() == block, "Escape closes the launch settings, not the settings of the block");
+        Press(window, ImGuiKey_Escape);
+        Check(network.SettingsNode().empty(), "the next Escape closes the settings");
+    }
+    // The question asked before leaving.
+    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
+    app.OpenProject(folder);
+    Frame(app);
+    Frame(app);
+    std::string const saved = ReadText(folder / "network.json");
+    app.Project()->Network()->DropBlock("MLP", ImVec2(300.F, 420.F));
+    Check(!app.RequestQuit(), "a change to save is asked about");
+    Frame(app);
+    Check(has(AppFrame(app), "[ Discard ]"), "the question is shown");
+    Press(app, ImGuiKey_Escape);
+    Check(!has(AppFrame(app), "[ Discard ]") && !app.QuitConfirmed() && app.Project()->Unsaved() && ReadText(folder / "network.json") == saved,
+        "Escape stays in the project, as Cancel does");
+    Check(!app.RequestQuit(), "asked again");
+    Frame(app);
+    Frame(app);
+    Press(app, ImGuiKey_Enter);
+    Check(app.QuitConfirmed() && ReadText(folder / "network.json").find("mlp_") != std::string::npos, "Enter saves and leaves, as Save does");
+}
+
+/** @brief On a small screen the choices of the launch panel scroll: Done stays in view, and the panel opens at its place. */
+void LaunchPanelKeepsItsButton(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.left = 480.F;
+    host.settings.SetAdvancedShown(true);
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const previousSize = std::exchange(io.DisplaySize, ImVec2(640.F, 300.F));
+    Frame(host);
+    io.AddMousePosEvent(host.buttonCenter.x, host.buttonCenter.y);
+    Frame(host);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    Frame(host);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    // The first frame in which it is seen.
+    ImGuiWindow const* popup = nullptr;
+    for (int frame = 0; frame < 5 && popup == nullptr; ++frame)
+    {
+        Frame(host);
+        popup = LaunchSettingsHost::Popup();
+    }
+    Check(popup != nullptr, "the launch settings open");
+    if (popup == nullptr) return;
+    ImRect const first = popup->Rect();
+    for (int frame = 0; frame < 3; ++frame) Frame(host);
+    ImRect const settled = popup->Rect();
+    Check(first.Min.x == settled.Min.x && first.Min.y == settled.Min.y && first.Max.x == settled.Max.x && first.Max.y == settled.Max.y,
+        "the panel is shown at its place at once: " + std::to_string(first.GetWidth()) + " x " + std::to_string(first.GetHeight())
+            + " then " + std::to_string(settled.GetWidth()) + " x " + std::to_string(settled.GetHeight()));
+    ImVec2 const done = FindItem(host, "Done");
+    Check(done.x > 0.F, "Done is in view although the choices do not fit");
+    // The last choices are a turn of the wheel away.
+    io.AddMousePosEvent(settled.GetCenter().x, settled.GetCenter().y);
+    Frame(host);
+    io.AddMouseWheelEvent(0.F, -50.F);
+    for (int frame = 0; frame < 3; ++frame) Frame(host);
+    Check(FindItem(host, "Done").y == done.y, "Done does not scroll with them");
+    Check(FindItem(host, "##start").x < 0.F, "the first choice went up");
+    Click(host, done);
+    Frame(host);
+    Check(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "Done closes the panel");
+    io.DisplaySize = previousSize;
+}
+
+/** @brief How long a stop may take is typed, as the other numbers of the launch panel: a slider wrote it under its grab. */
+void StopTimeoutIsTyped(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.settings.SetAdvancedShown(true);
+    Frame(host);
+    Click(host, host.buttonCenter);
+    Frame(host);
+    ImVec2 const field = FirstTextField(host);
+    Check(field.x > 0.F, "the seconds have a field");
+    std::pair<char const*, int> const typed[] = {{"45", 45}, {"0", 1}, {"900", 300}};
+    for (auto const& [text, seconds] : typed)
+    {
+        Retype(host, field, text);
+        Press(host, ImGuiKey_Enter);
+        Check(host.settings.stopTimeoutSeconds == seconds,
+            std::string(text) + " s gives " + std::to_string(host.settings.stopTimeoutSeconds));
+    }
+    Click(host, FindItem(host, "Done"));
+    Frame(host);
+}
+
+/** @brief Escape in a field of the launch settings gives its text back; one more closes the panel, as everywhere. */
+void EscapeLeavesTheFieldFirst(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.settings.keepHistory = true;
+    int const every = host.settings.historyEvery;
+    Frame(host);
+    Click(host, host.buttonCenter);
+    Frame(host);
+    ImVec2 const field = FirstTextField(host);
+    Check(field.x > 0.F, "the launch settings have a field");
+    Retype(host, field, "25");
+    Check(host.settings.historyEvery == 25, "a number is typed");
+    Press(host, ImGuiKey_Escape);
+    Check(LaunchSettingsHost::Popup() != nullptr && host.settings.historyEvery == every,
+        "Escape gives the number back and keeps the panel: " + std::to_string(host.settings.historyEvery));
+    Press(host, ImGuiKey_Escape);
+    Check(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "one more Escape closes the panel");
+}
+
+/** @brief The first change of a value and its Save move nothing on the Curriculum page: the field under the cursor stays there. */
+void TypingMovesNothing(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    Frame(window);
+    ImVec2 const before = FirstTextField(window);
+    Check(before.x > 0.F, "the page has a field to type in");
+    Check(window.Scenario().SetExternalScalar("/stages/0/promotion/window", std::uint64_t{40}) && window.Unsaved(), "a value is changed");
+    Frame(window);
+    ImVec2 const after = FirstTextField(window);
+    Check(std::fabs(after.y - before.y) < 1.F && std::fabs(after.x - before.x) < 1.F,
+        "the fields stay where they were: " + std::to_string(before.y) + " then " + std::to_string(after.y));
+    Click(window, studio::ViewActionCenter(1));
+    std::string text;
+    Frame(window, &text);
+    Check(!window.Unsaved() && text.find("Curriculum saved.") < text.find("[ Revert ]"),
+        "what Save answers stands in the header, where \"Unsaved changes\" was: " + text);
+    ImVec2 const saved = FirstTextField(window);
+    Check(std::fabs(saved.y - before.y) < 1.F && std::fabs(saved.x - before.x) < 1.F,
+        "nor does Save move them: " + std::to_string(before.y) + " then " + std::to_string(saved.y));
+}
+
+/** @brief A curriculum that is not saved is called a curriculum: in the question asked before leaving, and by its own page alone. */
+void NamesTheUnsavedCurriculum(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto project = schema::LoadProject(folder);
+    project.settings = "scenario.json";
+    WriteOrderedJson(folder / "scenario.json", {{"speed", 1}});
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Overview);
+    Check(window.Scenario().SetExternalScalar("/stages/0/promotion/window", std::uint64_t{40}) && window.Unsaved(), "the curriculum is changed");
+    std::vector<std::string> const lines = window.UnsavedQuestion().lines;
+    Check(lines == std::vector<std::string>{"The curriculum has unsaved changes."},
+        "the question names the curriculum: " + (lines.empty() ? std::string("nothing") : lines.front()));
+    Frame(window);
+    // The tooltip of the menu entry speaks of its pages one by one; it waits a little.
+    ImVec2 const entry = window.NavigationEntryCenter(studio::ProjectWindow::Section::Curriculum);
+    ImGui::GetIO().AddMousePosEvent(entry.x, entry.y);
+    std::string menu;
+    for (int frame = 0; frame < 60 && Occurrences(menu, "Unsaved changes.") == 0; ++frame) Frame(window, &menu);
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Check(Occurrences(menu, "Unsaved changes.") == 1, "one page of the menu entry has unsaved changes, not two: " + menu);
+}
+
+/** @brief "Check environment" plays the library of the project: before it is built the button says so and starts nothing. */
+void NoCheckBeforeTheBuild(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto project = schema::LoadProject(folder);
+    project.environmentLibrary = "never_built_environment";
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Task);
+    Frame(window);
+    Frame(window);
+    ImVec2 const check = studio::ViewActionCenter(0);
+    ImGui::GetIO().AddMousePosEvent(check.x, check.y);
+    std::string text;
+    bool told = false;
+    for (int frame = 0; frame < 60 && !told; ++frame)
+    {
+        Frame(window, &text);
+        told = text.find(studio::ProjectWindow::NotBuiltTooltip) != std::string::npos;
+    }
+    Check(told && text.find("Check environment") != std::string::npos, "hovering Check environment says that the project is not built: " + text);
+    Click(window, check);
+    Frame(window, &text);
+    Check(text.find("Checking environment") == std::string::npos && text.find("[ Stop ]") == std::string::npos, "and a click starts nothing: " + text);
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -4506,10 +5249,12 @@ int Run()
     }
     LaunchChoices();
     LaunchSettingsPanel(folder);
+    DefaultPolicyIsReadWhole(folder);
     CommandsForSeveralComputers(root / "several_computers", root / "computers");
     SupervisedProject(root / "supervised");
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
+    MinimisedWindow(root / "minimised", programs);
     GoalOfTheTraining(root / "goal", programs);
     NothingToPlayBeforeTraining(root / "never_trained", programs);
     AnotherAlgorithm(root / "another_algorithm");
@@ -4554,6 +5299,7 @@ int Run()
 #endif
 #if defined(PPOKIT_PONG_PROJECT) && !defined(_WIN32)
     ClosingTheGameEndsPlay(root / "game_closed");
+    WatchRecordsTheReplay(root / "watch_records");
 #endif
     FindGoodSettings(root / "tune", programs);
     SectionIssues(root / "section_issues");
@@ -4562,6 +5308,16 @@ int Run()
     NetworkIssueFollowsTheEdits(root / "network_issue");
     BrokenNetworkIsNeverSavedByALaunch(root / "broken_network");
     LeavingAsksAboutTheNetwork(root / "leaving");
+    ClosingTakesTheValueBeingTyped(root / "closing_while_typing");
+    ClosingAMinimisedWindow(root / "closing_minimised");
+    ControlSSavesTheCurriculum(root / "control_s");
+    EscapeCancelsAndEnterAnswers(root / "escape_and_enter");
+    TypingMovesNothing(root / "typing_moves_nothing");
+    LaunchPanelKeepsItsButton(folder);
+    StopTimeoutIsTyped(folder);
+    EscapeLeavesTheFieldFirst(folder);
+    NamesTheUnsavedCurriculum(root / "unsaved_curriculum");
+    NoCheckBeforeTheBuild(root / "check_before_build");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

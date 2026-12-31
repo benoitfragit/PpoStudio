@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/onnx_actor.cpp
+ * @file
  * @brief A deterministic decision of one agent as standard ONNX operators (opset 17).
  * @details Vectors are rows, sets are matrices with a separate column of presence flags.
  * Recurrent state follows Graph::BindStates: each GRU contributes h, each LSTM h then c.

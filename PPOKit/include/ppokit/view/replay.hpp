@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/view/replay.hpp
+ * @file
  * @brief Replays: the world frames of played episodes kept in a file, and their playback.
  * @details ppokit-run can record the evaluation episodes it plays (ppokit-run eval --replay):
  * after each step it writes the task's world groups as one frame of ppokit/view/frames.hpp,

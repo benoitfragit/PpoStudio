@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/sac_settings.hpp
+ * @file
  * @brief The parameters of SAC (ppokit/algorithms/sac_algorithm.hpp): their catalog and their values.
  * @details training.json holds them in its "sac" object; the reading, the ranges and the messages come from
  * SacParameterSpecs, as those of DQN come from DqnParameterSpecs.

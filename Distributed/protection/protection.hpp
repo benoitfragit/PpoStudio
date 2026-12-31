@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/protection/protection.hpp
+ * @file
  * @brief A channel that only two computers that know the same code can read and write.
  * @details The interface is ours, and its one implementation in the programs is sodium_protection.cpp: replacing
  * libsodium is writing that file again. The tests of the transport use another one, which no program links.

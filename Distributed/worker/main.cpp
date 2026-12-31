@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/main.cpp
+ * @file
  * @brief ppokit-worker: this computer helps the trainings of another one.
  */
 #include "host/this_computer.hpp"

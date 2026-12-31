@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/training_dashboard_view.cpp
+ * @file
  * @brief Drawing of the run dashboard: its state, its summary line, and the tabs Rewards,
  *        Learning, Probes, Speed, Settings and Compare.
  */
@@ -18,6 +18,7 @@
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/algorithm_catalog.hpp"
 #include "ppokit/editor/ppo_help.hpp"
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_report.hpp"
 #include "ppokit/schema/project.hpp"
@@ -71,19 +72,6 @@ constexpr editor::RewardView RewardViews[] = {editor::RewardView::WeightedStepMe
 bool IsKlMetric(std::string const& name)
 {
     return name == "approx_kl" || name == "max_approx_kl" || name == "max_sampled_kl";
-}
-
-/** @brief A setting of the journal header, or nothing. */
-std::optional<double> SettingOf(runtime::RunLog const& log, char const* wanted)
-{
-    for (auto const& [name, value] : log.header.settings)
-    {
-        if (name == wanted)
-        {
-            return value;
-        }
-    }
-    return std::nullopt;
 }
 
 /** @brief A reward with its sign, as the breakdown shows it: "+12.1", "-0.4". */
@@ -382,6 +370,13 @@ std::string TrainingDashboardView::Subtitle() const
     return "Update " + std::to_string(updates) + " \xC2\xB7 trained " + editor::FormatDuration(elapsed);
 }
 
+void TrainingDashboardView::FollowJournal()
+{
+    if (!follow_ || ++framesSinceRefresh_ < FollowInterval) return;
+    framesSinceRefresh_ = 0;
+    Refresh();
+}
+
 std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
 {
     std::optional<std::string> request = std::move(settingRequest_);
@@ -392,17 +387,20 @@ std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
 void TrainingDashboardView::Draw(std::string const& where, std::string const& stage)
 {
     PollSupervisor();
-    if (follow_ && ++framesSinceRefresh_ >= FollowInterval)
-    {
-        framesSinceRefresh_ = 0;
-        Refresh();
-    }
+    FollowJournal();
     std::error_code error;
     if (!log_ && !std::filesystem::exists(path_, error))
     {
         TitleText("No curves yet");
         MutedWrapped(writtenBefore_ ? "They appear after the first update." : "Press Train: they appear after the first update.");
         return;
+    }
+    bool const trains = Trains() || Starting();
+    if (float const width = ImGui::GetContentRegionAvail().x; !trains || place_.width != width)
+    {
+        // Two lines each: the verdict is a sentence and its detail, the message one text that wraps.
+        place_ = {width, 0.F, 2.F * ImGui::GetTextLineHeightWithSpacing(),
+            2.F * ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y};
     }
     DrawRunLine(where.empty() ? Subtitle() : where);
     if (!log_)
@@ -418,8 +416,10 @@ void TrainingDashboardView::Draw(std::string const& where, std::string const& st
     }
     DrawComputers();
     // A run that ended short of its tests is not "going well", however green its checks are.
-    editor::RunSummary const& summary = Trains() || Starting() ? summary_ : endedSummary_;
+    editor::RunSummary const& summary = trains ? summary_ : endedSummary_;
+    float const top = ImGui::GetCursorPosY();
     StatusLine(summary.health, summary.headline.c_str(), summary.sentence.c_str());
+    KeepPlace(top, place_.verdict);
     ImGui::Spacing();
     if (ImGui::BeginTabBar("dashboard", ImGuiTabBarFlags_DrawSelectedOverline))
     {
@@ -515,13 +515,16 @@ void TrainingDashboardView::DrawReport()
         return;
     }
     ImGui::SameLine();
+    if (Trains() || Starting())
+    {
+        place_.report = std::max(place_.report, ImGui::GetCursorPosX());
+        ImGui::SetCursorPosX(place_.report);
+    }
     bool const writing = report_.valid();
     ImGui::BeginDisabled(writing);
     bool const clicked = ImGui::Button(writing ? "Writing report...###report" : "Open report###report");
     ImGui::EndDisabled();
-    ImVec2 const from = ImGui::GetItemRectMin();
-    ImVec2 const to = ImGui::GetItemRectMax();
-    reportButton_ = ImVec2(Half * (from.x + to.x), Half * (from.y + to.y));
+    reportButton_ = ItemCenter();
     ItemTooltip("One page that explains this run: verdict, curves with what they mean, possible reasons and how to "
                 "test them. It opens in your browser and can be sent as it is.");
     if (clicked)
@@ -621,6 +624,7 @@ void TrainingDashboardView::TrainingStarted()
     writtenBefore_ = error ? std::filesystem::file_time_type::min() : written;
     endedAt_.reset();
     elsewhere_ = false;
+    reportText_.clear();
 }
 
 void TrainingDashboardView::TrainingEnded()
@@ -742,6 +746,14 @@ void TrainingDashboardView::DrawCopy()
     MutedWrapped(read.c_str());
 }
 
+void TrainingDashboardView::KeepPlace(float top, float& height) const
+{
+    if (!Trains() && !Starting()) return;
+    float const used = ImGui::GetCursorPosY() - top;
+    height = std::max(height, used);
+    if (height > used) ImGui::Dummy(ImVec2(0.F, std::max(0.F, height - used - ImGui::GetStyle().ItemSpacing.y)));
+}
+
 void TrainingDashboardView::DrawReturn()
 {
     TitleText("Return per episode");
@@ -751,7 +763,9 @@ void TrainingDashboardView::DrawReturn()
         editor::HealthCard const& card = health_.front();
         ImGui::SameLine();
         MonoText(card.value.c_str(), HealthColor(card.health));
+        float const top = ImGui::GetCursorPosY();
         MutedWrapped(card.message.c_str());
+        KeepPlace(top, place_.message);
     }
     if (ImPlot::BeginPlot("##return", ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
     {
@@ -847,7 +861,7 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
         }
         PopMonoFont();
         char help[160];
-        std::snprintf(help, sizeof(help), "Drag, or double-click to type. Sent only when you press Apply.\n"
+        std::snprintf(help, sizeof(help), "Drag, or click to type. Sent only when you press Apply.\n"
                                           "In force: %g (at start: %g)", weights_.Current(channel), entry.weight);
         ItemTooltip(help);
         if (weights_.Edited(channel))
@@ -1039,9 +1053,9 @@ void TrainingDashboardView::DrawCompare()
         discardAudit_ = true;
         try
         {
-            auto const project = schema::LoadProject(std::filesystem::u8path(referenceProject_.data()));
+            auto const project = schema::LoadProject(editor::TypedPath(referenceProject_.data()));
             if (!std::filesystem::is_regular_file(project.Journal()))
-                throw std::runtime_error("Reference journal is missing or not a regular file.");
+                throw std::runtime_error("This project has no training yet.");
             auto const reference = runtime::LoadRunLog(project.Journal());
             comparison_ = editor::CompareRuns(reference, *log_, project.Checkpoints(), checkpoints_, comparisonSuite_.data());
         }
@@ -1115,12 +1129,12 @@ void TrainingDashboardView::DrawLearning()
         label += "policy loss";
         if (further != 0)
         {
-            label += " and " + std::to_string(further) + " other statistic" + (further == 1 ? "" : "s");
+            label += " and " + editor::CountText(further, "other statistic");
         }
     }
     else
     {
-        label += std::to_string(further) + " other statistic" + (further == 1 ? "" : "s");
+        label += editor::CountText(further, "other statistic");
     }
     ImGui::Spacing();
     if (ImGui::TextLink((label + "###other-statistics").c_str()))
@@ -1249,7 +1263,7 @@ void TrainingDashboardView::DrawStatistics(std::vector<editor::Series const*> co
             ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             PlotAccent(*series);
             // A KL of any kind is read against the target of the run.
-            std::optional<double> const target = SettingOf(*log_, "target_kl");
+            std::optional<double> const target = runtime::ValueOf(log_->header.settings, "target_kl");
             if (IsKlMetric(series->name) && target && *target > 0.0)
             {
                 PlotReference(series, *target, "target KL");
@@ -1306,7 +1320,7 @@ void TrainingDashboardView::DrawProbes()
 
 void TrainingDashboardView::DrawNoProbes() const
 {
-    double const every = SettingOf(*log_, "probe_every").value_or(0.0);
+    double const every = runtime::ValueOf(log_->header.settings, "probe_every").value_or(0.0);
     MutedWrapped("No block measurements in this run yet. They show which layers saturate or stop learning.");
     MutedWrapped("To record them, train again after one change. One agent: Launch settings > Probes. "
                  "A team: Training settings > Probe the network blocks, or Launch settings > MAPPO diagnostics.");

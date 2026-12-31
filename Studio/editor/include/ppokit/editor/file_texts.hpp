@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #pragma once
 /**
- * @file ppokit/editor/file_texts.hpp
+ * @file
  * @brief What the files of a page hold on disk, to see that another program changed them.
  *
  * A page keeps the texts it read or wrote last. When the files hold something else, it reads
@@ -29,6 +29,12 @@ FileTexts TextsOnDisk(std::vector<std::filesystem::path> const& files);
 
 /** @brief The texts of the .json files of `folder` (not of its subfolders); none when there is no such folder. */
 FileTexts JsonTextsOf(std::filesystem::path const& folder);
+
+/**
+ * @brief The date and the size of a file: another text once the file was written again, or is gone.
+ * @details The date alone would not do: Windows counts it in steps of 16 ms, so two writes may bear the same one.
+ */
+std::string FileStamp(std::filesystem::path const& file);
 
 /** @brief Why a page with unsaved changes does not write over a file another program changed. */
 inline constexpr char ChangedOnDiskText[] = "the file changed on disk. Press Revert, then change it again.";

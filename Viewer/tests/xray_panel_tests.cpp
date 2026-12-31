@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/xray_panel_tests.cpp
+ * @file
  * @brief The model of the viewer's decision X-ray panel (viewer/xray_panel.cpp), without a
  *        window: rows of the observation, distribution, action, value and rewards, and the
  *        curves with their cursor, on a small file written for the test.
@@ -294,7 +294,7 @@ void CurvesAndCursor()
     viewer::XrayPanelCurve const* const value = FindCurve(model, viewer::XrayValueCurve);
     viewer::XrayPanelCurve const* const returns = FindCurve(model, viewer::XrayReturnCurve);
     viewer::XrayPanelCurve const* const advantage = FindCurve(model, viewer::XrayAdvantageCurve);
-    // Rewards 1, 2, 3 and values 0.5, 1, 1.5 with gamma = lambda = 0.5, as tests/xray_tests.cpp.
+    // Rewards 1, 2, 3 and values 0.5, 1, 1.5 with gamma = lambda = 0.5, as xray_tests.cpp.
     Check(value != nullptr && value->points == std::vector<float>({0.5F, 1.F, 1.5F, 0.F}),
         "curves: V of each frame, and no future after an episode that ended");
     Check(returns != nullptr && returns->points == std::vector<float>({2.75F, 3.5F, 3.F, 0.F}),
@@ -345,6 +345,36 @@ void FileWithoutValue()
     Check(told, "panel: a file without value says so");
 }
 
+/** @brief An X-ray that cannot be read does not prevent the replay beside it, unless it was asked by name (--xray). */
+void DamagedFileBesideAReplay()
+{
+    (void)PanelFile(true);
+    std::filesystem::path const cut = Folder() / "cut.xray";
+    std::filesystem::copy_file(Folder() / "valued.xray", cut, std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::resize_file(cut, std::filesystem::file_size(cut) - 1);
+    std::string const whole = (Folder() / "valued.ppkr").string();
+    std::string const damaged = (Folder() / "cut.ppkr").string();
+    auto const opens = [](std::string const& file, std::string const& replay) {
+        try
+        {
+            viewer::XrayOverlay const overlay(file, replay);
+            return true;
+        }
+        catch (std::runtime_error const&)
+        {
+            return false;
+        }
+    };
+    Check(!opens(cut.string(), damaged), "overlay: a damaged file named on the command line is an error");
+    Check(opens({}, damaged), "overlay: a damaged file found beside the replay is not");
+    viewer::XrayOverlay overlay({}, whole);
+    bool const before = overlay.Loaded();
+    overlay.Switch(damaged);
+    bool const during = overlay.Loaded();
+    overlay.Switch(whole);
+    Check(before && !during && overlay.Loaded(), "overlay: only the replay beside the damaged file has no panel");
+}
+
 } // namespace
 
 int main()
@@ -355,6 +385,7 @@ int main()
     CurvesAndCursor();
     StatesWithoutDecision();
     FileWithoutValue();
+    DamagedFileBesideAReplay();
     std::filesystem::remove_all(Folder());
     if (failures != 0)
     {

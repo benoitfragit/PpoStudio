@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/viewer_options_tests.cpp
+ * @file
  * @brief The command line of ppokit-viewer and its switch between replays, without a window:
  *        one replay as before, several with their labels and the one shown first, the faults
  *        named; the frame of another replay at the same episode and step, and a player that

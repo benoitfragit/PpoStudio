@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/heads/action_distribution.hpp
+ * @file
  * @brief The joint distribution of one action vector: Gaussian, Bernoulli and categorical
  *        components side by side, behind one interface for PPO and MAPPO.
  * @details An action vector mixes components of three families:
@@ -428,6 +428,20 @@ public:
 
     /** @brief Whether component `axis` of the action counts in the bound state. */
     bool Active(std::size_t axis) const noexcept { return active_[axis] != 0; }
+
+    /** @brief Whether the bound state allows a category of every active categorical component: Sample and Mode need one. */
+    bool HasChoice() const noexcept
+    {
+        for (std::size_t component = 0; component < heads_.categorical.size(); ++component)
+        {
+            CategoricalComponent const& categorical = heads_.categorical[component];
+            if (active_[categorical.axis] != 0 && !CategoricalHasChoice(Mask(component), categorical.categories))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /**
      * @brief Derivatives, with respect to every head output, of

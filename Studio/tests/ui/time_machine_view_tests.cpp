@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/time_machine_view_tests.cpp
+ * @file
  * @brief The Time machine page, run headless: the launch arguments with and without "Keep
  *        learning history", what the page shows for a project without history, with a
  *        history, with a timeline (where it clicked, the points, an outdated timeline, a task
@@ -10,9 +10,11 @@
  */
 #include "time_machine_view.hpp"
 #include "competition_panel.hpp"
+#include "studio_theme.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/runtime/history.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/view/xray.hpp"
@@ -34,6 +36,7 @@
 #include <stdexcept>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -68,6 +71,23 @@ void WriteText(fs::path const& file, std::string const& text)
     fs::create_directories(file.parent_path());
     std::ofstream(file, std::ios::binary) << text;
 }
+
+/** @brief Gives files the date they had: Windows counts in steps of 16 ms, so two writes may bear the same one. */
+class KeepDates final
+{
+public:
+    explicit KeepDates(std::vector<fs::path> const& files)
+    {
+        for (fs::path const& file : files) dates_.emplace_back(file, fs::last_write_time(file));
+    }
+    void Restore() const
+    {
+        for (auto const& [file, date] : dates_) fs::last_write_time(file, date);
+    }
+
+private:
+    std::vector<std::pair<fs::path, fs::file_time_type>> dates_;
+};
 
 /** @brief What every snapshot of these tests holds as its policy file. */
 constexpr char KeptPolicy[] = "policy";
@@ -235,6 +255,21 @@ void SelfPlayOptions(fs::path const& root)
     Check(Has(open, "Snapshot every") && Has(open, "Policies kept") && Has(open, "Script share")
             && Has(open, "Script name") && Has(open, "Save self-play settings") && !Has(open, "Duel"),
         "Advanced holds the settings and save action for all games: " + open);
+    // Numbers are typed here as on the pages.
+    ImGui::ActivateItemByID(ImHashStr("Policies kept", 0, ImHashStr("launch")));
+    CompetitionFrame(project, existingPlan, true);
+    ImGui::GetIO().AddInputCharactersUTF8("480");
+    CompetitionFrame(project, existingPlan, true);
+    for (bool const down : {true, false})
+    {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+        CompetitionFrame(project, existingPlan, true);
+    }
+    std::string const typed = CompetitionFrame(project, existingPlan, true);
+    Check(Has(typed, "64") && Has(typed, "Unsaved self-play settings"), "the number of policies is typed, within its bounds: " + typed);
+    ImGui::ActivateItemByID(ImHashStr("Reload settings", 0, ImHashStr("launch")));
+    CompetitionFrame(project, existingPlan, true);
+    Check(!Has(CompetitionFrame(project, existingPlan, true), "Unsaved self-play"), "Reload takes it back");
     Arguments removed{"train", "--resume"};
     existingPlan.Apply(schema::ProjectCommand::Train, removed);
     Check(removed == Arguments{"train", "--resume"},
@@ -254,6 +289,16 @@ void SelfPlayOptions(fs::path const& root)
     WriteText(project.root / "matches.json", runtime::CompetitionText({}) + "\n");
     Check(Has(activate("Save self-play settings"), "Settings changed on disk"),
         "a file edited externally cannot be overwritten without reloading");
+    if (fs::path const home = editor::DefaultProjectsFolder().parent_path(); !home.empty())
+    {
+        activate("##opponent");
+        ImGui::GetIO().AddInputCharactersUTF8("~/rival.ppokit");
+        CompetitionFrame(project, existingPlan, true);
+        Arguments evaluate{"eval"};
+        existingPlan.Apply(schema::ProjectCommand::Evaluate, evaluate);
+        Check(evaluate == Arguments{"eval", "--opponent", (home / "rival.ppokit").u8string()},
+            "an opponent typed with ~ is in the home folder: " + Joined(evaluate));
+    }
 }
 
 void LaunchArguments()
@@ -446,9 +491,9 @@ void Requests(fs::path const& root)
         "--replay-label", "Episode 7", "--replay-start", "0", "--replay-episode", "6"}),
         "Watch passes the original episode index, independently of the selected file");
     Check(studio::DescribeSnapshot(timeline, 2)
-            == "Update 10: mean return 1 on 'validation', passed. Episodes last 62 steps on average.",
+            == "Update 10: return per episode 1 on 'validation', passed. Episodes last 62 steps on average.",
         "a snapshot is told in one sentence: " + studio::DescribeSnapshot(timeline, 2));
-    Check(Has(studio::DescribeSnapshot(timeline, 0), "Update 0 (before any learning): mean return -0.5")
+    Check(Has(studio::DescribeSnapshot(timeline, 0), "Update 0 (before any learning): return per episode -0.5")
             && Has(studio::DescribeSnapshot(timeline, 0), "not passed"),
         "update 0 is the policy before any learning");
     Check(studio::DescribeSnapshot(timeline, 9).empty(), "a snapshot that does not exist has no sentence");
@@ -588,7 +633,7 @@ void HistoryThenTimeline(fs::path const& root)
     Check(page.view.Model().state == TimeMachineModel::State::Ready && Has(text, "It clicked at update 10"),
         "with a timeline the page says where it clicked: " + text);
     Check(page.view.LastHotspots().points.size() == 4, "the strip has one point per snapshot");
-    Check(page.view.Selected() == 2 && Has(text, "Update 10: mean return 1.06 on 'validation', passed."),
+    Check(page.view.Selected() == 2 && Has(text, "Update 10: return per episode 1.06 on 'validation', passed."),
         "the page starts on the snapshot where it clicked: " + text);
     Check(Has(text, "Play") && Has(text, "Compare with") && Has(text, "Flip A/B"), "Play, Compare with and Flip A/B are offered");
     Check(!Has(text, "this timeline does not show"), "an up-to-date timeline has no remark");
@@ -604,7 +649,7 @@ void HistoryThenTimeline(fs::path const& root)
 
     Click(page, page.view.LastHotspots().points[0]);
     text = Frame(page);
-    Check(page.view.Selected() == 0 && Has(text, "Update 0 (before any learning): mean return -0.5"),
+    Check(page.view.Selected() == 0 && Has(text, "Update 0 (before any learning): return per episode -0.5"),
         "a click on a point chooses its snapshot: " + text);
     Click(page, page.view.LastHotspots().play);
     Check(page.asked && page.asked->kind == TimeMachineAction::Kind::Play && page.asked->replay.replays.size() == 4
@@ -617,7 +662,7 @@ void HistoryThenTimeline(fs::path const& root)
     Check(!page.asked.has_value(), "Flip A/B waits for a second snapshot");
     page.view.Compare(3);
     text = Frame(page);
-    Check(Has(text, "B: Update 15: mean return 1.75"), "the snapshot compared with is told too: " + text);
+    Check(Has(text, "B: Update 15: return per episode 1.75"), "the snapshot compared with is told too: " + text);
     Click(page, page.view.LastHotspots().flip);
     Check(page.asked && page.asked->kind == TimeMachineAction::Kind::Play && page.asked->replay.replays.size() == 2
             && page.asked->replay.replays[0].label == "update 0" && page.asked->replay.replays[1].label == "update 15",
@@ -648,6 +693,27 @@ void HistoryThenTimeline(fs::path const& root)
             && page.view.LastHotspots().play.x == 0.F,
         "without replay the strip stays and Play is not drawn: " + text);
     Check(!page.view.Compared().has_value() || *page.view.Compared() < 4, "the comparison stays within the snapshots");
+
+    // Another program removes the timeline: the page looks at its files once a second, unasked.
+    fs::remove_all(runtime::TimelineFolder(checkpoints, "validation"));
+    for (int frame = 0; frame <= 61; ++frame) text = Frame(page);
+    Check(Has(text, "No timeline of 'validation' yet."), "what changes on the disk is seen within a second: " + text);
+}
+
+/** @brief A training started from a terminal keeps a snapshot at once after another: nothing but the files says so. */
+void TwoSnapshotsOfOneDate(fs::path const& root)
+{
+    fs::path const checkpoints = root / "one_date" / "checkpoints";
+    KeepHistory(checkpoints, {0, 5});
+    Page page(checkpoints);
+    std::string text = Frame(page);
+    Check(Has(text, "2 snapshots kept, from update 0 to update 5"), "the page shows the first snapshots: " + text);
+    KeepDates const dates({runtime::HistoryFolder(checkpoints), runtime::HistoryFolder(checkpoints) / runtime::HistoryIndexFile});
+    KeepHistory(checkpoints, {10});
+    dates.Restore();
+    // The page looks at its files once a second.
+    for (int frame = 0; frame <= 61; ++frame) text = Frame(page);
+    Check(Has(text, "3 snapshots kept, from update 0 to update 10"), "a snapshot kept within one step of the clock is seen: " + text);
 }
 
 /** @brief A policy of Pong, and the X-ray of its decisions: paddle_x takes `paddle`, ball_vy is 1 or -1, the rest is 0. */
@@ -734,7 +800,10 @@ void TryAnotherInput(fs::path const& root)
             "the viewer gets the six options: " + Joined(arguments));
     }
     // The history kept another policy for this update since: the recording is not its own any more.
-    WriteText(runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile, "another policy");
+    fs::path const kept = runtime::HistorySnapshotFolder(checkpoints, 0) / runtime::HistoryPolicyFile;
+    KeepDates const dates({kept});
+    WriteText(kept, "another policy");
+    dates.Restore();
     text = Frame(page);
     Check(Has(text, "holds another policy"), "a policy that is not the one recorded is refused: " + text);
 
@@ -743,6 +812,39 @@ void TryAnotherInput(fs::path const& root)
         "the first step is a round number near a twentieth of the range");
     Check(studio::ViewerShiftArguments({"x", "p", "q", 4, 0.1F, -1.F, 1.F})[7] == "0.100000001",
         "the numbers read back as the same floats");
+}
+
+/** @brief Whether the last frame drew something in the green of what is good. */
+bool DrewGreen()
+{
+    ImU32 const green = ImGui::GetColorU32(studio::HealthColor(editor::Health::Good));
+    for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+    {
+        for (ImDrawVert const& vertex : list->VtxBuffer)
+        {
+            if (vertex.col == green) return true;
+        }
+    }
+    return false;
+}
+
+/** @brief Green says that the suite is passed: until a snapshot passes it, neither a point nor the headline is green. */
+void GreenIsForAPass(fs::path const& root)
+{
+    fs::path const checkpoints = root / "green";
+    KeepHistory(checkpoints, {0, 5, 10, 15});
+    WriteText(runtime::TimelineFolder(checkpoints, "validation") / runtime::TimelineFile,
+        TimelineText("validation", {Entry(0, -0.5, false, true), Entry(5, -0.25, false, true),
+                                       Entry(10, 0.5, false, true), Entry(15, 0.75, false, true)}));
+    Page rising(checkpoints);
+    Frame(rising);
+    std::string const text = Frame(rising);
+    Check(Has(text, "No snapshot passes 'validation' yet.") && !DrewGreen(),
+        "a suite that is not passed yet is not green: " + text);
+    WriteValidationTimeline(checkpoints, true);
+    Page passed(checkpoints);
+    Frame(passed);
+    Check(Has(Frame(passed), "It clicked at update 10") && DrewGreen(), "a suite that is passed is");
 }
 
 int Run()
@@ -766,6 +868,8 @@ int Run()
     Models(root);
     EmptyProject(root);
     HistoryThenTimeline(root);
+    TwoSnapshotsOfOneDate(root);
+    GreenIsForAPass(root);
     TryAnotherInput(root);
     fs::remove_all(root);
     ImGui::DestroyContext();

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/failures.cpp
+ * @file
  * @brief Who failed, how often, and until when it waits.
  */
 #include "transport/failures.hpp"

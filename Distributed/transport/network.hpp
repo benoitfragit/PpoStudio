@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/network.hpp
+ * @file
  * @brief The sockets of the work on several computers: TCP for the messages, UDP to find each other. IPv4.
  */
 #pragma once

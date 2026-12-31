@@ -10,10 +10,20 @@ add_executable(PPOKitTuneDocumentTests editor/documents/tune_document_tests.cpp)
 target_link_libraries(PPOKitTuneDocumentTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitTuneDocumentTests COMMAND PPOKitTuneDocumentTests)
 
+# The unsaved changes of the evaluation suites.
+add_executable(PPOKitEvaluationChangesTests editor/documents/evaluation_changes_tests.cpp)
+target_link_libraries(PPOKitEvaluationChangesTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitEvaluationChangesTests COMMAND PPOKitEvaluationChangesTests)
+
 # What each reward adds up to over one episode, on the Task page.
 add_executable(PPOKitRewardEstimateTests editor/analysis/reward_estimate_tests.cpp)
 target_link_libraries(PPOKitRewardEstimateTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRewardEstimateTests COMMAND PPOKitRewardEstimateTests)
+
+# What the check of an environment says of the observations it saw.
+add_executable(PPOKitEnvironmentSamplesTests editor/analysis/environment_samples_tests.cpp)
+target_link_libraries(PPOKitEnvironmentSamplesTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitEnvironmentSamplesTests COMMAND PPOKitEnvironmentSamplesTests)
 
 # "Try one change on several seeds": the sweep it writes and what its summary says, without a training.
 add_executable(PPOKitSeedTrialTests editor/documents/seed_trial_tests.cpp)
@@ -24,6 +34,11 @@ add_test(NAME PPOKitSeedTrialTests COMMAND PPOKitSeedTrialTests)
 add_executable(PPOKitCurriculumDocumentTests editor/documents/curriculum_document_tests.cpp)
 target_link_libraries(PPOKitCurriculumDocumentTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitCurriculumDocumentTests COMMAND PPOKitCurriculumDocumentTests)
+
+# The files of the evaluation suites: what a save writes, renames and removes.
+add_executable(PPOKitEvaluationDocumentTests editor/documents/evaluation_document_tests.cpp)
+target_link_libraries(PPOKitEvaluationDocumentTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitEvaluationDocumentTests COMMAND PPOKitEvaluationDocumentTests)
 
 add_executable(PPOKitRunSeriesTests editor/analysis/run_series_tests.cpp)
 target_link_libraries(PPOKitRunSeriesTests PRIVATE PPOKit::Editor)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/ppokit_run.cpp
+ * @file
  * @brief ppokit-run: trains, evaluates or plays a project from its two DLLs.
  * @details The project's environment DLL (ppokit/environment/environment_abi.h) simulates
  * the example; its network DLL (ppokit/network/network_abi.h) decides and learns. ppokit-run
@@ -23,7 +23,7 @@
  *
  * Decision X-ray: `eval --replay --xray` and `timeline --xray` record, beside each replay, what
  * the policy saw and had in mind at every frame (ppokit/view/xray.hpp), read from a host-side
- * shadow of the played policy (tools/xray_probe.hpp). The shadow only reads the signals of the
+ * shadow of the played policy (xray_probe.hpp). The shadow only reads the signals of the
  * loop: the replay, the report and every score are the same with and without it. A network
  * library that is not a PPOKit graph backend has no shadow ("X-ray unavailable").
  *
@@ -101,7 +101,9 @@
  * Stop: Ctrl+C or SIGTERM is answered at once on standard error, then the training stops at
  * its next update boundary (or at the next step of an evaluation campaign) with a save, as a
  * Studio Stop; a second Ctrl+C kills it. A stopped run exits 0, except a run of
- * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends.
+ * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends. An eval has
+ * nothing to save: the signal ends it, with `--replay` once the unfinished recording is removed, and with `--computers` once
+ * what the others were sent is.
  */
 #include "actors.hpp"
 #include "campaign.hpp"
@@ -123,6 +125,7 @@
 #include "measured_training.hpp"
 #include "ppokit_run_tools.hpp"
 #include "process_control.hpp"
+#include "run_options.hpp"
 #include "run_setup.hpp"
 #include "step_signals.hpp"
 #include "temporary_folder.hpp"
@@ -148,14 +151,17 @@
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/ipc/control.hpp"
+#include "ppokit/live/datagram.hpp"
 #include "ppokit/network/network_library.hpp"
 #include "ppokit/runtime/history.hpp"
 #include "ppokit/runtime/potential_shaping.hpp"
 #include "ppokit/runtime/observers.hpp"
+#include "ppokit/view/frames.hpp"
 #include "ppokit/view/replay.hpp"
 #include "ppokit/view/xray.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
+#include "ppokit/runtime/run_files.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/run_state.hpp"
 #include "ppokit/runtime/step_pool.hpp"
@@ -177,7 +183,6 @@
 #include <fstream>
 #include <algorithm>
 #include <chrono>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -204,643 +209,14 @@ namespace {
 namespace fs = std::filesystem;
 using namespace ppokit;
 using namespace ppokit::tools;
+using runtime::HoldTraining;
+using runtime::WeightsInForce;
 
-/** @brief A mistake on the command line: printed with the usage, exit code 2. */
-class UsageError final : public std::runtime_error
-{
-public:
-    using std::runtime_error::runtime_error;
-};
-
-/** @brief demonstrate: seed of the episodes, away from the small ones that suites and trainings are given. */
-constexpr std::uint64_t DefaultDemonstrationSeed = 700001;
-/** @brief demonstrate: episodes recorded when --episodes does not say. */
-constexpr std::uint64_t DefaultDemonstrationEpisodes = 100;
-
-struct Options final
-{
-    std::string command;
-    fs::path project;
-    std::optional<std::uint64_t> updates;
-    /** @brief With --until-update: the update to reach (absolute), instead of `updates` more. */
-    std::optional<std::uint64_t> untilUpdate;
-    std::optional<std::uint64_t> saveEvery;
-    /** @brief Single-agent train only: updates between probe records, zero when omitted. */
-    std::uint32_t probeEvery = 0;
-    std::uint32_t teamEvery = 0;
-    std::string teamRoles, teamIdentities;
-    bool fresh = false;
-    bool requireResume = false;
-    std::optional<std::uint64_t> episodes;
-    bool realtime = false;
-    double stepSeconds = 0.02;
-    /** @brief Train until a campaign of this suite passes (empty: no such goal). */
-    std::string untilPassed;
-    /** @brief The suite of eval, or whose BEST play uses (empty: every suite / the first with a BEST). */
-    std::string suite;
-    /** @brief Evaluate or play the BEST policy instead of policy.ppokit. */
-    bool best = false;
-    /** @brief Evaluate or play this policy file (relative to the project folder) instead. */
-    fs::path policy;
-    std::string model;
-    /** @brief Evaluate or play the teacher of the environment instead of a policy. */
-    bool teacher = false;
-    /** @brief demonstrate: seed of the episodes, and name of the file. */
-    std::uint64_t demonstrationSeed = DefaultDemonstrationSeed;
-    std::string demonstrationName;
-    fs::path evaluationState;
-    /** @brief Single-suite evaluation for a separate check, leaving the ordinary report alone. */
-    fs::path reportFile;
-    std::string controlEndpoint;
-    /** @brief Updates between two campaigns of the suites run during training; 0 keeps theirs. */
-    std::uint64_t evaluateEvery = 0;
-    /** @brief Training time budget in seconds; 0 for none. */
-    double maxSeconds = 0.0;
-    /** @brief Override the project's declared common curriculum (legacy Blue files are accepted). */
-    fs::path curriculum;
-    /** @brief Continue across stages until the common curriculum reports completion. */
-    bool untilCurriculum = false;
-    /**
-     * @brief Run without the project curriculum, as the project switch does: a resumed run
-     *        carries the curriculum progress unchanged for when the curriculum runs again.
-     */
-    bool noCurriculum = false;
-    /**
-     * @brief On resume, a curriculum file that changed since the checkpoint starts again with
-     *        the learner as trained, instead of being refused.
-     */
-    bool restartCurriculum = false;
-    /** @brief Start a historical stage when no common state is present. */
-    std::string curriculumStage;
-    /** @brief Stop when the selected stage changes, for bounded CI clients. */
-    bool oneCurriculumStage = false;
-    /** @brief Optional last stage of a curriculum prefix. */
-    std::string curriculumLastStage;
-    /** @brief Optional evaluation threshold override in [0,1]. */
-    std::optional<double> curriculumThreshold;
-    /** @brief Optional Blue payload overrides used by CI scenario variants. */
-    std::optional<bool> curriculumHostileZones;
-    std::string curriculumObjectiveLayout;
-    /** @brief transfer: the checkpoint of another environment to start from. */
-    fs::path from;
-    /** @brief improve: the algorithm that goes on, and a training.json that holds its settings. */
-    std::string improveAlgorithm;
-    fs::path improveSettings;
-    /** @brief train, bench: threads that step the environments; train, eval: threads that play the campaigns (--threads N); nothing or 0 for "auto". */
-    std::optional<std::size_t> threads;
-    /** @brief train, eval, bench: share the work with the computers added (--computers). */
-    bool computers = false;
-    /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
-    bool replay = false;
-    /** @brief train: updates between two snapshots of the learning history (--history-every N); 0 keeps none. */
-    std::uint64_t historyEvery = 0;
-    fs::path competition;
-    fs::path opponent;
-    /** @brief train: most snapshots the history keeps (--history-keep K); nothing for the default. */
-    std::optional<std::uint64_t> historyKeep;
-    /** @brief eval --replay, timeline: record the decision X-ray beside each replay (--xray). */
-    bool xray = false;
-    /** @brief bench: also write the measures to this file (--json FILE, ppokit.bench/1). */
-    fs::path json;
-    /** @brief computers estimate: answer with one line of JSON (--json). */
-    bool answerJson = false;
-    /**
-     * @brief train: the reward weights the run starts with (--reward-weights FILE, a JSON
-     *        object {"Channel": weight}); the channels it does not name keep the weights of
-     *        the environment library, or those a resumed run was trained with.
-     */
-    fs::path rewardWeights;
-};
-
-/** @brief timeline: episodes of each snapshot's campaign recorded in its replay, when --episodes does not say. */
-constexpr std::uint64_t DefaultTimelineEpisodes = 1;
-
-#if PPOSTUDIO_DISTRIBUTED
-/** @brief What an evaluation shared with other computers prints on standard error when the first stop signal arrives. */
+/** @brief What an evaluation that has something to remove prints on standard error when the first stop signal arrives. */
 constexpr char EvaluationStopNotice[] = "Stopping the evaluation (Ctrl+C again to kill)...\n";
-#endif
 
 /** @brief Exit code of a training that never passed its --until-passed suite, or an evaluation that failed. */
 constexpr int NotPassedExitCode = 3;
-
-std::uint64_t ReadCount(std::string const& option, std::string const& text)
-{
-    std::uint64_t count = 0;
-    auto const parsed = std::from_chars(text.data(), text.data() + text.size(), count);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || count == 0)
-        throw UsageError(option + " requires a positive 64-bit integer: '" + text + "'");
-    return count;
-}
-
-double ReadDouble(std::string const& option, std::string const& text)
-{
-    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front()))
-        || std::isspace(static_cast<unsigned char>(text.back())))
-    {
-        throw UsageError(option + " requires one finite number: '" + text + "'");
-    }
-    std::size_t consumed = 0;
-    double value = 0.0;
-    try
-    {
-        value = std::stod(text, &consumed);
-    }
-    catch (std::exception const&)
-    {
-        throw UsageError(option + " requires one finite number: '" + text + "'");
-    }
-    if (consumed != text.size() || !std::isfinite(value))
-    {
-        throw UsageError(option + " requires one finite number: '" + text + "'");
-    }
-    return value;
-}
-
-/** @brief The commands ParseOptions reads, as a set of bits. */
-enum CommandSet : unsigned
-{
-    TrainCommand = 1U,
-    EvalCommand = 2U,
-    PlayCommand = 4U,
-    TimelineCommand = 8U,
-    TransferCommand = 16U,
-    BenchCommand = 32U,
-    DemonstrateCommand = 64U,
-    ImproveCommand = 128U,
-    /** @brief Started by ppokit-worker for another computer, never by a user: no help mentions it. */
-    ServeEpisodesCommand = 256U,
-    ServeCollectionCommand = 512U,
-    EstimateCommand = 1024U,
-};
-
-/** @brief The two words a user types; the other `computers` commands are those of tools::RunComputers. */
-constexpr char EstimateName[] = "computers estimate";
-
-struct CommandName final
-{
-    std::string_view name;
-    unsigned command;
-};
-
-constexpr CommandName Commands[] = {{"train", TrainCommand}, {"eval", EvalCommand}, {"play", PlayCommand},
-    {"timeline", TimelineCommand}, {"transfer", TransferCommand}, {"bench", BenchCommand},
-    {"demonstrate", DemonstrateCommand}, {"improve", ImproveCommand},
-#if PPOSTUDIO_DISTRIBUTED
-    {"serve-episodes", ServeEpisodesCommand},
-    {"serve-collection", ServeCollectionCommand},
-    {EstimateName, EstimateCommand},
-#endif
-};
-
-struct OptionScope final
-{
-    std::string_view name;
-    /** @brief The commands that read the option; the others refuse it. */
-    unsigned commands;
-};
-
-/** @brief Every option of ParseOptions and the commands it applies to. */
-constexpr OptionScope OptionScopes[] = {
-    {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
-            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand},
-    {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand},
-    {"--updates", TrainCommand | BenchCommand},
-    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand},
-    {"--computers", TrainCommand | EvalCommand | BenchCommand},
-    {"--until-update", TrainCommand},
-    {"--save-every", TrainCommand},
-    {"--fresh", TrainCommand},
-    {"--resume", TrainCommand},
-    {"--until-passed", TrainCommand},
-    {"--evaluate-every", TrainCommand},
-    {"--max-seconds", TrainCommand},
-    {"--probe-every", TrainCommand},
-    {"--team-diagnostics-every", TrainCommand},
-    {"--team-roles", TrainCommand},
-    {"--team-identities", TrainCommand},
-    {"--competition", TrainCommand},
-    {"--opponent", EvalCommand},
-    {"--history-every", TrainCommand},
-    {"--history-keep", TrainCommand},
-    {"--reward-weights", TrainCommand | DemonstrateCommand | ImproveCommand},
-    {"--curriculum", TrainCommand},
-    {"--no-curriculum", TrainCommand},
-    {"--until-curriculum", TrainCommand},
-    {"--restart-curriculum", TrainCommand},
-    {"--one-curriculum-stage", TrainCommand},
-    {"--curriculum-last-stage", TrainCommand},
-    {"--curriculum-threshold", TrainCommand},
-    {"--curriculum-hostile-zones", TrainCommand},
-    {"--curriculum-no-hostile-zones", TrainCommand},
-    {"--curriculum-objective-layout", TrainCommand},
-    {"--curriculum-stage", TrainCommand | EvalCommand | PlayCommand},
-    {"--best", EvalCommand | PlayCommand | DemonstrateCommand | ImproveCommand},
-    {"--model", EvalCommand | PlayCommand | DemonstrateCommand},
-    {"--policy", EvalCommand | PlayCommand | DemonstrateCommand | ImproveCommand},
-    {"--teacher", EvalCommand | PlayCommand},
-    {"--seed", DemonstrateCommand},
-    {"--name", DemonstrateCommand},
-    {"--environment-state", EvalCommand | PlayCommand},
-    {"--suite", EvalCommand | PlayCommand | TimelineCommand},
-    {"--episodes", PlayCommand | TimelineCommand | DemonstrateCommand},
-    {"--realtime", PlayCommand},
-    {"--step-seconds", PlayCommand},
-    {"--replay", EvalCommand},
-    {"--report-file", EvalCommand},
-    {"--xray", EvalCommand | TimelineCommand},
-    {"--from", TransferCommand},
-    {"--algorithm", ImproveCommand},
-    {"--settings", ImproveCommand},
-    {"--json", BenchCommand | EstimateCommand},
-};
-
-/** @brief "play", "play and eval" or "train, eval and play": the commands of a set, for a message. */
-std::string CommandNames(unsigned commands)
-{
-    std::vector<std::string_view> names;
-    for (CommandName const& known : Commands)
-        if ((known.command & commands) != 0) names.push_back(known.name);
-    std::string text;
-    for (std::size_t index = 0; index < names.size(); ++index)
-    {
-        if (index != 0) text += index + 1 == names.size() ? " and " : ", ";
-        text += names[index];
-    }
-    return text;
-}
-
-/**
- * @brief Refuses an option the command does not read (OptionScopes); an unknown one is left to the caller.
- * @throws UsageError naming the commands the option applies to.
- */
-void RequireOptionApplies(std::string_view option, unsigned command)
-{
-    auto const scope = std::find_if(std::begin(OptionScopes), std::end(OptionScopes),
-        [&](OptionScope const& known) { return known.name == option; });
-    if (scope == std::end(OptionScopes) || (scope->commands & command) != 0) return;
-    // play and eval may name the stage they play; the other curriculum options drive a training.
-    if (scope->commands == TrainCommand && option.find("curriculum") != std::string_view::npos)
-        throw UsageError("curriculum options apply only to train, except --curriculum-stage NAME for play and eval: "
-            + std::string(option));
-    throw UsageError(std::string(option) + " applies only to " + CommandNames(scope->commands));
-}
-
-Options ParseOptions(int argc, char** argv)
-{
-    Options options;
-    options.command = argv[1];
-    auto const command = std::find_if(std::begin(Commands), std::end(Commands),
-        [&](CommandName const& known) { return known.name == options.command; });
-    if (command == std::end(Commands))
-    {
-        throw UsageError("unknown command '" + options.command + "'");
-    }
-    for (int index = 2; index < argc; ++index)
-    {
-        std::string const argument = argv[index];
-        bool const hasValue = index + 1 < argc;
-        RequireOptionApplies(argument, command->command);
-        if (argument == "--fresh")
-        {
-            options.fresh = true;
-        }
-        else if (argument == "--resume")
-        {
-            options.requireResume = true;
-        }
-        else if (argument == "--realtime")
-        {
-            options.realtime = true;
-        }
-        else if (argument == "--best")
-        {
-            options.best = true;
-        }
-        else if (argument == "--teacher")
-        {
-            options.teacher = true;
-        }
-        else if (argument == "--computers")
-        {
-            options.computers = true;
-        }
-        else if (argument == "--json" && command->command == EstimateCommand)
-        {
-            options.answerJson = true;
-        }
-        else if (argument == "--replay")
-        {
-            options.replay = true;
-        }
-        else if (argument == "--until-curriculum")
-        {
-            options.untilCurriculum = true;
-        }
-        else if (argument == "--one-curriculum-stage")
-        {
-            options.oneCurriculumStage = true;
-        }
-        else if (argument == "--no-curriculum")
-        {
-            options.noCurriculum = true;
-        }
-        else if (argument == "--restart-curriculum")
-        {
-            options.restartCurriculum = true;
-        }
-        else if (argument == "--curriculum-hostile-zones")
-        {
-            options.curriculumHostileZones = true;
-        }
-        else if (argument == "--curriculum-no-hostile-zones")
-        {
-            options.curriculumHostileZones = false;
-        }
-        else if (argument == "--xray")
-        {
-            options.xray = true;
-        }
-        // Every flag without a value is above: a flag below takes the next argument.
-        else if (!hasValue)
-        {
-            throw UsageError("unknown argument or missing value: '" + argument + "'");
-        }
-        else if (argument == "--project")
-        {
-            options.project = argv[++index];
-        }
-        else if (argument == "--updates")
-        {
-            options.updates = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--until-update")
-        {
-            options.untilUpdate = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--save-every")
-        {
-            options.saveEvery = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--episodes")
-        {
-            options.episodes = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--seed")
-        {
-            options.demonstrationSeed = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--name")
-        {
-            options.demonstrationName = argv[++index];
-        }
-        else if (argument == "--competition" || argument == "--opponent")
-        {
-            auto& path = argument == "--competition" ? options.competition : options.opponent;
-            if (!path.empty() || !*argv[index + 1] || std::string_view(argv[index + 1]).rfind("--", 0) == 0)
-                throw UsageError("supply one file for " + argument);
-            path = argv[++index];
-        }
-        else if (argument == "--history-every")
-        {
-            options.historyEvery = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--history-keep")
-        {
-            options.historyKeep = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--step-seconds")
-        {
-            options.stepSeconds = ReadDouble(argument, argv[++index]);
-        }
-        else if (argument == "--until-passed")
-        {
-            options.untilPassed = argv[++index];
-        }
-        else if (argument == "--suite")
-        {
-            options.suite = argv[++index];
-        }
-        else if (argument == "--control")
-        {
-            options.controlEndpoint = argv[++index];
-        }
-        else if (argument == "--environment-state")
-        {
-            options.evaluationState = argv[++index];
-        }
-        else if (argument == "--report-file")
-        {
-            options.reportFile = fs::u8path(argv[++index]);
-            if (options.reportFile.empty()) throw UsageError("--report-file requires a path");
-        }
-        else if (argument == "--model")
-        {
-            options.model = argv[++index];
-            if (options.model.empty()) throw UsageError("--model requires a role");
-        }
-        else if (argument == "--policy")
-        {
-            options.policy = argv[++index];
-        }
-        else if (argument == "--team-diagnostics-every")
-        {
-            auto const count = ReadCount(argument, argv[++index]);
-            if (count > std::numeric_limits<std::uint32_t>::max() || options.teamEvery)
-                throw UsageError("Provide --team-diagnostics-every once, with a positive 32-bit interval.");
-            options.teamEvery = static_cast<std::uint32_t>(count);
-        }
-        else if (argument == "--team-roles" || argument == "--team-identities")
-        {
-            auto& labels = argument == "--team-roles" ? options.teamRoles : options.teamIdentities;
-            if (!labels.empty() || !argv[index + 1][0])
-                throw UsageError(argument + " needs one comma-separated list of slot labels.");
-            labels = argv[++index];
-        }
-        else if (argument == "--probe-every")
-        {
-            std::string const value = argv[++index];
-            auto const parsed = std::from_chars(value.data(), value.data() + value.size(), options.probeEvery);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.probeEvery == 0)
-                throw UsageError("--probe-every requires a positive 32-bit integer: '" + value + "'");
-        }
-        else if (argument == "--evaluate-every")
-        {
-            options.evaluateEvery = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--max-seconds")
-        {
-            options.maxSeconds = static_cast<double>(ReadCount(argument, argv[++index]));
-        }
-        else if (argument == "--curriculum")
-        {
-            options.curriculum = argv[++index];
-        }
-        else if (argument == "--curriculum-stage")
-        {
-            options.curriculumStage = argv[++index];
-        }
-        else if (argument == "--curriculum-last-stage")
-        {
-            options.curriculumLastStage = argv[++index];
-        }
-        else if (argument == "--curriculum-threshold")
-        {
-            options.curriculumThreshold = ReadDouble(argument, argv[++index]);
-        }
-        else if (argument == "--curriculum-objective-layout")
-        {
-            options.curriculumObjectiveLayout = argv[++index];
-        }
-        else if (argument == "--from")
-        {
-            options.from = argv[++index];
-        }
-        else if (argument == "--algorithm")
-        {
-            options.improveAlgorithm = argv[++index];
-        }
-        else if (argument == "--settings")
-        {
-            options.improveSettings = argv[++index];
-        }
-        else if (argument == "--threads")
-        {
-            std::string const value = argv[++index];
-            options.threads = value == "auto" ? 0 : static_cast<std::size_t>(ReadCount(argument, value));
-        }
-        else if (argument == "--json")
-        {
-            options.json = argv[++index];
-        }
-        else if (argument == "--reward-weights")
-        {
-            options.rewardWeights = argv[++index];
-        }
-        else
-        {
-            throw UsageError("unknown argument '" + argument + "'");
-        }
-    }
-    if (options.project.empty())
-    {
-        throw UsageError("--project DIR is required");
-    }
-    if (options.fresh && options.requireResume) throw UsageError("choose one of --fresh and --resume");
-    if (options.untilUpdate && options.updates)
-    {
-        throw UsageError("--updates and --until-update both say when to stop: give one");
-    }
-    auto const selections = static_cast<int>(options.best) + !options.policy.empty() + !options.model.empty();
-    if (selections > 1) throw UsageError("select one of --best, --policy and --model");
-    if (options.teacher && selections != 0) throw UsageError("--teacher plays the teacher: give no --best, --policy or --model");
-    if (options.teacher && !options.evaluationState.empty())
-        throw UsageError("--environment-state goes with a trained agent: a teacher plays from a new game");
-    if (options.teacher && options.xray) throw UsageError("--xray shows the decisions of a network, and a teacher has none");
-    if (options.model == "BEST") options.best = true;
-    if (options.command == "transfer" && options.from.empty())
-        throw UsageError("transfer takes --from FILE");
-#if !PPOSTUDIO_DISTRIBUTED
-    if (options.computers) throw UsageError("--computers: this PPOStudio was built without the work on several computers");
-#endif
-    if (options.xray && options.command == "eval" && !options.replay)
-        throw UsageError("--xray goes with --replay: the X-ray is recorded beside the replay");
-    if (!options.reportFile.empty() && (options.suite.empty() || options.replay))
-        throw UsageError("--report-file requires one --suite and no --replay");
-    if (!options.reportFile.empty() && fs::exists(fs::symlink_status(options.reportFile)))
-        throw UsageError("--report-file needs a new file. The existing file is unchanged.");
-    if (options.historyKeep && options.historyEvery == 0)
-        throw UsageError("--history-keep K goes with --history-every N");
-    if (options.historyKeep && *options.historyKeep < runtime::MinimumHistoryKeep)
-        throw UsageError("--history-keep requires at least " + std::to_string(runtime::MinimumHistoryKeep)
-            + ": the first and the newest snapshots are always kept");
-    if (!std::isfinite(options.stepSeconds) || options.stepSeconds <= 0.0 || options.stepSeconds > 86400.0)
-        throw UsageError("--step-seconds must be finite and in (0, 86400]");
-    if (options.noCurriculum && (!options.curriculum.empty() || options.untilCurriculum || options.restartCurriculum
-        || !options.curriculumStage.empty() || options.oneCurriculumStage || !options.curriculumLastStage.empty()))
-        throw UsageError("--no-curriculum cannot be combined with curriculum selection");
-    if (options.curriculumThreshold
-        && (*options.curriculumThreshold < 0.0 || *options.curriculumThreshold > 1.0))
-        throw UsageError("--curriculum-threshold must be in [0,1]");
-    return options;
-}
-
-/** @brief What `ppokit-run --help` prints: what each command is for, then every option. */
-void PrintUsage(std::ostream& stream)
-{
-    stream << "Run it from anywhere; --project is the folder that holds project.json.\n\n"
-              "  train       learn, or continue from the last checkpoint\n"
-              "  eval        measure a policy on a suite of eval/\n"
-              "  play        run a policy and print what each episode returned\n"
-              "  demonstrate record what a teacher, or a trained agent, does: demonstrations to learn from\n"
-              "  demonstrations  check the files of demonstrations/, yours included\n"
-              "  improve     go on from the copy of a teacher, to do better than it\n"
-              "  timeline    replay what the agent could do at each saved step of its training\n"
-              "  report      one HTML page that explains a run: start here when it does not learn\n"
-              "  compare     two runs side by side\n"
-              "  rewards     which reward channels drive the learning\n"
-              "  sweep       try your own settings on several seeds\n"
-              "  tune        search better settings around the current ones\n"
-              "  xray-audit  check that a recorded evaluation matches the policy\n"
-              "  xray-shift  see how decisions change when one input moves\n"
-              "  bench       where the time goes\n"
-              "  transfer    start from the weights of another project\n"
-              "  export      the trained agent as one C header\n"
-              "  export-onnx save the trained actor as a standalone ONNX model\n"
-              "  import-onnx create a new policy from a compatible ONNX model\n\n";
-    stream << "ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]\n"
-              "                 [--evaluate-every N] [--max-seconds S] [--threads auto|N] [--probe-every N] [--reward-weights FILE]\n"
-              "                 [--team-diagnostics-every N [--team-roles A,B] [--team-identities X,Y]]\n"
-              "                 [--no-curriculum | --curriculum FILE] [--history-every N [--history-keep K]] [--competition FILE]\n"
-              "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage] [--restart-curriculum] [--computers]\n"
-              "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
-              "                 [--curriculum-stage NAME] [--replay [--xray] | --report-file NEW_FILE] [--teacher] [--opponent FILE]\n"
-              "                 [--threads auto|N] [--computers]\n"
-              "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
-              "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME] [--teacher]\n"
-              "ppokit-run demonstrate --project DIR [--episodes N] [--seed S] [--name NAME] [--best | --model ROLE | --policy FILE] [--reward-weights FILE]\n"
-              "ppokit-run improve --project DIR [--algorithm sac|ppo] [--settings FILE] [--best | --policy FILE] [--reward-weights FILE]\n"
-              "ppokit-run timeline --project DIR [--suite NAME] [--episodes E] [--xray]\n"
-              "ppokit-run transfer --project DIR --from FILE\n"
-              "ppokit-run bench --project DIR [--updates N] [--threads auto|N] [--computers] [--json FILE]\n"
-              "train, eval, play, timeline, demonstrate, improve: [--control PORT/SESSION] from the Studio\n";
-    tools::PrintToolUsage(stream);
-#if PPOSTUDIO_DISTRIBUTED
-    tools::PrintComputersUsage(stream);
-#endif
-}
-
-/** @brief The suites of the project's eval/ folder, read with the task's episode metrics. */
-std::vector<eval::EvaluationSuite> LoadSuites(schema::Project const& project, schema::TaskSchema const& task)
-{
-    std::vector<fs::path> files;
-    if (fs::is_directory(project.Evaluations()))
-    {
-        for (fs::directory_entry const& entry : fs::directory_iterator(project.Evaluations()))
-        {
-            if (entry.path().extension() == ".json")
-            {
-                files.push_back(entry.path());
-            }
-        }
-    }
-    std::sort(files.begin(), files.end());
-    std::vector<eval::EvaluationSuite> suites;
-    // A project keeps one BEST, whose files have fixed names (best_store.hpp): one suite ranks it.
-    std::string ranking;
-    for (fs::path const& file : files)
-    {
-        suites.push_back(eval::LoadEvaluationSuite(file, task.metrics));
-        tools::RequireNewSuiteName(files, suites);
-        if (suites.back().best.empty()) continue;
-        if (!ranking.empty())
-        {
-            throw std::runtime_error(project.Evaluations().string() + ": suites '" + ranking + "' and '"
-                + suites.back().name + "' both declare \"best\": a project keeps one BEST, ranked by one suite");
-        }
-        ranking = suites.back().name;
-    }
-    return suites;
-}
 
 /** @brief The suite named `name`, or null. */
 eval::EvaluationSuite const* FindSuite(std::vector<eval::EvaluationSuite> const& suites, std::string const& name)
@@ -943,7 +319,8 @@ RunSetup Prepare(Options& options)
     if (setup.project.environmentRunProfile)
         setup.profile = setup.environment->RunProfile(setup.project.root, 0);
     setup.references = schema::LoadPolicyReferences(setup.project.root);
-    setup.suites = LoadSuites(setup.project, setup.task);
+    setup.suites = runtime::ProjectSuites(setup.project, setup.task);
+    tools::RequireOneRanking(setup.project, setup.suites);
     for (eval::EvaluationSuite& suite : setup.suites)
     {
         if (options.evaluateEvery != 0 && suite.everyUpdates != 0)
@@ -965,33 +342,6 @@ RunSetup Prepare(Options& options)
             + "' does not run during training: give it \"during_training\": {\"every_updates\": N}");
     }
     return setup;
-}
-
-/** @brief Weights in force at update `updates` of an earlier journal of this run, if any. */
-std::vector<double> WeightsInForce(fs::path const& journal, std::uint64_t updates, std::size_t channels)
-{
-    if (!fs::exists(journal))
-    {
-        return {};
-    }
-    runtime::RunLog const log = runtime::LoadRunLog(journal);
-    if (log.header.channels.size() != channels)
-    {
-        return {};
-    }
-    std::vector<double> weights;
-    for (runtime::RunChannel const& channel : log.header.channels)
-    {
-        weights.push_back(channel.weight);
-    }
-    for (runtime::WeightChange const& change : log.weightChanges)
-    {
-        if (change.fromUpdate <= updates + 1 && change.weights.size() == channels)
-        {
-            weights = change.weights;
-        }
-    }
-    return weights;
 }
 
 /** @brief The times of an update as journal metrics (seconds, environment steps per second). */
@@ -1237,11 +587,11 @@ void WriteCurriculumStatus(schema::Project const& project, std::string const& te
         artifacts::AtomicWriteOptions{}, "curriculum status");
 }
 
-/** @brief Independent reasons to finish after the scheduled campaigns of an update. */
+/** @brief What the campaigns of an update changed for the training. */
 struct CampaignOutcome final
 {
+    /** @brief The suite of --until-passed reached its goal. */
     bool goalReached = false;
-    bool curriculumEnded = false;
     /** @brief A promotion gave the training environments another stage: their episodes cannot go on. */
     bool trainingStageChanged = false;
 };
@@ -1252,122 +602,6 @@ CampaignResult PlayWith(CampaignHelpers* helpers, Campaign const& campaign, Camp
 {
     if (helpers != nullptr) return helpers->Play(campaign, files, players, threads, control);
     return PlayCampaign(campaign, players, threads, control);
-}
-
-/**
- * @brief Evaluate the just-published generation with its own actor, environment state and weights,
- *        and report each result to the common curriculum engine.
- * @details The generation names the campaigns it still waits for: each one is struck off once
- * its results are recorded, in the publication of the curriculum state it changed, so that a
- * run interrupted at any point plays the others again and counts none twice.
- * @param due Suites to play (DueCampaigns, or CampaignsToResume).
- * @param resumed The campaigns of an interrupted run: it may have recorded a result already.
- * @param helpers Those of the training, asked again for each suite: a stage applied after one may lose a computer. May be null.
- * @return Whether the requested suite or the common curriculum ended training, and whether a
- *         promotion changed the stage of the training environments (the caller then abandons
- *         the episodes in progress).
- */
-CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, std::uint64_t updates,
-    std::vector<std::string> due, bool resumed,
-    TrainedEnvironments& training, runtime::ObserverSet& observers, runtime::RunLogWriter& journal,
-    ipc::Worker* control, runtime::CurriculumEngine* curriculum, PausedCurriculum const* paused, RolloutHelpers* helpers)
-{
-    auto const generation = runtime::VerifyPublication(setup.project);
-    if (!generation || generation->update != updates)
-        throw std::runtime_error("training campaign requires the complete publication of update " + std::to_string(updates));
-    auto const file = setup.project.TrainingPolicy();
-    CampaignOutcome outcome;
-    std::string publishedState = generation->state;
-    std::optional<CurriculumEvaluationContext> evaluationContext;
-    if (curriculum)
-    {
-        evaluationContext = CurriculumEvaluationContext{
-            curriculum->StageName(), curriculum->Payload(curriculum->Stage()), curriculum->Stage()};
-    }
-    for (eval::EvaluationSuite const& suite : setup.suites)
-    {
-        auto const waiting = std::find(due.begin(), due.end(), suite.name);
-        if (waiting == due.end())
-        {
-            continue;
-        }
-        auto const actor = OpenActor(setup, file, generation->policyDigest);
-        CampaignPlayers players{*actor, observers};
-        players.another = [&] { return CampaignSeat{OpenActor(setup, file, generation->policyDigest), {}}; };
-        ProcessControl playing(control);
-        auto report = PlayWith(helpers ? helpers->Campaigns() : nullptr, {setup, suite, generation->state, generation->rewardWeights, evaluationContext},
-            {file, generation->policyDigest, {}, {}}, players, options.threads.value_or(0), playing).report;
-        report.policySha256 = generation->policyDigest;
-        // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
-        eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
-        // The BEST keeps the training state (a training resumes from it) and, apart, the stage
-        // the campaign applied on top of it: a replay of the BEST plays what this campaign scored.
-        std::optional<eval::CampaignStage> campaignStage;
-        if (evaluationContext) campaignStage = eval::CampaignStage{evaluationContext->name, evaluationContext->payload};
-        bool promoted = !suite.best.empty()
-            && eval::OfferBest(setup.project.Checkpoints(), suite, updates, candidate, report, generation->state,
-                generation->rewardWeights, campaignStage);
-        if (resumed && !promoted && !suite.best.empty())
-        {
-            // Promoted just before the interruption: this campaign's own BEST does not rank above itself.
-            auto const best = eval::ReadBest(setup.project.Checkpoints(), suite.name);
-            promoted = best && best->update == updates && best->sha256 == generation->policyDigest;
-        }
-        if (!resumed || !CampaignJournaled(journal.Path(), suite.name, updates))
-            journal.WriteEvaluation(ToRecord(updates, report, promoted));
-        PrintCampaign(report, updates, promoted);
-        // Every due suite observes the original evaluation context. The training state,
-        // however, must include each completed campaign even if Stop interrupts a later one.
-        bool curriculumChanged = false;
-        if (curriculum)
-        {
-            std::vector<std::pair<std::string, double>> metrics;
-            for (std::string const& name : eval::BuiltInMetrics()) metrics.emplace_back(name, report.Metric(name));
-            for (eval::NamedValue const& aggregate : report.aggregates)
-                metrics.emplace_back(aggregate.name, aggregate.value);
-            std::size_t const active = curriculum->ActiveStage();
-            runtime::CurriculumDecision const decision = curriculum->RecordEvaluation(report.suite, metrics, report.Passed());
-            std::cout << "curriculum: " << decision.reason << std::endl;
-            outcome.curriculumEnded = outcome.curriculumEnded || decision.completed;
-            curriculumChanged = decision.changed;
-            // The environments take the active stage before the state below is published: after
-            // a promotion, the new stage's schedule at this update; after the completion, the
-            // final stage, which a rehearsal block may have left.
-            if (decision.changed || curriculum->ActiveStage() != active)
-            {
-                training.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-                outcome.trainingStageChanged = true;
-            }
-        }
-        // Once a campaign promotes, the others of this update are not played (below).
-        if (curriculumChanged) due.clear();
-        else due.erase(waiting);
-        std::string const state = EncodeTrainingState(training.TrainingStates(), curriculum, paused, training.competition.get());
-        if (state != publishedState)
-        {
-            // Reuse the published artifact bytes: a curriculum transition does not update weights.
-            runtime::PublishGeneration(setup.project, updates, state, generation->rewardWeights,
-                [&](fs::path const& learner, fs::path const& policy) {
-                    fs::copy_file(setup.project.LatestCheckpoint(), learner);
-                    fs::copy_file(file, policy);
-                    if (artifacts::Sha256OfFile(learner) != generation->trainingDigest
-                        || artifacts::Sha256OfFile(policy) != generation->policyDigest)
-                    {
-                        throw std::runtime_error("published artifacts changed during curriculum state publication");
-                    }
-                },
-                due);
-            publishedState = state;
-            // The promotion is published: the status the Studio reads must name the new stage too.
-            if (curriculum) WriteCurriculumStatus(setup.project, curriculum->StatusJson());
-        }
-        else runtime::SetPendingCampaigns(setup.project, due);
-        outcome.goalReached = outcome.goalReached || (suite.name == options.untilPassed && report.GoalReached());
-        // Every due campaign evaluated the stage captured before this loop. Once it
-        // promotes, another suite must wait for a publication under the new payload.
-        if (curriculumChanged) break;
-    }
-    return outcome;
 }
 
 /**
@@ -1385,26 +619,6 @@ void AbandonEpisodes(Trainee& trainee, runtime::RewardLedger& ledger, TrainedEnv
 }
 
 /**
- * @brief The files of a training run: its checkpoint, policy, journal, environment states,
- *        and the BEST of each suite with its generations.
- */
-std::vector<fs::path> RunFiles(RunSetup const& setup)
-{
-    schema::Project const& project = setup.project;
-    fs::path const checkpoints = project.Checkpoints();
-    std::vector<fs::path> files{project.LatestCheckpoint(), project.TrainingPolicy(), project.Journal(),
-        runtime::TrainingStateFolder(checkpoints), checkpoints / "generation.json",
-        // The learning history of the run and the timelines made from it: a fresh run starts its own.
-        runtime::HistoryFolder(checkpoints), checkpoints / runtime::TimelineFolderName};
-    if (tools::Competition::Managed(checkpoints / "opponents")) files.push_back(checkpoints / "opponents");
-    auto const best = eval::BestRunFiles(checkpoints, setup.suites, project.TrainingPolicy());
-    files.insert(files.end(), best.begin(), best.end());
-    if (!project.externalCurriculumProgress.empty())
-        files.push_back(project.root / project.externalCurriculumProgress);
-    return files;
-}
-
-/**
  * @brief The former run of a project while a run that does not resume takes its place.
  * @details Such a run starts from nothing of an earlier one: Archive() moves the former
  * run's files to checkpoints/archive/run-..., never overwriting them. It is the point of no
@@ -1417,7 +631,7 @@ class FormerRunArchive final
 {
 public:
     explicit FormerRunArchive(RunSetup const& setup)
-        : checkpoints_(setup.project.Checkpoints()), files_(RunFiles(setup))
+        : checkpoints_(setup.project.Checkpoints()), files_(runtime::RunFiles(setup.project, setup.suites))
     {
     }
     FormerRunArchive(FormerRunArchive const&) = delete;
@@ -1528,21 +742,6 @@ struct UpdateBoundary final
 };
 
 /**
- * @brief Reads the update boundary the run is at.
- * @param environments Environments of the run, for their states.
- * @param weights Reward weights in force.
- * @param curriculum Curriculum of the run, or null.
- * @param paused Curriculum progress carried by a run without curriculum, or null.
- */
-UpdateBoundary ReadBoundary(TrainedEnvironments const& environments, std::vector<double> const& weights,
-    runtime::CurriculumEngine const* curriculum, PausedCurriculum const* paused)
-{
-    UpdateBoundary boundary{EncodeTrainingState(environments.TrainingStates(), curriculum, paused, environments.competition.get()), weights, {}};
-    if (curriculum != nullptr) boundary.curriculumStatus = curriculum->StatusJson();
-    return boundary;
-}
-
-/**
  * @brief Stages both artifacts of the learner and publishes them with the state of `boundary`.
  * @param trainee The learner, at the update of `boundary` (or back at it after a failed update).
  * @param campaigns Suites to play on this generation (runtime::PublishedGeneration::pendingCampaigns).
@@ -1553,14 +752,6 @@ void PublishBoundary(Trainee& trainee, schema::Project const& project, UpdateBou
     runtime::PublishGeneration(project, trainee.Updates(), boundary.state, boundary.weights,
         [&](fs::path const& training, fs::path const& policy) { trainee.Save(training, policy); }, campaigns);
     if (boundary.curriculumStatus) WriteCurriculumStatus(project, *boundary.curriculumStatus);
-}
-
-/** @brief Stage both artifacts and publish them with the state of their update. */
-void SaveRun(Trainee& trainee, schema::Project const& project, TrainedEnvironments const& environments,
-    std::vector<double> const& weights, runtime::CurriculumEngine const* curriculum, PausedCurriculum const* paused,
-    std::vector<std::string> const& campaigns = {})
-{
-    PublishBoundary(trainee, project, ReadBoundary(environments, weights, curriculum, paused), campaigns);
 }
 
 /**
@@ -1663,20 +854,61 @@ runtime::OrchestrationPlan SelectedCurriculumPlan(runtime::OrchestrationPlan pla
 }
 
 /**
- * @brief Refuses a curriculum that waits for an evaluation suite the project does not have: its
- *        stage would never be passed.
+ * @brief Refuses a curriculum that waits for an evaluation suite the project does not have, or for a
+ *        metric that its evaluations or its episodes do not measure: its stage would never be passed.
  */
-void RequireStageSuites(runtime::OrchestrationPlan const& plan, RunSetup const& setup)
+void RequireStagePromotions(runtime::OrchestrationPlan const& plan, RunSetup const& setup)
 {
+    std::vector<std::string> const measured = eval::MetricNames(setup.task.metrics);
     for (runtime::OrchestrationStage const& stage : plan.stages)
     {
-        std::string const& suite = stage.promotion.suite;
-        if (stage.promotion.source == runtime::PromotionSource::Evaluation && !suite.empty()
-            && FindSuite(setup.suites, suite) == nullptr)
+        runtime::PromotionCriterion const& promotion = stage.promotion;
+        if (promotion.source == runtime::PromotionSource::Episode)
+            (void)PromotionFlag(setup.task, stage.name, promotion.metric);
+        if (promotion.source != runtime::PromotionSource::Evaluation) continue;
+        if (!promotion.suite.empty() && FindSuite(setup.suites, promotion.suite) == nullptr)
         {
-            throw std::runtime_error("PPOKit curriculum: stage '" + stage.name + "' waits for the evaluation suite '" + suite
+            throw std::runtime_error("PPOKit curriculum: stage '" + stage.name + "' waits for the evaluation suite '" + promotion.suite
                 + "', which " + setup.project.Evaluations().string() + " does not have" + tools::AvailableSuites(setup.suites));
         }
+        // Without a metric, the stage is passed with the gates of the suite.
+        if (promotion.metric.empty() || std::find(measured.begin(), measured.end(), promotion.metric) != measured.end()) continue;
+        std::string names;
+        for (std::string const& name : measured) names += (names.empty() ? "" : ", ") + name;
+        throw std::runtime_error("PPOKit curriculum: stage '" + stage.name + "': unknown metric '" + promotion.metric
+            + "' (available: " + names + ")");
+    }
+}
+
+/**
+ * @brief Refuses a training that could never pass one of its stages: the evaluation suite it waits for does not run during
+ *        training.
+ * @details Two trainings may stay at such a stage, and one line says why: the practice of the last stage, and a training told
+ * how many updates to make or how long to last. --until-curriculum asks for every stage to be passed. The stages before the
+ * current one, those after it in a run of one stage, and those that never advance by themselves wait for nothing.
+ */
+void RequireStageEvaluations(runtime::OrchestrationPlan const& plan, runtime::CurriculumEngine const& curriculum,
+    RunSetup const& setup, Options const& options)
+{
+    if (curriculum.Completed()) return;
+    std::size_t const end = options.oneCurriculumStage ? curriculum.Stage() + 1 : plan.stages.size();
+    for (std::size_t index = curriculum.Stage(); index < end; ++index)
+    {
+        runtime::OrchestrationStage const& stage = plan.stages[index];
+        std::string const& name = stage.promotion.suite;
+        if (stage.promotion.source != runtime::PromotionSource::Evaluation || !stage.autoAdvance
+            || std::any_of(setup.suites.begin(), setup.suites.end(), [&name](eval::EvaluationSuite const& suite) {
+                   return suite.everyUpdates != 0 && (name.empty() || suite.name == name);
+               }))
+            continue;
+        std::string const reason = "stage '" + stage.name + "' waits for "
+            + (name.empty() ? "an evaluation, and no suite of " + setup.project.Evaluations().string() + " runs during training: give one"
+                            : "the evaluation suite '" + name + "', which does not run during training: give it")
+            + " \"during_training\": {\"every_updates\": N}";
+        bool const practice = index + 1 == plan.stages.size() || options.updates || options.untilUpdate || options.maxSeconds > 0.0;
+        if (options.untilCurriculum || !practice) throw std::runtime_error("PPOKit curriculum: " + reason);
+        std::cout << "Curriculum: " << reason << ".\n";
+        return;
     }
 }
 
@@ -1747,6 +979,33 @@ void RequireCollectionApart(RunSetup const& setup)
     if (setup.network->CollectsApart()) return;
     throw std::runtime_error(setup.project.Training().filename().string() + " asks for \"random\": \"per_environment\", but the network library "
         + setup.network->Path().filename().string() + " does not play its environments apart: build it with this PPOStudio, or remove the key");
+}
+
+/** @brief Whether an observer is the project's Visualiseur: it sends what it reads to a "port". */
+bool SendsFrames(schema::ObserverSpec const& observer)
+{
+    auto const config = nlohmann::json::parse(observer.config, nullptr, false);
+    return config.is_object() && config.contains("port");
+}
+
+/**
+ * @brief Says that the live view will show nothing of this project: a frame of its world is larger
+ *        than a datagram, so none is sent. A replay takes it.
+ */
+void AnnounceLiveView(RunSetup const& setup)
+{
+    for (schema::ObserverSpec const& observer : setup.graphs.observers)
+    {
+        if (!SendsFrames(observer)) continue;
+        std::vector<view::FramePort> ports;
+        for (schema::ObservedInput const& input : observer.inputs)
+            ports.push_back({input.port, static_cast<std::uint32_t>(input.size)});
+        std::size_t const bytes = view::FrameWriter::SizeOf(ports, setup.environment->Info().agentCapacity);
+        if (bytes <= live::MaximumDatagram) continue;
+        std::cout << "The live view cannot show this world (" << bytes << " bytes per frame, " << live::MaximumDatagram
+                  << " at most): record a replay." << std::endl;
+        return;
+    }
 }
 
 /** @brief Says how many threads play the environments of a training apart from its learner. */
@@ -1960,8 +1219,7 @@ fs::path VisualiserLibrary(RunSetup const& setup)
 {
     for (schema::ObserverSpec const& observer : setup.graphs.observers)
     {
-        auto const config = nlohmann::json::parse(observer.config, nullptr, false);
-        if (observer.component.library && config.is_object() && config.contains("port")) return observer.component.library->Path();
+        if (observer.component.library && SendsFrames(observer)) return observer.component.library->Path();
     }
     return {};
 }
@@ -2035,6 +1293,16 @@ std::size_t FillingUpdates(RunSetup const& setup, bool resumed)
     return setup.plan.UpdatesBeforeLearning(resumed, remembered);
 }
 
+/** @brief Says how many updates of this session only fill the replay memory, when some do. */
+void AnnounceFilling(RunSetup const& setup, bool resumed)
+{
+    std::size_t const filling = FillingUpdates(setup, resumed);
+    if (filling == 0) return;
+    std::cout << (filling == 1 ? "The first update of this session only fills" : "The first " + std::to_string(filling)
+            + " updates of this session only fill")
+              << " the replay memory: the agent plays and learns nothing yet.\n";
+}
+
 int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control);
 fs::path ReportPath(RunSetup const& setup, Options const& options, std::string const& suite);
 
@@ -2090,31 +1358,9 @@ void ScoreTeacher(RunSetup const& setup, bool resume, ipc::Worker* control)
     }
 }
 
-/** @brief Takes the writer lock: at once, or once an eval or a play has finished the interrupted save it holds it for. */
-runtime::WriterLock HoldTraining(schema::Project const& project)
+/** @brief Refuses the options that the project cannot train with. */
+void RequireTrainOptions(RunSetup const& setup, Options const& options)
 {
-    constexpr std::chrono::milliseconds patience{3000};
-    constexpr std::chrono::milliseconds release{200};
-    auto const started = std::chrono::steady_clock::now();
-    for (;;)
-    {
-        try
-        {
-            return runtime::WriterLock(tools::TrainingOutputs(project));
-        }
-        catch (runtime::WriterLockHeld const&)
-        {
-            auto const waited = std::chrono::steady_clock::now() - started;
-            if (waited >= (runtime::SaveInProgress(project) ? patience : release)) throw;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds{20});
-    }
-}
-
-int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
-{
-    schema::Project const& project = setup.project;
-    // Reject unsupported probes before even creating a lock file or recovering an interrupted publication.
     if (!options.teamEvery && (!options.teamRoles.empty() || !options.teamIdentities.empty()))
         throw UsageError("Team labels require --team-diagnostics-every N.");
     if (options.teamEvery && setup.task.maximumAgents < 2)
@@ -2127,12 +1373,16 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (options.probeEvery != 0 && !setup.network->SupportsSingleAgentProbes())
         throw UsageError("--probe-every: this network library cannot measure the blocks of a single agent. Remove the "
                          "option (the train command of project.json may hold it). Teams use \"probes\" in training.json.");
-    runtime::WriterLock const writer = HoldTraining(project);
+}
+
+/**
+ * @brief Whether a training goes on from the checkpoint of the project; it starts a new run otherwise.
+ * @throws std::runtime_error when the checkpoint is missing, or when the BEST files belong to another suite.
+ */
+bool ResumesTraining(RunSetup const& setup, Options const& options)
+{
+    schema::Project const& project = setup.project;
     fs::path const checkpoints = project.Checkpoints();
-    fs::path const journalPath = project.Journal();
-    fs::create_directories(checkpoints);
-    runtime::RecoverPublication(project);
-    eval::RemoveAbandonedBestFiles(checkpoints);
     bool const haveCheckpoint = fs::is_regular_file(project.LatestCheckpoint());
     if (options.requireResume && !haveCheckpoint)
         throw std::runtime_error("--resume requires the training checkpoint at " + project.LatestCheckpoint().string());
@@ -2142,304 +1392,482 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // turn a requested/default continuation into an implicit fresh run.
     if (!haveCheckpoint && !options.fresh && fs::exists(checkpoints / "generation.json"))
         throw std::runtime_error("published training checkpoint is missing: " + project.LatestCheckpoint().string() + ". Put it back, or start a new training with --fresh");
-    // From here to the journal nothing of a former run is moved or written: a run that is
-    // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
-    if (setup.plan.Imitates()) AnnounceImitation(setup, options);
-    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup, {options.probeEvery, options.teamEvery, options.teamRoles, options.teamIdentities});
-    RequireEnvironments(setup, *trainee);
-    if (setup.plan.randomPerEnvironment) RequireCollectionApart(setup);
-    (void)GiveUpdateThreads(*trainee, options);
+    // A run that goes on keeps the BEST it finds; one that starts again archives it.
+    for (eval::EvaluationSuite const& suite : setup.suites)
+        if (resume && suite.everyUpdates != 0 && !suite.best.empty())
+            eval::RequireFreeBest(checkpoints, suite.name, {project.TrainingPolicy(), project.LatestCheckpoint(), {}});
+    return resume;
+}
+
+/** @brief What a training starts from: the checkpoint it resumes, or nothing. */
+struct TrainingStart final
+{
+    bool resume = false;
+    /** @brief Update of the checkpoint; 0 for a new run. */
+    std::uint64_t update = 0;
+    /** @brief The generation of the checkpoint; nothing for one that predates them. */
     std::optional<runtime::PublishedGeneration> generation;
+    /** @brief The state of that generation. */
+    std::optional<TrainingStateEnvelope> state;
+};
+
+/** @brief Loads the checkpoint of a training that resumes, and says so. */
+TrainingStart LoadStart(RunSetup const& setup, Trainee& trainee, bool resume)
+{
+    TrainingStart start;
+    start.resume = resume;
     if (resume)
     {
-        generation = runtime::VerifyPublication(project);
-        trainee->Load(project.LatestCheckpoint());
-        if (generation && generation->update != trainee->Updates())
+        fs::path const checkpoint = setup.project.LatestCheckpoint();
+        start.generation = runtime::VerifyPublication(setup.project);
+        trainee.Load(checkpoint);
+        if (start.generation && start.generation->update != trainee.Updates())
             throw std::runtime_error("learner update differs from publication");
-        std::cout << "Resuming from " << project.LatestCheckpoint().string() << " at update " << trainee->Updates()
-                  << ".\n";
+        std::cout << "Resuming from " << checkpoint.string() << " at update " << trainee.Updates() << ".\n";
     }
-    if (std::size_t const filling = FillingUpdates(setup, resume); filling != 0)
+    AnnounceFilling(setup, resume);
+    start.update = trainee.Updates();
+    if (start.generation) start.state = DecodeTrainingState(start.generation->state);
+    return start;
+}
+
+/** @brief The curriculum of a training: the one that runs, or the progress of the one that is switched off. */
+struct StartedCurriculum final
+{
+    /** @brief File of the one that runs; empty when none does. */
+    fs::path file;
+    std::optional<runtime::CurriculumEngine> engine;
+    std::optional<PausedCurriculum> paused;
+};
+
+/** @brief The curriculum file a training runs: that of --curriculum, else the project's when it is switched on; empty for none. */
+fs::path CurriculumFile(RunSetup const& setup, Options const& options)
+{
+    fs::path file = options.curriculum;
+    if (!file.empty() && file.is_relative()) file = setup.project.root / file;
+    if (!options.noCurriculum && file.empty() && setup.project.RunsCommonCurriculum())
+        file = setup.project.root / setup.project.externalCurriculum;
+    return file;
+}
+
+/**
+ * @brief The curriculum progress that a training carries while no curriculum runs, and what there is to say of it.
+ * @details Whatever switched it off (project.json, --no-curriculum, a run without the --curriculum FILE of the
+ * former ones), a resumed generation's progress is carried unchanged; only a run that does not resume (--fresh)
+ * forgets it.
+ */
+std::optional<PausedCurriculum> PauseCurriculum(RunSetup const& setup, Options const& options, TrainingStart const& start)
+{
+    std::optional<PausedCurriculum> paused;
+    if (start.state) paused = CurriculumToCarry(*start.state, start.update);
+    // A curriculum that never ran and is switched off in project.json, as in every new
+    // project, has nothing to say: the line is for a choice of this run, or a progress to keep.
+    if (!setup.project.externalCurriculum.empty())
     {
-        std::cout << (filling == 1 ? "The first update of this session only fills" : "The first " + std::to_string(filling)
-                + " updates of this session only fill")
-                  << " the replay memory: the agent plays and learns nothing yet.\n";
+        if (options.noCurriculum || paused)
+            std::cout << "Curriculum switched off "
+                      << (options.noCurriculum ? "by --no-curriculum" : "in " + setup.project.Manifest().filename().string())
+                      << ": standard training (its stages are kept).\n";
     }
-    auto const startUpdate = trainee->Updates();
-    fs::path curriculumFile = options.curriculum;
-    if (!curriculumFile.empty() && curriculumFile.is_relative()) curriculumFile = project.root / curriculumFile;
-    if (!options.noCurriculum && curriculumFile.empty() && project.RunsCommonCurriculum())
-        curriculumFile = project.root / project.externalCurriculum;
-    // No curriculum runs. Whatever switched it off (project.json, --no-curriculum, a run
-    // without the --curriculum FILE of the former ones), a resumed generation's progress is
-    // carried unchanged; only a run that does not resume (--fresh) forgets it.
-    std::optional<PausedCurriculum> pausedCurriculum;
-    if (curriculumFile.empty())
+    else if (paused)
+        std::cout << "No curriculum runs: standard training.\n";
+    if (paused)
+        std::cout << "Its progress up to update " << paused->since << " is kept for when it is switched on again.\n";
+    return paused;
+}
+
+/** @brief Puts a curriculum where the training goes on with it: at the progress of the checkpoint, or at the start of a stage. */
+void PlaceCurriculum(runtime::CurriculumEngine& curriculum, runtime::OrchestrationPlan const& plan, Options const& options,
+    TrainingStart const& start)
+{
+    std::string changed;
+    if (start.state && RestoreCurriculumProgress(curriculum, *start.state, start.update, options.restartCurriculum, changed))
     {
-        if (generation) pausedCurriculum = CurriculumToCarry(DecodeTrainingState(generation->state), generation->update);
-        // A curriculum that never ran and is switched off in project.json, as in every new
-        // project, has nothing to say: the line is for a choice of this run, or a progress to keep.
-        if (!project.externalCurriculum.empty())
-        {
-            if (options.noCurriculum || pausedCurriculum)
-                std::cout << "Curriculum switched off "
-                          << (options.noCurriculum ? "by --no-curriculum" : "in " + project.Manifest().filename().string())
-                          << ": standard training (its stages are kept).\n";
-        }
-        else if (pausedCurriculum)
-            std::cout << "No curriculum runs: standard training.\n";
-        if (pausedCurriculum)
-            std::cout << "Its progress up to update " << pausedCurriculum->since
-                      << " is kept for when it is switched on again.\n";
+        if (!options.curriculumStage.empty() && curriculum.StageName() != options.curriculumStage)
+            throw UsageError("--curriculum-stage '" + options.curriculumStage
+                + "' differs from resumed stage '" + curriculum.StageName() + "'");
+        return;
     }
-    std::optional<runtime::CurriculumEngine> curriculum;
-    if (!curriculumFile.empty())
+    // The stage named; else, for a plan that changed, the stage the training had
+    // reached (the rule the Studio announces, editor::ResumeOfCurriculumState);
+    // else the first one: a new run, or a checkpoint that predates the common state
+    // envelope, which is a baseline and not an in-flight common curriculum.
+    std::optional<std::size_t> stage = 0;
+    if (!options.curriculumStage.empty()) stage = curriculum.StageIndex(options.curriculumStage);
+    else if (!changed.empty()) stage = editor::ResumeOfCurriculumState(plan, *start.state->curriculum).index;
+    if (!stage) throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
+    curriculum.Restore(*stage, 0, 0, start.update, start.update);
+    if (!changed.empty())
+        std::cout << changed << ": the trained agent is kept and the curriculum starts again at stage '"
+                  << curriculum.StageName() << "'.\n";
+}
+
+/** @brief The curriculum a training runs, where it goes on or starts, or the progress it only carries. */
+StartedCurriculum StartCurriculum(RunSetup const& setup, Options const& options, TrainingStart const& start)
+{
+    StartedCurriculum started;
+    started.file = CurriculumFile(setup, options);
+    if (started.file.empty()) started.paused = PauseCurriculum(setup, options, start);
+    else
     {
-        runtime::OrchestrationPlan const plan = SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(curriculumFile), options);
-        RequireStageSuites(plan, setup);
-        curriculum.emplace(plan);
-        if (generation)
-        {
-            TrainingStateEnvelope const state = DecodeTrainingState(generation->state);
-            std::string changed;
-            if (RestoreCurriculumProgress(*curriculum, state, startUpdate, options.restartCurriculum, changed))
-            {
-                if (!options.curriculumStage.empty() && curriculum->StageName() != options.curriculumStage)
-                    throw UsageError("--curriculum-stage '" + options.curriculumStage
-                        + "' differs from resumed stage '" + curriculum->StageName() + "'");
-            }
-            else
-            {
-                // The stage named; else, for a plan that changed, the stage the training had
-                // reached (the rule the Studio announces, editor::ResumeOfCurriculumState);
-                // else the first one.
-                std::size_t stage = 0;
-                if (!options.curriculumStage.empty())
-                    stage = curriculum->StageIndex(options.curriculumStage).value_or(curriculum->Stages());
-                else if (!changed.empty())
-                    stage = editor::ResumeOfCurriculumState(plan, *state.curriculum).index;
-                if (stage == curriculum->Stages())
-                    throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
-                curriculum->Restore(stage, 0, 0, startUpdate, startUpdate);
-                if (!changed.empty())
-                    std::cout << changed << ": the trained agent is kept and the curriculum starts again at stage '"
-                              << curriculum->StageName() << "'.\n";
-            }
-        }
-        else if (resume)
-        {
-            // Historical checkpoints predate the common state envelope. They are a baseline,
-            // not an in-flight common curriculum: attach the plan at its first stage now.
-            std::size_t const stage = options.curriculumStage.empty() ? 0
-                : curriculum->StageIndex(options.curriculumStage).value_or(curriculum->Stages());
-            if (stage == curriculum->Stages())
-                throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
-            curriculum->Restore(stage, 0, 0, startUpdate, startUpdate);
-        }
-        else if (!options.curriculumStage.empty())
-        {
-            auto const stage = curriculum->StageIndex(options.curriculumStage);
-            if (!stage) throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
-            curriculum->Restore(*stage, 0, 0, startUpdate, startUpdate);
-        }
+        runtime::OrchestrationPlan const plan = SelectedCurriculumPlan(runtime::LoadOrchestrationPlan(started.file), options);
+        RequireStagePromotions(plan, setup);
+        started.engine.emplace(plan);
+        PlaceCurriculum(*started.engine, plan, options, start);
+        RequireStageEvaluations(plan, *started.engine, setup, options);
     }
-    if (options.untilCurriculum && !curriculum)
-        throw UsageError("--until-curriculum requires a curriculum that is declared and switched on, or --curriculum FILE");
+    // --restart-curriculum is no such choice: it only says what a curriculum that runs does, and the Studio adds it by itself.
+    if (std::string const option = CurriculumOption(options); !started.engine && !option.empty())
+        throw UsageError(option + " requires a curriculum that is declared and switched on, or --curriculum FILE");
+    return started;
+}
+
+/** @brief How far a training goes, and how often it saves. */
+struct TrainingBudget final
+{
+    /** @brief Its last update. */
+    std::uint64_t target = 0;
+    /** @brief It has no last update: it goes on until its curriculum is completed. */
+    bool unlimited = false;
+    /** @brief Updates between two checkpoints. */
+    std::uint64_t saveEvery = 0;
+};
+
+/** @brief What the options ask of a training that starts at update `startUpdate`, else what the profile of its environment says. */
+TrainingBudget BudgetOf(RunSetup const& setup, Options const& options, std::uint64_t startUpdate)
+{
+    constexpr std::uint64_t defaultAdditionalUpdates = 100;
+    constexpr std::uint64_t defaultSaveInterval = 10;
     auto absoluteLimit = options.untilUpdate;
     if (!options.untilCurriculum && !absoluteLimit && !options.updates && setup.profile)
         absoluteLimit = setup.profile->maxUpdates;
-    constexpr std::uint64_t defaultAdditionalUpdates = 100;
-    constexpr std::uint64_t defaultSaveInterval = 10;
     std::uint64_t const additional = options.updates.value_or(defaultAdditionalUpdates);
     if (!absoluteLimit && additional > std::numeric_limits<std::uint64_t>::max() - startUpdate)
         throw UsageError("requested training update would overflow");
-    std::uint64_t const target = options.untilCurriculum ? std::numeric_limits<std::uint64_t>::max()
+    TrainingBudget budget;
+    // Without a number of updates, a training that goes on until its curriculum is completed has no last update.
+    budget.unlimited = options.untilCurriculum && !absoluteLimit && !options.updates;
+    budget.target = budget.unlimited ? std::numeric_limits<std::uint64_t>::max()
         : (absoluteLimit ? *absoluteLimit : startUpdate + additional);
-    std::uint64_t const saveEvery = options.saveEvery.value_or(setup.profile ? setup.profile->checkpointEvery : defaultSaveInterval);
-    // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM). Waiting for the computers can be stopped too.
-    std::optional<tools::StopSignals> stopSignals;
-    std::unique_ptr<RolloutHelpers> helpers;
-    std::error_code noStatus;
-    fs::remove(checkpoints / "computers.json", noStatus);
+    // More updates than the run makes ask for no evaluation: a sweep trains so, whatever the suites of the project.
+    if (options.evaluateEvery != 0 && options.evaluateEvery <= budget.target
+        && std::none_of(setup.suites.begin(), setup.suites.end(), [](eval::EvaluationSuite const& suite) { return suite.everyUpdates != 0; }))
+        throw UsageError("--evaluate-every requires a suite that runs during training: give one of "
+            + setup.project.Evaluations().string() + " \"during_training\": {\"every_updates\": N}");
+    budget.saveEvery = options.saveEvery.value_or(setup.profile ? setup.profile->checkpointEvery : defaultSaveInterval);
+    return budget;
+}
+
 #if PPOSTUDIO_DISTRIBUTED
-    if (options.computers)
-    {
-        if (setup.environment->Info().parallelInstances == 0)
-            std::cout << "The environment library " << setup.environment->Path().filename().string()
-                      << " does not declare parallel instances: one thread plays on each computer. Should its environments share something "
-                         "that changes, such as one random generator, the result depends on who plays them.\n";
-        stopSignals.emplace(tools::TrainingStopNotice);
-        helpers = std::make_unique<TrainingComputers>(setup, CollectionThreads(setup, options), checkpoints / "computers.json",
-            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
-    }
+/**
+ * @brief The computers that share a training (--computers).
+ * @param stopSignals Installed here, before they are waited for: that can be stopped too.
+ */
+std::unique_ptr<RolloutHelpers> OpenComputers(RunSetup const& setup, Options const& options, ipc::Worker* control,
+    std::optional<tools::StopSignals>& stopSignals)
+{
+    if (setup.environment->Info().parallelInstances == 0)
+        std::cout << "The environment library " << setup.environment->Path().filename().string()
+                  << " does not declare parallel instances: one thread plays on each computer. Should its environments share something "
+                     "that changes, such as one random generator, the result depends on who plays them.\n";
+    stopSignals.emplace(tools::TrainingStopNotice);
+    return std::make_unique<TrainingComputers>(setup, CollectionThreads(setup, options), setup.project.Checkpoints() / "computers.json",
+        distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; },
+            [control] { return tools::StopGate<ipc::Worker>(control).Stopping(); }});
+}
 #endif
-    std::uint64_t const environmentSeed = EnvironmentSeedAt(setup, startUpdate);
-    std::optional<TrainingStateEnvelope> savedStates;
-    if (generation) savedStates = DecodeTrainingState(generation->state);
-    else if (resume) savedStates = StatesBesideCheckpoint(checkpoints, startUpdate);
-    // With a generator per environment the rollouts are played apart from the learner; otherwise it decides at each step.
-    std::unique_ptr<TrainingEnvironments> stepped;
-    std::unique_ptr<MergedRollouts> merged;
-    std::size_t const threads = CollectionThreads(setup, options);
-    if (setup.plan.randomPerEnvironment)
+
+/**
+ * @brief The environments of a training whose learner decides at each step, as they start.
+ * @param saved What they were at; nothing for those that keep the state they read themselves.
+ */
+std::unique_ptr<TrainingEnvironments> OpenSteppedEnvironments(RunSetup const& setup, Options const& options, std::uint64_t seed,
+    bool resumed, std::optional<TrainingStateEnvelope> const& saved, runtime::CurriculumEngine const* curriculum)
+{
+    // "auto" (nothing, or 0) leaves the choice to the run: it takes the threads only if they pay.
+    auto environments = std::make_unique<TrainingEnvironments>(setup, seed, setup.environments, CollectionThreads(setup, options),
+        options.threads.value_or(0) == 0);
+    environments->SetLearning(true);
+    if (saved) environments->RestoreTrainingStates(*saved);
+    // A fresh run: what the environments may have read of an earlier one (a curriculum) goes.
+    // The former run is still in place here (it is archived later): the empty state is
+    // what makes an environment forget it, as the environment ABI says.
+    else if (!resumed) environments->ForgetTrainingStates();
+    if (curriculum) environments->ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+    return environments;
+}
+
+/**
+ * @brief Refuses a self-play whose script the game does not know.
+ * @details Asked of a disposable instance, so neither the training episodes nor the match draws advance.
+ */
+void RequireScript(RunSetup const& setup, std::string const& script, std::uint64_t environmentSeed, runtime::CurriculumEngine const* curriculum)
+{
+    environment::Environment probe(setup.environment, setup.project.root, environmentSeed);
+    probe.SetLearning(true);
+    probe.RestoreTrainingState({});
+    if (curriculum) probe.ApplyCurriculumStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+    tools::Opponent opponent(*setup.environment, setup.network, setup.project.root);
+    opponent.Begin(probe, environmentSeed, script);
+}
+
+/**
+ * @brief The opponents of a self-play training (--competition), as the checkpoint left them; null without self-play.
+ * @throws UsageError when the agent trained with self-play and goes on without, or the reverse.
+ */
+std::unique_ptr<tools::Competition> OpenCompetition(RunSetup const& setup, Options const& options, TrainingStart const& start,
+    std::uint64_t environmentSeed, runtime::CurriculumEngine const* curriculum)
+{
+    nlohmann::json matches;
+    if (start.generation)
     {
-        merged = std::make_unique<MergedRollouts>(setup, *trainee,
-            StartOfEnvironments(setup, environmentSeed, resume, savedStates, curriculum ? &*curriculum : nullptr),
-            [&setup](std::uint64_t update) { return EnvironmentSeedAt(setup, update); }, threads, checkpoints / "opponents", helpers.get());
-    }
-    else
-    {
-        // "auto" (nothing, or 0) leaves the choice to the run: it takes the threads only if they pay.
-        stepped = std::make_unique<TrainingEnvironments>(setup, environmentSeed, setup.environments, threads,
-            options.threads.value_or(0) == 0);
-        stepped->SetLearning(true);
-        if (savedStates) stepped->RestoreTrainingStates(*savedStates);
-        // A fresh run: what the environments may have read of an earlier one (a curriculum) goes.
-        // The former run is still in place here (it is archived below): the empty state is
-        // what makes an environment forget it, as the environment ABI says.
-        else if (!resume) stepped->ForgetTrainingStates();
-        if (curriculum) stepped->ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-    }
-    TrainedEnvironments& environments = merged ? static_cast<TrainedEnvironments&>(*merged) : *stepped;
-    std::uint64_t updates = trainee->Updates();
-    nlohmann::json matchState;
-    if (generation)
-    {
-        auto const state = nlohmann::json::parse(generation->state, nullptr, false);
+        auto const state = nlohmann::json::parse(start.generation->state, nullptr, false);
         // A legacy single-environment state is opaque, even when it happens to contain this key.
         if (state.contains("competition") && state.contains("schema")
             && state.at("schema") == editor::RunTrainingStateSchema)
         {
-            if (options.competition.empty()) throw UsageError("continue this run with --competition FILE");
-            matchState = state.at("competition");
+            if (options.competition.empty())
+                throw UsageError("this agent trains with self-play: turn it on (--competition FILE) or start from scratch (--fresh)");
+            matches = state.at("competition");
         }
     }
-    if (!options.competition.empty())
-    {
-        if (setup.plan.Imitates()) throw UsageError("self-play requires a learner that collects episodes");
-        if (resume && matchState.is_null()) throw UsageError("start a separate self-play run with --fresh");
-        auto const plan = runtime::LoadCompetition(project.root / options.competition);
-        environments.competition = std::make_unique<tools::Competition>(project, *setup.environment, setup.network,
-            setup.environments, plan, setup.settings.seed, matchState, updates);
-        // A script name belongs to the game. Check it before archiving the previous run,
-        // on a disposable instance so neither the training episodes nor the match draws advance.
-        if (!resume && plan.scripted > 0)
-        {
-            environment::Environment probe(setup.environment, project.root, environmentSeed);
-            probe.SetLearning(true);
-            probe.RestoreTrainingState({});
-            if (curriculum) probe.ApplyCurriculumStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-            tools::Opponent opponent(*setup.environment, setup.network, project.root);
-            opponent.Begin(probe, environmentSeed, plan.script);
-        }
-    }
-    auto* const competition = environments.competition.get();
-    std::size_t const initialCurriculumStage = curriculum ? curriculum->Stage() : 0;
-    std::size_t const channels = setup.task.rewards.size();
-    std::vector<double> restoredWeights;
-    // A resumed run keeps the weights it was trained with, but for those --reward-weights names; its journal
-    // then records the change (RunLogWriter::Resume).
-    if (generation) restoredWeights = generation->rewardWeights;
-    else if (resume) restoredWeights = WeightsInForce(journalPath, updates, channels);
-    std::vector<double> const formerWeights = restoredWeights;
-    if (!options.rewardWeights.empty())
-    {
-        if (restoredWeights.empty() && stepped) restoredWeights = LibraryWeights(setup, stepped->At(0).environment);
-        else if (restoredWeights.empty())
-        {
-            environment::Environment probe(setup.environment, project.root, environmentSeed);
-            restoredWeights = LibraryWeights(setup, probe);
-        }
-        restoredWeights = RequestedWeights(setup, std::move(restoredWeights), options.rewardWeights);
-    }
-    auto const weights = merged ? merged->Prepare(restoredWeights) : EffectiveTrainingWeights(*stepped, channels, restoredWeights);
+    if (options.competition.empty()) return nullptr;
+    if (setup.plan.Imitates()) throw UsageError("self-play requires a learner that collects episodes");
+    if (start.resume && matches.is_null())
+        throw UsageError("this agent trained without self-play: start from scratch (--fresh)");
+    auto const plan = runtime::LoadCompetition(setup.project.root / options.competition);
+    auto competition = std::make_unique<tools::Competition>(setup.project, *setup.environment, setup.network,
+        setup.environments, plan, setup.settings.seed, matches, start.update,
+        tools::SparePoliciesWithin(tools::SpareMemory, setup.graphs));
+    // A script name belongs to the game: checked before the previous run is archived.
+    if (!start.resume && plan.scripted > 0) RequireScript(setup, plan.script, environmentSeed, curriculum);
+    return competition;
+}
 
-    if (setup.plan.improvement.demonstrations) tools::CheckDemonstratedWeights(project, setup.task, weights, resume);
+/** @brief The reward weights the checkpoint was trained with; empty for a new run, which takes those of the environment library. */
+std::vector<double> FormerWeights(RunSetup const& setup, TrainingStart const& start)
+{
+    if (start.generation) return start.generation->rewardWeights;
+    if (start.resume) return WeightsInForce(setup.project.Journal(), start.update, setup.task.rewards.size());
+    return {};
+}
 
-    runtime::RunHeader header;
-    header.task = setup.task.name;
-    for (std::size_t channel = 0; channel < channels; ++channel)
+/**
+ * @brief The reward weights a training asks its environments for: the former ones, but for those --reward-weights names.
+ * @param former Empty for those of the environment library.
+ * @param stepped The environments of the run, null when they are played apart from the learner.
+ */
+std::vector<double> AskedWeights(RunSetup const& setup, Options const& options, std::vector<double> former,
+    TrainingEnvironments* stepped, std::uint64_t environmentSeed)
+{
+    if (options.rewardWeights.empty()) return former;
+    if (former.empty() && stepped) former = LibraryWeights(setup, stepped->At(0).environment);
+    else if (former.empty())
     {
-        header.channels.push_back(
-            {setup.task.rewards[channel].name, setup.task.rewards[channel].label, weights[channel]});
+        environment::Environment probe(setup.environment, setup.project.root, environmentSeed);
+        former = LibraryWeights(setup, probe);
     }
-    header.settings = trainee->SettingsValues(setup.plan);
-    header.settings.emplace_back("environment_seed", static_cast<double>(environmentSeed));
-    header.settings.emplace_back("checkpoint_every", static_cast<double>(saveEvery));
-    // A run of one environment keeps the journal it always wrote.
-    if (environments.Count() > 1)
-        header.settings.emplace_back("environments", static_cast<double>(environments.Count()));
-    std::size_t const agents = setup.environment->Info().agentCapacity;
-    runtime::RewardLedger ledger(weights, agents * environments.Count());
-    // The discount the learner trains with (a team library may own its settings): the ledger's
-    // discounted sums and the potential shaping must use it.
-    double trainedGamma = setup.settings.gamma;
-    for (auto const& [name, value] : header.settings)
-    {
-        if (name == "gamma") trainedGamma = value;
-    }
-    ledger.SetDiscount(trainedGamma);
-    bool const potentials = std::any_of(setup.task.rewards.begin(), setup.task.rewards.end(),
-        [](schema::RewardChannel const& channel) { return channel.potential; });
-    if (potentials && std::abs(trainedGamma - setup.settings.gamma) > 1e-6)
-    {
-        throw std::runtime_error("\"potential\" reward channels are shaped with training.json's gamma "
-            + std::to_string(setup.settings.gamma) + ", but the learner trains with " + std::to_string(trainedGamma)
-            + ": set the same discount");
-    }
-    auto observers = std::make_unique<runtime::ObserverSet>(setup.task, setup.graphs.observers, agents,
-        setup.settings.seed);
-    // The environment the observers watch: the first, until the Studio chooses another.
-    std::size_t observed = 0;
-    if (control) control->SetObservableEnvironments(static_cast<std::uint32_t>(environments.Count()));
-    // Before the files of the former run move: a stop during this test leaves the project as it is.
-    if (setup.plan.Imitates() || setup.plan.improvement.Asked()) ScoreTeacher(setup, resume, control);
-    // Everything that can refuse the run has accepted it: a run that does not resume now takes
-    // the place of the former one, which is put back if the journal cannot be opened.
+    return RequestedWeights(setup, std::move(former), options.rewardWeights);
+}
+
+/**
+ * @brief Opens the journal of a training that everything has accepted.
+ * @details A run that does not resume now takes the place of the former one, which is put back if the journal
+ * cannot be opened.
+ * @param competition The opponents of a self-play, whose first one is the untrained policy; null without.
+ */
+runtime::RunLogWriter OpenJournal(RunSetup const& setup, TrainingStart const& start, runtime::RunHeader const& header,
+    runtime::RewardLedger& ledger, Trainee& trainee, tools::Competition* competition)
+{
     FormerRunArchive formerRun(setup);
-    if (!resume) formerRun.Archive();
-    runtime::RunLogWriter journal = resume ? runtime::RunLogWriter::Resume(journalPath, header, updates, &ledger)
-                                           : runtime::RunLogWriter(journalPath, header);
-    auto const snapshot = [&](fs::path const& path) { trainee->Save({}, path); };
-    if (competition && !resume) competition->Start(snapshot);
+    if (!start.resume) formerRun.Archive();
+    fs::path const file = setup.project.Journal();
+    runtime::RunLogWriter journal = start.resume ? runtime::RunLogWriter::Resume(file, header, start.update, &ledger)
+                                                 : runtime::RunLogWriter(file, header);
+    if (competition && !start.resume) competition->Start([&](fs::path const& path) { trainee.Save({}, path); });
     formerRun.Keep();
     if (auto const& kept = journal.Kept())
         std::cerr << "The journal of the run could not be continued (" << kept->reason << "): it is kept in "
                   << kept->file.string() << " and a new one starts.\n";
-    // The Studio reads where the curriculum stands from its status: it is written when the run
-    // starts (a new run, a curriculum that starts again) and at each stage it reaches, not only
-    // with a checkpoint.
-    if (curriculum) WriteCurriculumStatus(project, curriculum->StatusJson());
-    std::size_t statusStage = curriculum ? curriculum->Stage() : 0;
-    bool statusCompleted = curriculum && curriculum->Completed();
-    // Every stage is already passed: the loop below trains nothing, and the run says so.
-    bool const nothingLeft = statusCompleted;
+    return journal;
+}
 
-    // JSBSim resumes at a new episode. An environment's reset waits until a transition actually
-    // needs it (TrainedEnvironment::needsReset), so a boundary checkpoint retains the stream
-    // for the next start.
-    std::optional<std::uint64_t> published;
-    if (resume) published = startUpdate;
-    // The new weights belong to the checkpoint from now on: a run killed before its next save keeps them.
-    if (resume && !options.rewardWeights.empty() && restoredWeights != formerWeights)
-        SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-            pausedCurriculum ? &*pausedCurriculum : nullptr, generation ? generation->pendingCampaigns : std::vector<std::string>{});
+/** @brief The first line of the journal: the reward channels with their weights, then what the run trains with. */
+runtime::RunHeader JournalHeader(RunSetup const& setup, Trainee const& trainee, std::vector<double> const& weights,
+    std::uint64_t environmentSeed, std::uint64_t saveEvery)
+{
+    runtime::RunHeader header;
+    header.task = setup.task.name;
+    for (std::size_t channel = 0; channel < setup.task.rewards.size(); ++channel)
+        header.channels.push_back({setup.task.rewards[channel].name, setup.task.rewards[channel].label, weights[channel]});
+    header.settings = trainee.SettingsValues(setup.plan);
+    header.settings.emplace_back("environment_seed", static_cast<double>(environmentSeed));
+    header.settings.emplace_back("checkpoint_every", static_cast<double>(saveEvery));
+    // A run of one environment keeps the journal it always wrote.
+    if (setup.environments > 1) header.settings.emplace_back("environments", static_cast<double>(setup.environments));
+    return header;
+}
+
+/**
+ * @brief The discount the learner trains with (a team library may own its settings): the ledger's
+ *        discounted sums and the potential shaping must use it.
+ * @param settings Those of the learner, as the journal records them.
+ */
+double TrainedDiscount(RunSetup const& setup, runtime::NamedValues const& settings)
+{
+    double discount = setup.settings.gamma;
+    for (auto const& [name, value] : settings)
+    {
+        if (name == "gamma") discount = value;
+    }
+    return discount;
+}
+
+/** @brief Refuses "potential" reward channels, shaped with the discount of training.json, when the learner trains with another. */
+void RequireSameDiscount(RunSetup const& setup, double trained)
+{
+    bool const potentials = std::any_of(setup.task.rewards.begin(), setup.task.rewards.end(),
+        [](schema::RewardChannel const& channel) { return channel.potential; });
+    if (potentials && std::abs(trained - setup.settings.gamma) > 1e-6)
+        throw std::runtime_error("\"potential\" reward channels are shaped with training.json's gamma "
+            + std::to_string(setup.settings.gamma) + ", but the learner trains with " + std::to_string(trained)
+            + ": set the same discount");
+}
+
+/** @brief Says what the copy of a teacher is worth, at the end of a training by imitation. */
+void PrintCopyScore(schema::Project const& project)
+{
+    runtime::RunLog const journal = runtime::LoadRunLog(project.Journal());
+    std::optional<editor::CopyScore> const score = editor::ScoreOfCopy(journal, project.Evaluations(), project.Checkpoints());
+    std::vector<editor::HealthCard> const cards = editor::RunHealth(journal);
+    if (!cards.empty() && cards.front().health == editor::Health::Watch) std::cout << cards.front().message << '\n';
+    if (score) std::cout << score->Sentence() << " (" << score->metric << " on '" << score->suite << "')\n";
+}
+
+/** @brief The time spent since `start`. */
+double SecondsSince(std::chrono::steady_clock::time_point start)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+/** @brief One update of a training, as its steps hand it on. */
+struct MadeUpdate final
+{
+    CollectionTimes times;
+    PpokitUpdateStatistics statistics{};
+    runtime::RewardSummary rewards;
+    /** @brief The curriculum stage it trained in (and collected its rewards in), before any promotion; empty without. */
+    std::string stage;
+    /** @brief An episode of a merged rollout decided another stage: applied after the update. */
+    bool stageDecided = false;
+    /** @brief Seconds since the training started. */
+    double elapsed = 0.0;
+};
+
+/**
+ * @brief A training from its first update to its last: what its loop carries, and what it does with it.
+ * @details Train opened the parts it refers to, and closes them in the reverse order.
+ */
+struct TrainingRun final
+{
+    RunSetup const& setup;
+    Options const& options;
+    /** @brief Null without the Studio. */
+    ipc::Worker* control;
+    TrainingBudget const& budget;
+    Trainee& trainee;
+    /** @brief Null when no curriculum runs, and when none waits to be switched on again. */
+    runtime::CurriculumEngine* curriculum;
+    PausedCurriculum const* paused;
+    /** @brief The computers that share the training; null without. */
+    RolloutHelpers* helpers;
+    TrainedEnvironments& environments;
+    /** @brief The same environments as what they are, the other one null: played apart from the learner, or stepped with it. */
+    MergedRollouts* merged;
+    TrainingEnvironments* stepped;
+    runtime::RewardLedger& ledger;
+    std::unique_ptr<runtime::ObserverSet>& observers;
+    runtime::RunLogWriter& journal;
+
+    tools::StopGate<ipc::Worker> stopGate{control};
     runtime::HistorySettings const history{options.historyEvery,
         static_cast<std::size_t>(options.historyKeep.value_or(runtime::DefaultHistoryKeep))};
+    /** @brief The environment the observers watch: the first, until the Studio chooses another. */
+    std::size_t observed = 0;
+    std::uint64_t updates = trainee.Updates();
+    /** @brief The update of the last checkpoint, resumed or saved by this run. */
+    std::optional<std::uint64_t> published{};
+    /** @brief The generation a failed update publishes: the one of the last completed update. */
+    UpdateBoundary boundary{};
+    /** @brief When the training started, and the curriculum stage it is at. */
+    std::chrono::steady_clock::time_point started{}, stageStarted{};
+    std::size_t const initialStage = curriculum ? curriculum->Stage() : 0;
+    /** @brief Every stage was already passed: the loop trains nothing, and the run says so. */
+    bool const nothingLeft = curriculum && curriculum->Completed();
+    /** @brief Where the curriculum stands in the status the Studio reads. */
+    std::size_t statusStage = initialStage;
+    bool statusCompleted = nothingLeft;
+    /** @brief The training is over, and said why. */
+    bool ended = false;
+
+    UpdateBoundary Boundary() const;
+    /** @brief Publishes both artifacts of the learner with the state they are in; `campaigns` are still to play on them. */
+    void Save(std::vector<std::string> const& campaigns = {}) { PublishBoundary(trainee, setup.project, Boundary(), campaigns); }
+    void StartHistory(bool resumed);
+    void Announce(std::uint64_t environmentSeed, fs::path const& curriculumFile) const;
+
+    bool CurriculumCompleted() const { return curriculum && curriculum->Completed(); }
+    bool GoesOn() const { return !ended && updates < budget.target && !CurriculumCompleted(); }
+    /** @brief Whether a run of one stage passed it (--one-curriculum-stage). */
+    bool StagePassed() const { return options.oneCurriculumStage && curriculum && curriculum->Stage() != initialStage; }
+    std::optional<int> MakeUpdate();
+    RolloutReaders Readers();
+    bool Collect(CollectionTimes& times);
+    std::optional<int> CollectAndLearn(MadeUpdate& made);
+    void AdvanceCurriculum(bool stageDecided);
+    void WriteJournal(MadeUpdate& made);
+    void Print(MadeUpdate const& made) const;
+    void PublishIfDue(std::vector<std::string> const& due, bool stop, bool last);
+    bool TellCurriculum(eval::EvaluationReport const& report, CampaignOutcome& outcome);
+    CampaignOutcome RunDueCampaigns(std::vector<std::string> due, bool resumed);
+    std::optional<int> PlayCampaigns(std::vector<std::string> const& due, bool resumed);
+    std::optional<int> FinishCampaigns(std::vector<std::string> const& pending);
+    bool EndsWithStage() const;
+    int Stop(char const* saved);
+    int End() const;
+};
+
+/** @brief What a generation publishes besides the learner, as it stands now. */
+UpdateBoundary TrainingRun::Boundary() const
+{
+    UpdateBoundary now{EncodeTrainingState(environments.TrainingStates(), curriculum, paused, environments.competition.get()), ledger.Weights(), {}};
+    if (curriculum) now.curriculumStatus = curriculum->StatusJson();
+    return now;
+}
+
+/** @brief Tidies the learning history of a run that resumes, and takes the snapshot that is due before the first update. */
+void TrainingRun::StartHistory(bool resumed)
+{
+    fs::path const checkpoints = setup.project.Checkpoints();
     // Every resume drops the snapshots beyond its checkpoint, with or without --history-every.
-    if (resume) DropAbandonedSnapshots(checkpoints, updates);
-    // The generation a failed update publishes: the one of the last completed update.
-    UpdateBoundary boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-        pausedCurriculum ? &*pausedCurriculum : nullptr);
-    // A new run starts its history with its untrained policy.
-    if (history.every != 0 && !resume) SnapshotHistory(*trainee, checkpoints, boundary, history);
-    auto const start = std::chrono::steady_clock::now();
-    auto curriculumStageStarted = start;
+    if (resumed) DropAbandonedSnapshots(checkpoints, updates);
+    boundary = Boundary();
+    // A new run starts its history with its untrained policy. One that resumes a history takes the due snapshot
+    // that a run killed right after its save did not take.
+    bool const missed = resumed && runtime::SnapshotDue(history.every, updates) && fs::exists(runtime::HistoryFolder(checkpoints))
+        && !runtime::HistorySnapshotComplete(runtime::HistorySnapshotFolder(checkpoints, updates));
+    if (missed || (history.every != 0 && !resumed)) SnapshotHistory(trainee, checkpoints, boundary, history);
+}
+
+/** @brief Says how the training collects, where its curriculum stands and how far it goes. */
+void TrainingRun::Announce(std::uint64_t environmentSeed, fs::path const& curriculumFile) const
+{
     if (!setup.plan.Imitates())
     {
-        std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
+        std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << budget.saveEvery << ".\n";
         if (stepped) AnnounceCollection(setup, *stepped);
         else AnnounceApart(environments.Count(), merged->Threads());
+        AnnounceLiveView(setup);
     }
     if (curriculum)
         std::cout << "Curriculum stage " << curriculum->Stage() + 1 << "/" << curriculum->Stages()
@@ -2447,243 +1875,390 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (nothingLeft)
         std::cout << "The curriculum is completed: nothing is left to train. To train further, change a stage of "
                   << curriculumFile.filename().string() << " or train with --no-curriculum.\n";
-    else if (options.untilCurriculum) std::cout << "Training '" << setup.task.name << "' until the curriculum completes.\n";
-    else std::cout << "Training '" << setup.task.name << "' up to update " << target << ".\n";
-    if (!stopSignals) stopSignals.emplace(tools::TrainingStopNotice);
-    tools::StopGate<ipc::Worker> stopGate(control);
-    // Plays the campaigns due on the generation of this update; false when a stop interrupted one.
-    auto const playCampaigns = [&](std::vector<std::string> const& due, bool resumed, CampaignOutcome& outcome) {
-        std::size_t const stage = curriculum ? curriculum->Stage() : 0;
-        try
-        {
-            outcome = RunDueCampaigns(setup, options, updates, due, resumed, environments, *observers, journal, control,
-                curriculum ? &*curriculum : nullptr, pausedCurriculum ? &*pausedCurriculum : nullptr,
-                helpers.get());
-        }
-        catch (RunStopped const&)
-        {
-            // The generation of this update was published before its campaigns; the one
-            // stopped is not reported (a partial campaign is no score), the next run plays it.
-            std::cout << "Stopped on request during the evaluation at update " << updates
-                      << ", checkpoint saved." << std::endl;
-            return false;
-        }
-        // The promotion gave the training environments their new stage after this update's
-        // rollout: as after a stage change at an update, the next step starts an episode.
-        if (outcome.trainingStageChanged) AbandonEpisodes(*trainee, ledger, environments);
-        if (curriculum && curriculum->Stage() != stage) curriculumStageStarted = std::chrono::steady_clock::now();
-        return true;
-    };
-    auto const announceGoal = [&] {
-        std::cout << "Suite '" << options.untilPassed << "' passed at update " << updates << ", checkpoint saved."
-                  << std::endl;
-        // The Studio has its buttons for what comes next.
-        if (!control) PrintNextSteps(setup, options);
-    };
-    bool stagePassed = false;
-    if (generation && !generation->pendingCampaigns.empty())
-    {
-        // The former run was interrupted between this checkpoint and its evaluations.
-        auto const due = CampaignsToResume(setup.suites, generation->pendingCampaigns);
-        CampaignOutcome outcome;
-        if (due.empty()) runtime::SetPendingCampaigns(project, {});
-        else std::cout << "Playing the evaluation of update " << updates << " that the former run did not finish." << std::endl;
-        if (!due.empty() && !playCampaigns(due, true, outcome)) return StoppedExitCode(options, updates);
-        if (outcome.goalReached)
-        {
-            announceGoal();
-            return 0;
-        }
-        stagePassed = options.oneCurriculumStage && curriculum && curriculum->Stage() != initialCurriculumStage;
-        if (stagePassed) std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
-    }
-    RolloutReaders const readers{setup, *trainee, ledger, curriculum ? &*curriculum : nullptr, observers, observed,
-        [&] {
+    else if (options.untilCurriculum)
+        std::cout << "Training '" << setup.task.name << "' until the curriculum completes"
+                  << (budget.unlimited ? std::string() : ", up to update " + std::to_string(budget.target) + " at most") << ".\n";
+    else std::cout << "Training '" << setup.task.name << "' up to update " << budget.target << ".\n";
+}
+
+/** @brief Who reads the steps of a rollout, and what happens between two of them. */
+RolloutReaders TrainingRun::Readers()
+{
+    return {setup, trainee, ledger, curriculum, observers, observed,
+        [this] {
             if (control && environments.Count() > 1)
                 WatchRequestedEnvironment(*control, setup, environments.Count(), observed, observers);
         },
         // Stop is latched. Publish only after all collected transitions have been optimized.
-        [&] { (void)stopGate.Continue(); },
-        [&](runtime::CurriculumDecision const& decision) {
-            curriculumStageStarted = std::chrono::steady_clock::now();
+        [this] { (void)stopGate.Continue(); },
+        [this](runtime::CurriculumDecision const& decision) {
+            stageStarted = std::chrono::steady_clock::now();
             std::cout << "curriculum: " << decision.reason << std::endl;
         }};
-    while (!stagePassed && updates < target && (!curriculum || !curriculum->Completed()))
+}
+
+/** @brief Plays a rollout. @return Whether an episode of it decided another stage, to apply after the update. */
+bool TrainingRun::Collect(CollectionTimes& times)
+{
+    try
     {
-        if (!stopGate.Continue())
-        {
-            // No transition has been collected for the next update.
-            if (published != updates)
-            {
-                stopGate.Saving();
-                SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-                    pausedCurriculum ? &*pausedCurriculum : nullptr);
-            }
-            std::cout << "Stopped on request at update " << updates << "." << std::endl;
-            return StoppedExitCode(options, updates);
-        }
-        CollectionTimes times;
-        // The stage a merged rollout is played at, before an episode of it decides another.
-        std::string const playedStage = curriculum ? curriculum->ActiveStageName() : std::string();
-        auto const collectionStarted = std::chrono::steady_clock::now();
-        bool const stageDecided = merged && merged->Play(readers, times);
-        if (stepped) PlayWithLearner(*stepped, readers, times);
-        auto const updateStarted = std::chrono::steady_clock::now();
-        PpokitUpdateStatistics statistics{};
-        try
-        {
-            statistics = trainee->Update();
-        }
-        catch (std::exception const& failure)
-        {
-            return EndAfterFailedUpdate(*trainee, project, boundary, published, failure.what());
-        }
-        times.update = std::chrono::steady_clock::now() - updateStarted;
-        times.collection = updateStarted - collectionStarted;
-        if (merged) merged->Learned(statistics.updates, times.update);
-        updates = statistics.updates;
-        // Before the save of this update: the common engine owns promotion and rehearsal.
-        bool curriculumEnded = false;
-        // The stage this update trained in (and collected its rewards in), before any promotion.
-        std::string const trainedStage = merged || !curriculum ? playedStage : curriculum->ActiveStageName();
-        if (curriculum)
-        {
-            std::size_t const active = curriculum->ActiveStage();
-            runtime::CurriculumDecision const decision = curriculum->RecordUpdate(updates);
-            curriculumEnded = decision.completed;
-            if (stageDecided || decision.changed || curriculum->ActiveStage() != active)
-            {
-                environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
-                AbandonEpisodes(*trainee, ledger, environments);
-                if (decision.changed) curriculumStageStarted = std::chrono::steady_clock::now();
-                std::cout << "curriculum: " << decision.reason << " Active stage '"
-                          << curriculum->ActiveStageName() << "'." << std::endl;
-            }
-        }
-        double const elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        runtime::RewardSummary const rewards = ledger.Summarize();
-        runtime::UpdateRecord record{updates, elapsed, trainee->UpdateMetrics(statistics), rewards, {}, {}};
-        record.stage = trainedStage;
-        if (options.teamEvery && updates % options.teamEvery == 0) record.team = trainee->TeamSample();
-        AppendTimes(record.timing, times);
-        if (merged) record.computers = merged->TakeNews();
-        journal.WriteUpdate(record);
-        for (runtime::ProbeRecord const& probes : trainee->UpdateProbes(updates))
-        {
-            journal.WriteProbes(probes);
-        }
-        (void)stopGate.Continue();
-        // A run that ends with its curriculum has no last update to count to.
-        std::cout << "update " << updates << (options.untilCurriculum ? std::string() : "/" + std::to_string(target));
-        if (setup.plan.Imitates())
-        {
-            std::cout << "  loss " << statistics.policyLoss;
-            // Without episodes kept aside both are measured on those learned from: no second loss to read.
-            if (!std::isnan(statistics.valueLoss))
-                std::cout << "  on the episodes kept aside " << statistics.valueLoss;
-            std::cout << "  agreement " << 100.0 * statistics.explainedVariance << " %" << std::endl;
-        }
-        else std::cout << "  episodes " << rewards.episodes << "  mean return "
-                  << rewards.episodeReturnMean << "  explained variance " << statistics.explainedVariance
-                  << std::endl;
-        if (control)
-        {
-            if (auto const request = control->TakeWeights())
-                control->Answer(ApplyWeights(*request, environments, ledger, journal, updates + 1));
-        }
-        bool const stop = stopGate.Stopping();
-        bool const globalOutOfTime = options.maxSeconds > 0.0 && elapsed >= options.maxSeconds;
-        double const stageElapsed = std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - curriculumStageStarted).count();
-        double const stageLimit = curriculum ? curriculum->MaximumSeconds() : 0.0;
-        bool stageOutOfTime = stageLimit > 0.0 && stageElapsed >= stageLimit;
-        bool outOfTime = globalOutOfTime || stageOutOfTime;
-        bool const last = updates == target || outOfTime || curriculumEnded;
-        // Published with the generation: a stop, now or during them, leaves them to the next run.
-        std::vector<std::string> const due = DueCampaigns(setup.suites, updates, last);
-        bool const campaigns = !stop && !due.empty();
-        bool const snapshotDue = competition && competition->Due(updates);
-        if (snapshotDue) competition->Snapshot(updates, snapshot);
-        // Read at every update, saved or not: the generation a later failed update publishes.
-        boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-            pausedCurriculum ? &*pausedCurriculum : nullptr);
-        if (snapshotDue || updates % saveEvery == 0 || last || stop || campaigns)
-        {
-            if (stop) stopGate.Saving();
-            PublishBoundary(*trainee, project, boundary, due);
-            if (competition) competition->Prune();
-            published = updates;
-            if (merged && !last && !stop) merged->Saved();
-        }
-        else if (curriculum && (curriculum->Stage() != statusStage || curriculum->Completed() != statusCompleted))
-        {
-            // A stage reached between two checkpoints is named at once.
-            WriteCurriculumStatus(project, *boundary.curriculumStatus);
-        }
-        if (curriculum)
-        {
-            statusStage = curriculum->Stage();
-            statusCompleted = curriculum->Completed();
-        }
-        if (runtime::SnapshotDue(history.every, updates)) SnapshotHistory(*trainee, checkpoints, boundary, history);
-        if (stop || stopGate.Stopping())
-        {
-            // Stop may have arrived after the save decision but before a due campaign.
-            if (published != updates)
-            {
-                stopGate.Saving();
-                SaveRun(*trainee, project, environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
-                    pausedCurriculum ? &*pausedCurriculum : nullptr);
-            }
-            std::cout << "Stopped on request at update " << updates << ", checkpoint saved." << std::endl;
-            return StoppedExitCode(options, updates);
-        }
-        CampaignOutcome campaignOutcome;
-        if (campaigns)
-        {
-            std::size_t const stageBeforeCampaign = curriculum ? curriculum->Stage() : 0;
-            if (!playCampaigns(due, false, campaignOutcome)) return StoppedExitCode(options, updates);
-            if (curriculum && curriculum->Stage() != stageBeforeCampaign)
-            {
-                stageOutOfTime = false;
-                outOfTime = globalOutOfTime;
-            }
-        }
-        if (campaignOutcome.goalReached)
-        {
-            announceGoal();
-            return 0;
-        }
-        if (outOfTime)
-        {
-            double const spentLimit = globalOutOfTime ? options.maxSeconds : stageLimit;
-            std::cout << "Time budget of " << spentLimit << " s spent at update " << updates
-                      << ", checkpoint saved." << std::endl;
-            break;
-        }
-        if (curriculumEnded || campaignOutcome.curriculumEnded)
-        {
-            std::cout << "The curriculum ended the training at update " << updates
-                      << ", checkpoint saved." << std::endl;
-            break;
-        }
-        if (options.oneCurriculumStage && curriculum && curriculum->Stage() != initialCurriculumStage)
-        {
-            std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
-            break;
-        }
+        if (merged) return merged->Play(Readers(), times);
+        PlayWithLearner(*stepped, Readers(), times);
+        return false;
     }
-    if (!nothingLeft && setup.plan.Imitates())
+    catch (std::exception const&)
     {
-        std::optional<editor::CopyScore> const score =
-            editor::ScoreOfCopy(runtime::LoadRunLog(project.Journal()), project.Evaluations(), project.Checkpoints());
-        std::vector<editor::HealthCard> const cards = editor::RunHealth(runtime::LoadRunLog(project.Journal()));
-        if (!cards.empty() && cards.front().health == editor::Health::Watch) std::cout << cards.front().message << '\n';
-        if (score) std::cout << score->Sentence() << " (" << score->metric << " on '" << score->suite << "')\n";
+        // The learner is in the middle of a rollout: nothing is saved. The reason comes after, on the last line.
+        std::cout << std::flush;
+        std::cerr << "Update " << updates + 1 << " was not finished: "
+                  << (published ? "the last checkpoint is the one of update " + std::to_string(*published)
+                                : std::string("this run saved no checkpoint")) << ".\n";
+        throw;
     }
+}
+
+/** @brief Plays a rollout and learns from it. @return The exit code of a training whose learner failed; nothing otherwise. */
+std::optional<int> TrainingRun::CollectAndLearn(MadeUpdate& made)
+{
+    // A merged rollout is played at one stage, whatever its episodes decide; the other one goes on at the stage they reach.
+    if (curriculum) made.stage = curriculum->ActiveStageName();
+    auto const collectionStarted = std::chrono::steady_clock::now();
+    made.stageDecided = Collect(made.times);
+    auto const updateStarted = std::chrono::steady_clock::now();
+    try
+    {
+        made.statistics = trainee.Update();
+    }
+    catch (std::exception const& failure)
+    {
+        return EndAfterFailedUpdate(trainee, setup.project, boundary, published, failure.what());
+    }
+    made.times.update = std::chrono::steady_clock::now() - updateStarted;
+    made.times.collection = updateStarted - collectionStarted;
+    if (merged) merged->Learned(made.statistics.updates, made.times.update);
+    else if (curriculum) made.stage = curriculum->ActiveStageName();
+    updates = made.statistics.updates;
+    return std::nullopt;
+}
+
+/** @brief Counts the update for the curriculum, before its save: the common engine owns promotion and rehearsal. */
+void TrainingRun::AdvanceCurriculum(bool stageDecided)
+{
+    std::size_t const active = curriculum->ActiveStage();
+    runtime::CurriculumDecision const decision = curriculum->RecordUpdate(updates);
+    if (!stageDecided && !decision.changed && curriculum->ActiveStage() == active) return;
+    environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+    AbandonEpisodes(trainee, ledger, environments);
+    if (decision.changed) stageStarted = std::chrono::steady_clock::now();
+    std::cout << "curriculum: " << decision.reason << " Active stage '"
+              << curriculum->ActiveStageName() << "'." << std::endl;
+}
+
+/** @brief Closes the window of the rewards, and writes the update in the journal. */
+void TrainingRun::WriteJournal(MadeUpdate& made)
+{
+    made.elapsed = SecondsSince(started);
+    made.rewards = ledger.Summarize();
+    runtime::UpdateRecord record{updates, made.elapsed, trainee.UpdateMetrics(made.statistics), made.rewards, {}, {}};
+    record.stage = made.stage;
+    if (options.teamEvery && updates % options.teamEvery == 0) record.team = trainee.TeamSample();
+    AppendTimes(record.timing, made.times);
+    if (merged) record.computers = merged->TakeNews();
+    journal.WriteUpdate(record);
+    for (runtime::ProbeRecord const& probes : trainee.UpdateProbes(updates)) journal.WriteProbes(probes);
+}
+
+/** @brief The line of an update. */
+void TrainingRun::Print(MadeUpdate const& made) const
+{
+    std::cout << "update " << updates << (budget.unlimited ? std::string() : "/" + std::to_string(budget.target));
+    if (setup.plan.Imitates())
+    {
+        std::cout << "  loss " << made.statistics.policyLoss;
+        // Without episodes kept aside both are measured on those learned from: no second loss to read.
+        if (!std::isnan(made.statistics.valueLoss))
+            std::cout << "  on the episodes kept aside " << made.statistics.valueLoss;
+        std::cout << "  agreement " << 100.0 * made.statistics.explainedVariance << " %" << std::endl;
+    }
+    else std::cout << "  episodes " << made.rewards.episodes << "  mean return "
+              << made.rewards.episodeReturnMean << "  explained variance " << made.statistics.explainedVariance
+              << std::endl;
+}
+
+/**
+ * @brief Publishes the update when something asks for its checkpoint, and keeps it in the learning history when it is due.
+ * @param due Campaigns to play on it: published with the generation, a stop leaves them to the next run.
+ * @param stop A stop was asked.
+ * @param last The training ends with this update, unless a campaign decides otherwise.
+ */
+void TrainingRun::PublishIfDue(std::vector<std::string> const& due, bool stop, bool last)
+{
+    // A run of one stage ends with the update that passed it, whether a checkpoint was due or not.
+    bool const ends = stop || last || StagePassed();
+    tools::Competition* const competition = environments.competition.get();
+    bool const snapshotDue = competition && competition->Due(updates);
+    if (snapshotDue) competition->Snapshot(updates, [this](fs::path const& path) { trainee.Save({}, path); });
+    // Read at every update, saved or not: the generation a later failed update publishes.
+    boundary = Boundary();
+    if (snapshotDue || updates % budget.saveEvery == 0 || ends || !due.empty())
+    {
+        if (stop) stopGate.Saving();
+        PublishBoundary(trainee, setup.project, boundary, due);
+        if (competition) competition->Prune();
+        published = updates;
+        if (merged && !ends) merged->Saved();
+    }
+    else if (curriculum && (curriculum->Stage() != statusStage || curriculum->Completed() != statusCompleted))
+    {
+        // A stage reached between two checkpoints is named at once.
+        WriteCurriculumStatus(setup.project, *boundary.curriculumStatus);
+    }
+    if (curriculum)
+    {
+        statusStage = curriculum->Stage();
+        statusCompleted = curriculum->Completed();
+    }
+    if (runtime::SnapshotDue(history.every, updates)) SnapshotHistory(trainee, setup.project.Checkpoints(), boundary, history);
+}
+
+/**
+ * @brief Makes one update, then what follows it, in this order: the journal, the checkpoint, the evaluations, the end.
+ * @return The exit code of a training that ends at once. Nothing when it goes on, or is over (GoesOn).
+ */
+std::optional<int> TrainingRun::MakeUpdate()
+{
+    // No transition has been collected for the next update.
+    if (!stopGate.Continue()) return Stop("");
+    MadeUpdate made;
+    if (std::optional<int> const failed = CollectAndLearn(made)) return failed;
+    if (curriculum) AdvanceCurriculum(made.stageDecided);
+    WriteJournal(made);
+    (void)stopGate.Continue();
+    Print(made);
+    if (control)
+    {
+        if (auto const request = control->TakeWeights())
+            control->Answer(ApplyWeights(*request, environments, ledger, journal, updates + 1));
+    }
+    bool const stop = stopGate.Stopping();
+    bool const runOutOfTime = options.maxSeconds > 0.0 && made.elapsed >= options.maxSeconds;
+    double const stageLimit = curriculum ? curriculum->MaximumSeconds() : 0.0;
+    bool const stageOutOfTime = stageLimit > 0.0 && SecondsSince(stageStarted) >= stageLimit;
+    bool const last = updates == budget.target || runOutOfTime || stageOutOfTime || CurriculumCompleted();
+    std::vector<std::string> const due = DueCampaigns(setup.suites, updates, last);
+    PublishIfDue(due, stop, last);
+    // Stop may have arrived after the save decision but before a due campaign.
+    if (stop || stopGate.Stopping()) return Stop(", checkpoint saved");
+    std::size_t const stage = curriculum ? curriculum->Stage() : 0;
+    if (!due.empty())
+    {
+        if (std::optional<int> const code = PlayCampaigns(due, false)) return code;
+    }
+    // The time of a stage no longer counts once a campaign has passed it.
+    bool const stageChanged = curriculum && curriculum->Stage() != stage;
+    ended = true;
+    if (runOutOfTime || (stageOutOfTime && !stageChanged))
+        std::cout << "Time budget of " << (runOutOfTime ? options.maxSeconds : stageLimit) << " s spent at update " << updates
+                  << ", checkpoint saved." << std::endl;
+    else if (CurriculumCompleted())
+        std::cout << "The curriculum ended the training at update " << updates
+                  << ", checkpoint saved." << std::endl;
+    else ended = EndsWithStage();
+    return std::nullopt;
+}
+
+/** @brief Gives the result of a campaign to the curriculum. @return Whether it promoted: another stage is learned from now on. */
+bool TrainingRun::TellCurriculum(eval::EvaluationReport const& report, CampaignOutcome& outcome)
+{
+    std::vector<std::pair<std::string, double>> metrics;
+    for (std::string const& name : eval::BuiltInMetrics()) metrics.emplace_back(name, report.Metric(name));
+    for (eval::NamedValue const& aggregate : report.aggregates)
+        metrics.emplace_back(aggregate.name, aggregate.value);
+    std::size_t const active = curriculum->ActiveStage();
+    runtime::CurriculumDecision const decision = curriculum->RecordEvaluation(report.suite, metrics, report.Passed());
+    std::cout << "curriculum: " << decision.reason << std::endl;
+    // The environments take the active stage before the state is published: after
+    // a promotion, the new stage's schedule at this update; after the completion, the
+    // final stage, which a rehearsal block may have left.
+    if (decision.changed || curriculum->ActiveStage() != active)
+    {
+        environments.ApplyStage(curriculum->ActiveStageName(), curriculum->StagePayload());
+        outcome.trainingStageChanged = true;
+    }
+    return decision.changed;
+}
+
+/**
+ * @brief Evaluate the just-published generation with its own actor, environment state and weights,
+ *        and report each result to the common curriculum engine.
+ * @details The generation names the campaigns it still waits for: each one is struck off once
+ * its results are recorded, in the publication of the curriculum state it changed, so that a
+ * run interrupted at any point plays the others again and counts none twice.
+ * @param due Suites to play (DueCampaigns, or CampaignsToResume).
+ * @param resumed The campaigns of an interrupted run: it may have recorded a result already.
+ * @return Whether the requested suite reached its goal, and whether a promotion changed the stage of the
+ *         training environments (the caller then abandons the episodes in progress).
+ */
+CampaignOutcome TrainingRun::RunDueCampaigns(std::vector<std::string> due, bool resumed)
+{
+    auto const generation = runtime::VerifyPublication(setup.project);
+    if (!generation || generation->update != updates)
+        throw std::runtime_error("training campaign requires the complete publication of update " + std::to_string(updates));
+    auto const file = setup.project.TrainingPolicy();
+    CampaignOutcome outcome;
+    std::string publishedState = generation->state;
+    std::optional<CurriculumEvaluationContext> evaluationContext;
+    if (curriculum)
+    {
+        evaluationContext = CurriculumEvaluationContext{
+            curriculum->StageName(), curriculum->Payload(curriculum->Stage()), curriculum->Stage()};
+    }
+    for (eval::EvaluationSuite const& suite : setup.suites)
+    {
+        auto const waiting = std::find(due.begin(), due.end(), suite.name);
+        if (waiting == due.end())
+        {
+            continue;
+        }
+        auto const actor = OpenActor(setup, file, generation->policyDigest);
+        CampaignPlayers players{*actor, *observers};
+        players.another = [&] { return CampaignSeat{OpenActor(setup, file, generation->policyDigest), {}}; };
+        ProcessControl playing(control);
+        // Asked for each suite: a stage applied after one may lose a computer.
+        auto report = PlayWith(helpers ? helpers->Campaigns() : nullptr, {setup, suite, generation->state, generation->rewardWeights, evaluationContext},
+            {file, generation->policyDigest, {}, {}}, players, options.threads.value_or(0), playing).report;
+        report.policySha256 = generation->policyDigest;
+        // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
+        eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
+        // The BEST keeps the training state (a training resumes from it) and, apart, the stage
+        // the campaign applied on top of it: a replay of the BEST plays what this campaign scored.
+        std::optional<eval::CampaignStage> campaignStage;
+        if (evaluationContext) campaignStage = eval::CampaignStage{evaluationContext->name, evaluationContext->payload};
+        bool promoted = !suite.best.empty()
+            && eval::OfferBest(setup.project.Checkpoints(), suite, updates, candidate, report, generation->state,
+                generation->rewardWeights, campaignStage);
+        if (resumed && !promoted && !suite.best.empty())
+        {
+            // Promoted just before the interruption: this campaign's own BEST does not rank above itself.
+            auto const best = eval::ReadBest(setup.project.Checkpoints(), suite.name);
+            promoted = best && best->update == updates && best->sha256 == generation->policyDigest;
+        }
+        if (!resumed || !CampaignJournaled(journal.Path(), suite.name, updates))
+            journal.WriteEvaluation(ToRecord(updates, report, promoted));
+        PrintCampaign(report, updates, promoted);
+        // Every due suite observes the original evaluation context. The training state,
+        // however, must include each completed campaign even if Stop interrupts a later one.
+        bool const curriculumChanged = curriculum && TellCurriculum(report, outcome);
+        // Once a campaign promotes, the others of this update are not played (below).
+        if (curriculumChanged) due.clear();
+        else due.erase(waiting);
+        std::string const state = EncodeTrainingState(environments.TrainingStates(), curriculum, paused, environments.competition.get());
+        if (state != publishedState)
+        {
+            // Reuse the published artifact bytes: a curriculum transition does not update weights.
+            runtime::PublishGeneration(setup.project, updates, state, generation->rewardWeights,
+                [&](fs::path const& learner, fs::path const& policy) {
+                    fs::copy_file(setup.project.LatestCheckpoint(), learner);
+                    fs::copy_file(file, policy);
+                    if (artifacts::Sha256OfFile(learner) != generation->trainingDigest
+                        || artifacts::Sha256OfFile(policy) != generation->policyDigest)
+                    {
+                        throw std::runtime_error("published artifacts changed during curriculum state publication");
+                    }
+                },
+                due);
+            publishedState = state;
+            // The promotion is published: the status the Studio reads must name the new stage too.
+            if (curriculum) WriteCurriculumStatus(setup.project, curriculum->StatusJson());
+        }
+        else runtime::SetPendingCampaigns(setup.project, due);
+        outcome.goalReached = outcome.goalReached || (suite.name == options.untilPassed && report.GoalReached());
+        // Every due campaign evaluated the stage captured before this loop. Once it
+        // promotes, another suite must wait for a publication under the new payload.
+        if (curriculumChanged) break;
+    }
+    return outcome;
+}
+
+/**
+ * @brief Plays the campaigns due on the generation of this update.
+ * @return The exit code of a training that ends with them: the goal of --until-passed is reached, or a stop
+ *         interrupted one. Nothing when it goes on.
+ */
+std::optional<int> TrainingRun::PlayCampaigns(std::vector<std::string> const& due, bool resumed)
+{
+    std::size_t const stage = curriculum ? curriculum->Stage() : 0;
+    CampaignOutcome outcome;
+    try
+    {
+        outcome = RunDueCampaigns(due, resumed);
+    }
+    catch (RunStopped const&)
+    {
+        // The generation of this update was published before its campaigns; the one
+        // stopped is not reported (a partial campaign is no score), the next run plays it.
+        std::cout << "Stopped on request during the evaluation at update " << updates
+                  << ", checkpoint saved." << std::endl;
+        return StoppedExitCode(options, updates);
+    }
+    // The promotion gave the training environments their new stage after this update's
+    // rollout: as after a stage change at an update, the next step starts an episode.
+    if (outcome.trainingStageChanged) AbandonEpisodes(trainee, ledger, environments);
+    if (curriculum && curriculum->Stage() != stage) stageStarted = std::chrono::steady_clock::now();
+    if (!outcome.goalReached) return std::nullopt;
+    std::cout << "Suite '" << options.untilPassed << "' passed at update " << updates << ", checkpoint saved."
+              << std::endl;
+    // The Studio has its buttons for what comes next.
+    if (!control) PrintNextSteps(setup, options);
+    return 0;
+}
+
+/** @brief Plays the campaigns of a former run that was interrupted between this checkpoint and its evaluations. @return As PlayCampaigns. */
+std::optional<int> TrainingRun::FinishCampaigns(std::vector<std::string> const& pending)
+{
+    std::vector<std::string> const due = CampaignsToResume(setup.suites, pending);
+    if (due.empty())
+    {
+        runtime::SetPendingCampaigns(setup.project, {});
+        return std::nullopt;
+    }
+    std::cout << "Playing the evaluation of update " << updates << " that the former run did not finish." << std::endl;
+    if (std::optional<int> const code = PlayCampaigns(due, true)) return code;
+    ended = EndsWithStage();
+    return std::nullopt;
+}
+
+/** @brief Whether the training ends because it passed its one stage: says so. */
+bool TrainingRun::EndsWithStage() const
+{
+    if (!StagePassed()) return false;
+    std::cout << "The selected curriculum stage passed at update " << updates << "." << std::endl;
+    return true;
+}
+
+/** @brief Ends the training on the stop that was asked, its last update saved. @param saved What the line says of it. @return Its exit code. */
+int TrainingRun::Stop(char const* saved)
+{
+    if (published != updates)
+    {
+        stopGate.Saving();
+        Save();
+    }
+    std::cout << "Stopped on request at update " << updates << saved << "." << std::endl;
+    return StoppedExitCode(options, updates);
+}
+
+/** @brief The last lines of a training that was not stopped. @return Its exit code. */
+int TrainingRun::End() const
+{
+    if (!nothingLeft && setup.plan.Imitates()) PrintCopyScore(setup.project);
+    // Not a failure: the run ended where it was told to.
+    if (options.untilCurriculum && curriculum && !curriculum->Completed())
+        std::cout << "The curriculum is not completed: it is at stage " << curriculum->Stage() + 1 << "/"
+                  << curriculum->Stages() << " '" << curriculum->StageName() << "'.\n";
     if (!nothingLeft)
-        std::cout << "Done. " << project.LatestCheckpoint().string() << " resumes training, "
-                  << project.TrainingPolicy().string() << " is the policy.\n";
+        std::cout << "Done. " << setup.project.LatestCheckpoint().string() << " resumes training, "
+                  << setup.project.TrainingPolicy().string() << " is the policy.\n";
     if (!options.untilPassed.empty())
     {
         std::cout << "Suite '" << options.untilPassed << "' did not pass by update " << updates << ".\n";
@@ -2691,6 +2266,97 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     }
     if (!control) PrintNextSteps(setup, options);
     return 0;
+}
+
+int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
+{
+    schema::Project const& project = setup.project;
+    // Reject unsupported probes before even creating a lock file or recovering an interrupted publication.
+    RequireTrainOptions(setup, options);
+    runtime::WriterLock const writer = HoldTraining(project);
+    fs::path const checkpoints = project.Checkpoints();
+    fs::create_directories(checkpoints);
+    runtime::RecoverPublication(project);
+    eval::RemoveAbandonedBestFiles(checkpoints);
+    bool const resume = ResumesTraining(setup, options);
+    // From here to the journal nothing of a former run is moved or written: a run that is
+    // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
+    if (setup.plan.Imitates()) AnnounceImitation(setup, options);
+    std::unique_ptr<Trainee> const trainee = CreateTrainee(setup, {options.probeEvery, options.teamEvery, options.teamRoles, options.teamIdentities});
+    RequireEnvironments(setup, *trainee);
+    if (setup.plan.randomPerEnvironment) RequireCollectionApart(setup);
+    (void)GiveUpdateThreads(*trainee, options);
+    TrainingStart const start = LoadStart(setup, *trainee, resume);
+    StartedCurriculum started = StartCurriculum(setup, options, start);
+    // Null when no curriculum runs, and when none waits to be switched on again.
+    runtime::CurriculumEngine* const curriculum = started.engine ? &*started.engine : nullptr;
+    PausedCurriculum const* const paused = started.paused ? &*started.paused : nullptr;
+    TrainingBudget const budget = BudgetOf(setup, options, start.update);
+    // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM). Waiting for the computers can be stopped too.
+    std::optional<tools::StopSignals> stopSignals;
+    std::unique_ptr<RolloutHelpers> helpers;
+    std::error_code noStatus;
+    fs::remove(checkpoints / "computers.json", noStatus);
+#if PPOSTUDIO_DISTRIBUTED
+    if (options.computers) helpers = OpenComputers(setup, options, control, stopSignals);
+#endif
+    std::uint64_t const environmentSeed = EnvironmentSeedAt(setup, start.update);
+    std::optional<TrainingStateEnvelope> savedStates = start.state;
+    if (resume && !start.generation) savedStates = StatesBesideCheckpoint(checkpoints, start.update);
+    // With a generator per environment the rollouts are played apart from the learner; otherwise it decides at each step.
+    std::unique_ptr<TrainingEnvironments> stepped;
+    std::unique_ptr<MergedRollouts> merged;
+    if (setup.plan.randomPerEnvironment)
+        merged = std::make_unique<MergedRollouts>(setup, *trainee,
+            StartOfEnvironments(setup, environmentSeed, resume, savedStates, curriculum),
+            [&setup](std::uint64_t update) { return EnvironmentSeedAt(setup, update); }, CollectionThreads(setup, options),
+            checkpoints / "opponents", helpers.get());
+    else stepped = OpenSteppedEnvironments(setup, options, environmentSeed, resume, savedStates, curriculum);
+    TrainedEnvironments& environments = merged ? static_cast<TrainedEnvironments&>(*merged) : *stepped;
+    environments.competition = OpenCompetition(setup, options, start, environmentSeed, curriculum);
+    // A resumed run keeps the weights it was trained with, but for those --reward-weights names; its journal
+    // then records the change (RunLogWriter::Resume).
+    std::vector<double> const formerWeights = FormerWeights(setup, start);
+    std::vector<double> const askedWeights = AskedWeights(setup, options, formerWeights, stepped.get(), environmentSeed);
+    std::vector<double> const weights =
+        merged ? merged->Prepare(askedWeights) : EffectiveTrainingWeights(*stepped, setup.task.rewards.size(), askedWeights);
+    if (setup.plan.improvement.demonstrations) tools::CheckDemonstratedWeights(project, setup.task, weights, resume);
+
+    runtime::RunHeader const header = JournalHeader(setup, *trainee, weights, environmentSeed, budget.saveEvery);
+    std::size_t const agents = setup.environment->Info().agentCapacity;
+    runtime::RewardLedger ledger(weights, agents * environments.Count());
+    double const discount = TrainedDiscount(setup, header.settings);
+    ledger.SetDiscount(discount);
+    RequireSameDiscount(setup, discount);
+    auto observers = std::make_unique<runtime::ObserverSet>(setup.task, setup.graphs.observers, agents,
+        setup.settings.seed);
+    if (control) control->SetObservableEnvironments(static_cast<std::uint32_t>(environments.Count()));
+    // Before the files of the former run move: a stop during this test leaves the project as it is.
+    if (setup.plan.Imitates() || setup.plan.improvement.Asked()) ScoreTeacher(setup, resume, control);
+    // Everything that can refuse the run has accepted it.
+    runtime::RunLogWriter journal = OpenJournal(setup, start, header, ledger, *trainee, environments.competition.get());
+    // The Studio reads where the curriculum stands from its status: it is written when the run
+    // starts (a new run, a curriculum that starts again) and at each stage it reaches, not only
+    // with a checkpoint.
+    if (curriculum) WriteCurriculumStatus(project, curriculum->StatusJson());
+    TrainingRun run{setup, options, control, budget, *trainee, curriculum, paused, helpers.get(), environments, merged.get(),
+        stepped.get(), ledger, observers, journal};
+    // JSBSim resumes at a new episode. An environment's reset waits until a transition actually
+    // needs it (TrainedEnvironment::needsReset), so a boundary checkpoint retains the stream
+    // for the next start.
+    if (resume) run.published = start.update;
+    std::vector<std::string> const pending = start.generation ? start.generation->pendingCampaigns : std::vector<std::string>();
+    // The new weights belong to the checkpoint from now on: a run killed before its next save keeps them.
+    if (resume && !options.rewardWeights.empty() && askedWeights != formerWeights) run.Save(pending);
+    run.StartHistory(resume);
+    run.started = run.stageStarted = std::chrono::steady_clock::now();
+    run.Announce(environmentSeed, started.file);
+    if (!stopSignals) stopSignals.emplace(tools::TrainingStopNotice);
+    if (!pending.empty())
+        if (std::optional<int> const code = run.FinishCampaigns(pending)) return *code;
+    while (run.GoesOn())
+        if (std::optional<int> const code = run.MakeUpdate()) return *code;
+    return run.End();
 }
 
 /**
@@ -3003,7 +2669,7 @@ std::unique_ptr<Actor> OpenSelectedPolicy(RunSetup const& setup, Options const& 
     try
     {
         bool const published = !options.best && (options.model.empty() || options.model == "LATEST");
-        if (published) runtime::ReadPublished(setup.project, tools::TrainingOutputs(setup.project), open);
+        if (published) runtime::ReadPublished(setup.project, runtime::TrainingOutputs(setup.project), open);
         else open();
     }
     catch (...)
@@ -3044,6 +2710,7 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     (void)EffectiveWeights(environment, setup.task.rewards.size(), selected.weights);
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
+    AnnounceLiveView(setup);
     StepSignals signals(setup.environment->Info(), setup.task);
     ProcessControl playing(control);
     double returnSum = 0.0;
@@ -3114,18 +2781,111 @@ std::unique_ptr<view::ReplayWriter> OpenReplayAt(RunSetup const& setup, fs::path
         setup.environment->Info().agentCapacity);
 }
 
+/** @brief What the names of a StagedRecording start with. */
+constexpr char StagedRecordingPrefix[] = ".stage-";
+
+/** @brief What a program locks (runtime::WriterLock) while it records the evaluation of `suite` or writes its report. */
+fs::path LockedReport(schema::Project const& project, std::string const& suite)
+{
+    return project.Checkpoints() / ".evaluation" / suite / "report";
+}
+
 /**
- * @brief The recorder of a campaign's world frames when eval was asked for one (--replay),
- *        beside the report of the suite.
+ * @brief The replay of a campaign and its X-ray while they are recorded: beside the former ones, under names of their own.
+ * @details A recording that does not reach its end (a stop, a failure) removes them, and leaves the former ones whole.
+ * What a killed one leaves goes with the next evaluation (RemoveAbandonedRecordings).
+ */
+class StagedRecording final
+{
+public:
+    /** @param replay Where a complete recording goes. */
+    explicit StagedRecording(fs::path replay)
+        : published_(std::move(replay)), staged_(published_.parent_path() / StagedRecordingPrefix)
+    {
+        staged_ += published_.filename();
+    }
+    StagedRecording(StagedRecording const&) = delete;
+    StagedRecording& operator=(StagedRecording const&) = delete;
+    ~StagedRecording()
+    {
+        std::error_code ignored;
+        fs::remove(staged_, ignored);
+        fs::remove(view::XrayPathFor(staged_), ignored);
+    }
+
+    /** @brief The replay to write; the X-ray goes beside it (view::XrayPathFor). */
+    fs::path const& Replay() const noexcept { return staged_; }
+
+    /**
+     * @brief Puts the complete recording in place of the former one. Its files must be closed: Windows renames no open file.
+     * @throws std::filesystem::filesystem_error when a former file stays held, on Windows, by a program that reads it.
+     */
+    void Publish() const
+    {
+        // The former X-ray goes first: it describes other frames than the new replay.
+        fs::path const xray = view::XrayPathFor(published_);
+        std::error_code const held = artifacts::RetryWhileHeld(
+            [&xray] {
+                std::error_code failure;
+                fs::remove(xray, failure);
+                return failure;
+            },
+            &artifacts::HeldForAMoment);
+        if (held) throw fs::filesystem_error("cannot replace the X-ray", xray, held);
+        artifacts::RenameWhileHeld(staged_, published_);
+        if (fs::exists(view::XrayPathFor(staged_))) artifacts::RenameWhileHeld(view::XrayPathFor(staged_), xray);
+    }
+
+private:
+    fs::path published_;
+    fs::path staged_;
+};
+
+/**
+ * @brief Removes what killed programs left of their recordings (StagedRecording) in the checkpoints of the project.
+ * @details A program that records holds the lock of its suite (LockedReport): the files of one that still runs stay.
+ */
+void RemoveAbandonedRecordings(schema::Project const& project)
+{
+    try
+    {
+        // .stage-evaluation_SUITE.ppkr, and the other names of ReportPath: the suite follows the first '_'.
+        std::map<std::string, std::vector<fs::path>> left;
+        for (fs::directory_entry const& entry : fs::directory_iterator(project.Checkpoints()))
+        {
+            std::string const name = entry.path().stem().u8string();
+            std::size_t const kind = name.find('_');
+            if (name.rfind(StagedRecordingPrefix, 0) == 0 && kind != std::string::npos && entry.is_regular_file())
+                left[name.substr(kind + 1)].push_back(entry.path());
+        }
+        for (auto const& [suite, files] : left)
+        {
+            try
+            {
+                runtime::WriterLock const nobodyRecords({LockedReport(project, suite)});
+                std::error_code ignored;
+                for (fs::path const& file : files) fs::remove(file, ignored);
+            }
+            catch (runtime::WriterLockHeld const&)
+            {
+            }
+        }
+    }
+    catch (std::exception const&)
+    {
+        // They only take space: a folder that cannot be read stops no evaluation.
+    }
+}
+
+/**
+ * @brief The recorder of a campaign's world frames at `file`, when eval was asked for one (--replay).
  * @throws UsageError when the task has no world section: there is nothing to record.
  */
-std::unique_ptr<view::ReplayWriter> OpenReplay(RunSetup const& setup, Options const& options,
-    eval::EvaluationSuite const& suite)
+std::unique_ptr<view::ReplayWriter> OpenReplay(RunSetup const& setup, fs::path const& file)
 {
-    if (!options.replay) return nullptr;
     if (!setup.task.world)
         throw UsageError("--replay records the world groups of task.json, and this task declares none (\"world\")");
-    return OpenReplayAt(setup, ReplayPath(ReportPath(setup, options, suite.name)));
+    return OpenReplayAt(setup, file);
 }
 
 /** @brief The decision X-ray of one replay: the shadow of the played policy and the file it fills. */
@@ -3241,15 +3001,17 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         return opened;
     };
     std::unique_ptr<tools::Opponent> const opponent = openOpponent();
+    RemoveAbandonedRecordings(setup.project);
+    // Caught so that a stop also removes the unfinished replay, and the copy of the project that was sent.
+    std::optional<tools::StopSignals> stopSignals;
+    if (options.replay || options.computers) stopSignals.emplace(EvaluationStopNotice);
     std::unique_ptr<CampaignHelpers> helpers;
 #if PPOSTUDIO_DISTRIBUTED
-    // Caught so that a stop also removes the copy of the project that was sent.
-    std::optional<tools::StopSignals> stopSignals;
     if (options.computers)
     {
-        stopSignals.emplace(EvaluationStopNotice);
         helpers = std::make_unique<EvaluationComputers>(setup.project.root,
-            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
+            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; },
+                [control] { return tools::StopGate<ipc::Worker>(control).Stopping(); }});
     }
 #endif
     bool passed = true;
@@ -3266,11 +3028,14 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         nlohmann::json context = nlohmann::json::object();
         // A second recording must not replace the frames before this one's hashes are published.
         std::optional<runtime::WriterLock> reportLock;
-        auto const output = setup.project.Checkpoints() / ".evaluation" / suite.name / "report";
+        fs::path const output = LockedReport(setup.project, suite.name);
         if (options.replay) reportLock.emplace(std::vector<fs::path>{output});
-        auto replay = OpenReplay(setup, options, suite);
         fs::path const replayFile = ReplayPath(ReportPath(setup, options, suite.name));
-        XrayRecording const xray = replay ? OpenXray(setup, options.xray, policyFile, replayFile) : XrayRecording{};
+        // Declared before the writers of its files: they are closed when it removes them.
+        std::optional<StagedRecording> recording;
+        if (options.replay) recording.emplace(replayFile);
+        auto replay = recording ? OpenReplay(setup, recording->Replay()) : nullptr;
+        XrayRecording xray = replay ? OpenXray(setup, options.xray, policyFile, recording->Replay()) : XrayRecording{};
         CampaignPlayers players{*actor, observers, opponent.get()};
         players.recording.replay = replay.get();
         players.recording.xray = xray.Probe();
@@ -3323,7 +3088,12 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         std::string const text = result.dump(2) + "\n";
         artifacts::WriteFileAtomically(
             file, [&](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{}, "evaluation report");
-        if (options.replay) editor::SaveEvaluationReplaySource(file, selected.digest);
+        if (recording)
+        {
+            xray = {};
+            recording->Publish();
+            editor::SaveEvaluationReplaySource(file, selected.digest);
+        }
         passed = passed && report.Passed();
     }
     if (passed)
@@ -3613,7 +3383,7 @@ std::unique_ptr<runtime::WriterLock> HoldHistory(schema::Project const& project)
 {
     try
     {
-        return std::make_unique<runtime::WriterLock>(tools::TrainingOutputs(project));
+        return std::make_unique<runtime::WriterLock>(runtime::TrainingOutputs(project));
     }
     catch (std::exception const& held)
     {
@@ -4135,7 +3905,12 @@ int main(int argc, char** argv)
         if (asked || first == "--help" || first == "-h" || first == "help")
         {
             // Without a command, the same text is the answer to a mistake.
-            PrintUsage(argc > 1 ? std::cout : std::cerr);
+            std::ostream& stream = argc > 1 ? std::cout : std::cerr;
+            PrintUsage(stream);
+            tools::PrintToolUsage(stream);
+#if PPOSTUDIO_DISTRIBUTED
+            tools::PrintComputersUsage(stream);
+#endif
             return argc > 1 ? 0 : 2;
         }
         if (first == "--version")
@@ -4218,6 +3993,8 @@ int main(int argc, char** argv)
         catch (RunStopped const&)
         {
             std::cout << "Stopped on request at a simulation step." << std::endl;
+            // With --replay or --computers a signal is caught, to remove what is of no use: 0 would say that the suite passed.
+            if (options.command == "eval" && StopSignals::Last() != 0) EndAsSignal(StopSignals::Last());
         }
         catch (environment::GameWindowClosed const&)
         {
@@ -4229,11 +4006,6 @@ int main(int argc, char** argv)
     catch (UsageError const& error)
     {
         if (control) control->Fail(error.what());
-        std::cerr << "ppokit-run: " << error.what() << "\nEvery command and option: ppokit-run --help\n";
-        return 2;
-    }
-    catch (tools::ToolUsageError const& error)
-    {
         std::cerr << "ppokit-run: " << error.what() << "\nEvery command and option: ppokit-run --help\n";
         return 2;
     }

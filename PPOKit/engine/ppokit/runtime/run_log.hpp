@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/run_log.hpp
+ * @file
  * @brief Run journal (metrics.jsonl): what a training run reports, update after update.
  * @details One JSON object per line (`ppokit.run/1`), appended and flushed as soon as it
  * is known, so that a crash loses nothing and the studio can follow a run while it
@@ -22,9 +22,9 @@
 #pragma once
 
 #include "ppokit/core/ppo_settings.hpp"
-#include "ppokit/runtime/hosted_trainer.hpp"
 #include "ppokit/runtime/probe_record.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
+#include "ppokit/runtime/team_ppo_settings.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
 #include <cstdint>
@@ -38,8 +38,13 @@
 
 namespace ppokit::runtime {
 
+struct TeamReport; // team_diagnostics.hpp
+
 /** @brief Named value of a PPO statistic or a hyper-parameter, in stable order. */
 using NamedValues = std::vector<std::pair<std::string, double>>;
+
+/** @brief The value called `name`, or nothing when there is none. */
+std::optional<double> ValueOf(NamedValues const& values, std::string_view name);
 
 /** @brief A reward channel as the journal records it. */
 struct RunChannel final
@@ -229,15 +234,10 @@ private:
  */
 RunLog ParseRunLog(std::string_view text, std::string_view sourceName);
 
-/**
- * @brief Adds one event line to a journal being received (live stream).
- * @details The first event must be `start`; a later `start` begins a new journal (the run
- * was restarted) and replaces `log`.
- * @throws std::exception on a malformed line; `log` keeps what it had.
- */
-void AppendRunLogLine(RunLog& log, std::string_view line);
-
 /** @brief Reads and parses a journal file. */
 RunLog LoadRunLog(std::filesystem::path const& path);
+
+/** @brief The reward weights in force after update `update` of a journal: those of its start, then each change. */
+std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update);
 
 } // namespace ppokit::runtime

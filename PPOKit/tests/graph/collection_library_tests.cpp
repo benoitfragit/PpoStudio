@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph/collection_library_tests.cpp
+ * @file
  * @brief Collectors and learners as a program uses them, through the shared network library and its C
  *        functions: the same training as the learner that plays alone.
  */

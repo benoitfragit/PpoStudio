@@ -1,22 +1,21 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/train_settings_document.cpp
+ * @file
  * @brief Editing the PPO section of train.json, and the plain-language advice on it.
  */
 #include "ppokit/editor/train_settings_document.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/artifacts/text_file.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
-#include <iterator>
-#include <iomanip>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -45,17 +44,26 @@ Json ValueJson(core::PpoParameterSpec const& spec, double value)
     return Json(value);
 }
 
-/** @brief A number as a user would read it (0.0003, 4096, 0.99). */
-std::string Shown(double value)
-{
-    std::ostringstream text;
-    text << std::setprecision(10) << value;
-    return text.str();
-}
-
 std::string NameOf(PpoParameter parameter)
 {
     return core::SpecOf(parameter).name;
+}
+
+std::runtime_error UnreadableFormer(std::filesystem::path const& file, std::string const& algorithm)
+{
+    return std::runtime_error(file.string() + ": the settings of " + algorithm
+        + " kept in this file cannot be read. Correct the file or delete it, then save again");
+}
+
+/** @brief Whether the settings of PPO kept in `file` give each environment its generator. @throws std::runtime_error naming a file that cannot be read. */
+bool ReadFormerRandom(std::filesystem::path const& file)
+{
+    Json const root = Json::parse(std::ifstream(file, std::ios::binary), nullptr, false);
+    bool readable = root.is_object();
+    if (readable && root.contains("algorithm")) readable = root.at("algorithm") == "ppo" || root.at("algorithm") == "mappo";
+    bool const own = readable && root.contains("random");
+    if (!readable || (own && root.at("random") != "per_environment")) throw UnreadableFormer(file, "ppo");
+    return own;
 }
 
 } // namespace
@@ -90,6 +98,7 @@ TrainSettingsDocument TrainSettingsDocument::Open(std::string_view text, std::st
     document.Render();
     document.savedText_ = text.empty() ? std::string() : document.text_;
     document.kept_ = document.own_;
+    document.keptRandom_ = document.RandomPerEnvironment();
     return document;
 }
 
@@ -99,9 +108,7 @@ TrainSettingsDocument TrainSettingsDocument::Load(std::filesystem::path const& p
     {
         return Open({}, path.filename().string());
     }
-    std::ifstream stream(path, std::ios::binary);
-    std::string const text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    TrainSettingsDocument document = Open(text, path.filename().string());
+    TrainSettingsDocument document = Open(artifacts::ReadTextFile(path), path.filename().string());
     document.RecallOthers(path);
     return document;
 }
@@ -113,9 +120,8 @@ std::filesystem::path FormerSettingsFile(std::filesystem::path const& training, 
 
 TrainSettingsDocument::OwnSettings TrainSettingsDocument::ReadFormer(std::filesystem::path const& file, AlgorithmEntry const& entry)
 {
-    std::ifstream stream(file, std::ios::binary);
     TrainSettingsDocument former;
-    former.others_ = Json::parse(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()), nullptr, false);
+    former.others_ = Json::parse(std::ifstream(file, std::ios::binary), nullptr, false);
     Json const& root = former.others_;
     bool readable = root.is_object() && root.contains("algorithm") && root.at("algorithm") == entry.name;
     // Settings that do not work together are read: they were left so, and are corrected once their algorithm is chosen.
@@ -136,11 +142,7 @@ TrainSettingsDocument::OwnSettings TrainSettingsDocument::ReadFormer(std::filesy
         Json const& improve = root.at("improve");
         readable = improve.is_object() && (!improve.contains("demonstrations") || improve.at("demonstrations").is_boolean());
     }
-    if (!readable)
-    {
-        throw std::runtime_error(file.string() + ": the settings of " + entry.name
-            + " kept in this file cannot be read. Correct the file or delete it, then save again");
-    }
+    if (!readable) throw UnreadableFormer(file, entry.name);
     former.ReadOwn();
     return former.own_;
 }
@@ -170,6 +172,19 @@ void TrainSettingsDocument::RecallOthers(std::filesystem::path const& path)
         }
     }
     kept_ = own_;
+    // PPO keeps its section in training.json, whatever the algorithm: only the key that the others refuse waits beside it.
+    std::filesystem::path const ppo = FormerSettingsFile(path, "ppo");
+    std::error_code unknown;
+    if (own_.algorithm == nullptr || !std::filesystem::is_regular_file(ppo, unknown)) return;
+    try
+    {
+        KeepRandom(ReadFormerRandom(ppo));
+    }
+    catch (std::exception const&)
+    {
+        // Save refuses to replace it.
+    }
+    keptRandom_ = RandomPerEnvironment();
 }
 
 /** @brief Whether the settings of an algorithm not chosen are to be written: a file that another window wrote is not undone. */
@@ -395,16 +410,30 @@ void TrainSettingsDocument::Save(std::filesystem::path const& path)
         std::filesystem::path const file = FormerSettingsFile(path, entry.name);
         if (own_.algorithm == &entry || !OtherChanged(entry, file)) continue;
         if (std::filesystem::exists(file)) (void)ReadFormer(file, entry); // What cannot be read is not replaced.
-        TrainSettingsDocument other = *this;
-        other.own_.algorithm = &entry;
-        other.Render();
-        artifacts::WriteFileAtomically(
-            file, [&other](std::ostream& out) { out << other.text_; }, artifacts::AtomicWriteOptions{}, "settings of another algorithm");
+        WriteFormer(file, &entry);
+    }
+    std::filesystem::path const ppo = FormerSettingsFile(path, "ppo");
+    bool const present = std::filesystem::exists(ppo);
+    if (own_.algorithm != nullptr && (kept_.algorithm == nullptr || RandomPerEnvironment() != keptRandom_) && (present || RandomPerEnvironment()))
+    {
+        if (present) (void)ReadFormerRandom(ppo);
+        WriteFormer(ppo, nullptr);
     }
     artifacts::WriteFileAtomically(
         path, [this](std::ostream& out) { out << text_; }, artifacts::AtomicWriteOptions{}, "PPOKit train.json");
     savedText_ = text_;
     kept_ = own_;
+    keptRandom_ = RandomPerEnvironment();
+}
+
+/** @brief Writes to `file` what training.json would hold with this algorithm. */
+void TrainSettingsDocument::WriteFormer(std::filesystem::path const& file, AlgorithmEntry const* algorithm) const
+{
+    TrainSettingsDocument other = *this;
+    other.own_.algorithm = algorithm;
+    other.Render();
+    artifacts::WriteFileAtomically(
+        file, [&other](std::ostream& out) { out << other.text_; }, artifacts::AtomicWriteOptions{}, "settings of another algorithm");
 }
 
 void TrainSettingsDocument::Render()
@@ -473,8 +502,8 @@ void AdviseEnvironments(core::PpoParameterValues const& values, std::vector<PpoA
         return;
     }
     advice.push_back({AdviceLevel::Info, {PpoParameter::Environments, PpoParameter::RolloutSteps},
-        Shown(environments) + " environments step together: each collects " + Shown(rollout / environments)
-            + " of the " + Shown(rollout) + " steps of an update."});
+        NumberAsTyped(environments) + " environments step together: each collects " + NumberAsTyped(rollout / environments)
+            + " of the " + NumberAsTyped(rollout) + " steps of an update."});
 }
 
 } // namespace
@@ -489,7 +518,7 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     if (minibatch > rollout)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::Minibatch, PpoParameter::RolloutSteps},
-            "The minibatch (" + Shown(minibatch) + ") is larger than the rollout (" + Shown(rollout)
+            "The minibatch (" + NumberAsTyped(minibatch) + ") is larger than the rollout (" + NumberAsTyped(rollout)
                 + "): each epoch is a single step on the whole rollout. Lower " + NameOf(PpoParameter::Minibatch)
                 + " or raise " + NameOf(PpoParameter::RolloutSteps) + "."});
     }
@@ -497,8 +526,8 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     {
         double const remainder = std::fmod(rollout, minibatch);
         advice.push_back({AdviceLevel::Warning, {PpoParameter::Minibatch, PpoParameter::RolloutSteps},
-            Shown(rollout) + " steps do not split evenly into minibatches of " + Shown(minibatch)
-                + ": the last one of each epoch has only " + Shown(remainder)
+            NumberAsTyped(rollout) + " steps do not split evenly into minibatches of " + NumberAsTyped(minibatch)
+                + ": the last one of each epoch has only " + NumberAsTyped(remainder)
                 + " samples and a noisier step. A divisor of the rollout is better."});
     }
 
@@ -507,7 +536,7 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     {
         advice.push_back({AdviceLevel::Warning,
             {PpoParameter::Epochs, PpoParameter::Minibatch, PpoParameter::RolloutSteps},
-            Shown(steps) + " optimizer steps per update: updates will be slow and move far from the data. "
+            NumberAsTyped(steps) + " optimizer steps per update: updates will be slow and move far from the data. "
                 "Fewer epochs or a larger minibatch."});
     }
 
@@ -515,14 +544,14 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     if (actorRate > 3e-3)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::ActorLearningRate},
-            "An actor learning rate of " + Shown(actorRate)
+            "A learning rate of " + NumberAsTyped(actorRate)
                 + " is large for PPO: watch approx_kl, and lower it if the returns collapse."});
     }
     double const criticRate = values[PpoParameter::CriticLearningRate];
     if (criticRate > 1e-2)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::CriticLearningRate},
-            "A critic learning rate of " + Shown(criticRate)
+            "A critic learning rate of " + NumberAsTyped(criticRate)
                 + " is large: the value loss may oscillate instead of decreasing."});
     }
     if (values[PpoParameter::Clip] > 0.4)
@@ -533,7 +562,7 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     if (values[PpoParameter::EntropyCoefficient] > 0.05)
     {
         advice.push_back({AdviceLevel::Warning, {PpoParameter::EntropyCoefficient},
-            "An entropy bonus above 0.05 can keep the policy random: the returns may never settle."});
+            "Exploration above 0.05 can keep the policy random: the returns may never settle."});
     }
 
     // What the values mean, for a reader learning PPO.
@@ -548,12 +577,12 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     {
         double const horizon = 1.0 / (1.0 - gamma);
         advice.push_back({AdviceLevel::Info, {PpoParameter::Gamma},
-            "With gamma = " + Shown(gamma) + ", the policy looks about " + Shown(std::round(horizon))
+            "With gamma = " + NumberAsTyped(gamma) + ", the policy looks about " + NumberAsTyped(std::round(horizon))
                 + " steps ahead: rewards further away count little."});
     }
     advice.push_back({AdviceLevel::Info, {PpoParameter::RolloutSteps, PpoParameter::Minibatch, PpoParameter::Epochs},
-        "Each update collects " + Shown(rollout) + " steps, then makes " + Shown(steps) + " optimizer steps ("
-            + Shown(epochs) + " epochs)."});
+        "Each update collects " + NumberAsTyped(rollout) + " steps, then makes " + NumberAsTyped(steps) + " optimizer steps ("
+            + NumberAsTyped(epochs) + " epochs)."});
     AdviseEnvironments(values, advice);
     return advice;
 }

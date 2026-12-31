@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/input_shift_panel.hpp
+ * @file
  * @brief "Try another input", on the Time machine page: which input of the observation to
  *        change and by how much, then the viewer does it at the moment the user stops on.
  * @details The section reads the decision X-ray beside the replay, to offer only the inputs that

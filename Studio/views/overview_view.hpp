@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/overview_view.hpp
+ * @file
  * @brief The Overview answers one question: where does my project stand?
  * @details First the agent: "Last training", with the curve of the mean episode reward when this
  * computer has the journal of the training; "Trained" when the project came with its model but
@@ -117,7 +117,7 @@ struct OverviewModel final
     /** @brief Mean episode return, update by update. */
     editor::Series meanReturn;
     /** @brief What that curve shows: the agreement with the teacher for imitation, which plays no episode. */
-    char const* curveTitle = "Mean episode reward";
+    char const* curveTitle = "Return per episode";
     OverviewFigure best;
     OverviewFigure latest;
     OverviewFigure evaluation;
@@ -194,9 +194,10 @@ CurriculumRow LayOutCurriculumRow(float room, float figuresWidth, float spacing,
  * @param checkpoint The checkpoint on disk, if there is one.
  * @param start What the launch settings ask of it.
  * @param curriculumCompleted The next Train would continue a curriculum whose stages are all passed.
+ * @param training Whether a training goes on: it writes this checkpoint.
  */
 OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start,
-    bool curriculumCompleted = false);
+    bool curriculumCompleted = false, bool training = false);
 
 /** @brief The last evaluation of the run: "passed" or "failed", its suite and its update. */
 OverviewFigure EvaluationFigure(runtime::RunLog const& log);

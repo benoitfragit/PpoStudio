@@ -1,22 +1,24 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file scenario_view.cpp
+/** @file
  * @brief Display the configured JSON sources with their actual paths and parse diagnostics.
  */
 #include "scenario_view.hpp"
 #include "open_file.hpp"
+#include "page_keys.hpp"
 #include "settings_form.hpp"
 #include "studio_theme.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/editor/curriculum_document.hpp"
 #include "ppokit/editor/file_texts.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/program_failure.hpp"
+#include "ppokit/editor/text_match.hpp"
 #include "ppokit/runtime/curriculum_draft.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <numeric>
 #include <random>
@@ -66,9 +68,6 @@ constexpr float PayloadLabelGapInEms = 2.F;
 /** @brief Leave room for both ends of a range and their label beside the stage list. */
 constexpr float StageListWidthInEms = 14.F;
 constexpr float StageDetailWidthInEms = 36.F;
-/** @brief What a locked page says, by what runs. */
-constexpr char ReadOnlyWhileTraining[] = "Read-only while training.";
-constexpr char ReadOnlyWhileRunning[] = "Read-only while a program is running.";
 
 /** @brief Places, from 0, of the stages that differ between two documents of a curriculum of `count` stages. */
 std::vector<std::size_t> ChangedStages(nlohmann::ordered_json const& before, nlohmann::ordered_json const& after, std::size_t count)
@@ -133,16 +132,8 @@ std::size_t CountDifferences(Json const& first, Json const& second)
 /** @brief Whether the name or the place of a setting contains the text searched, whatever the case. */
 bool Matches(EditableSetting const& setting, std::string const& wanted)
 {
-    if (wanted.empty())
-    {
-        return true;
-    }
-    auto const contains = [&wanted](std::string const& text) {
-        return std::search(text.begin(), text.end(), wanted.begin(), wanted.end(), [](char first, char second) {
-            return std::tolower(static_cast<unsigned char>(first)) == std::tolower(static_cast<unsigned char>(second));
-        }) != text.end();
-    };
-    return contains(setting.label) || contains(setting.pointer);
+    return wanted.empty() || editor::ContainsIgnoringCase(setting.label, wanted)
+        || editor::ContainsIgnoringCase(setting.pointer, wanted);
 }
 
 /** @brief Show a read-only configuration file as a form, or explain why it could not be read. */
@@ -202,6 +193,7 @@ class CurriculumAccess final : public SettingsFormAccess
 public:
     explicit CurriculumAccess(ScenarioView& view) noexcept : view_(view) {}
     bool CanEdit(std::string const& pointer) const override { return view_.CanEditExternal(pointer); }
+    bool TakesDecimals(std::string const& pointer) const override { return view_.TakesDecimals(pointer); }
     void Set(std::string const& pointer, Json value) override { view_.SetExternalScalar(pointer, std::move(value)); }
 
 private:
@@ -301,6 +293,17 @@ bool OpenStageParameters(Json const& entry)
     // Keep short flat forms in view. An environment with its own subforms can fill several screens.
     auto const flags = ImGuiTreeNodeFlags_NoAutoOpenOnLog | (nested ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
     return ImGui::CollapsingHeader((name + "###stage-parameters").c_str(), flags);
+}
+/**
+ * @brief Keeps the room of the status lines drawn since `top` once the page has changes: a change takes
+ *        some of them away, and the field being typed in would move under the hand.
+ * @param room Their height while nothing was changed.
+ */
+void KeepRoom(float top, bool changed, float& room)
+{
+    float const height = ImGui::GetCursorPosY() - top;
+    if (!changed) room = height;
+    else if (height < room) ImGui::SetCursorPosY(top + room);
 }
 } // namespace
 
@@ -426,6 +429,11 @@ bool ScenarioView::CanEditExternal(std::string const& pointer) const noexcept
     catch (...) { return false; }
 }
 
+bool ScenarioView::TakesDecimals(std::string const& pointer) const
+{
+    return task_ && editor::IsCommonCurriculum(externalCurriculum_) && editor::TakesDecimals(*task_, pointer);
+}
+
 bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
 {
     if (!CanEditExternal(pointer)) return false;
@@ -433,7 +441,8 @@ bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
     {
         if (editor::IsCommonCurriculum(externalCurriculum_))
         {
-            if (std::string problem = editor::CurriculumEditProblem(externalCurriculum_, pointer, value); !problem.empty())
+            std::string problem = editor::CurriculumEditProblem(externalCurriculum_, pointer, value, task_ ? &*task_ : nullptr);
+            if (!problem.empty())
             {
                 status_ = std::move(problem);
                 statusIsError_ = true;
@@ -773,20 +782,19 @@ void ScenarioView::DrawEnvironment()
     if (BeginViewColumn("environment"))
     {
         std::size_t const changes = dirty_ ? std::max<std::size_t>(1, UnsavedScenarioChanges()) : 0;
-        std::string const note = changes == 0 ? std::string()
-            : std::to_string(changes) + (changes == 1 ? " unsaved change" : " unsaved changes");
+        std::string const note = changes == 0 ? std::string() : editor::CountText(changes, "unsaved change");
         bool const savable = provider_ != nullptr && editingAllowed_ && dirty_;
         std::optional<std::size_t> const action = ViewHeader("Environment",
             "What the simulation does in each episode. The environment checks every value before it is saved.",
             {{"Revert", "Drop the unsaved changes and read the file again.", savable},
-                {"Save", "Have the environment validate the values, then write the file. They apply at the next launch.",
+                {"Save", "Have the environment validate the values, then write the file (Ctrl+S). They apply at the next launch.",
                     savable, true}},
             note.empty() ? nullptr : note.c_str());
         if (action == std::optional<std::size_t>(0))
         {
             Revert();
         }
-        else if (action == std::optional<std::size_t>(1))
+        else if (action == std::optional<std::size_t>(1) || (SavePressed() && savable))
         {
             SaveScenario();
         }
@@ -812,6 +820,7 @@ void ScenarioView::DrawEnvironmentSettings()
         }
         return;
     }
+    float const top = ImGui::GetCursorPosY();
     if (!status_.empty())
     {
         // What the environment answered to the last Save: its refusal must be read.
@@ -824,6 +833,7 @@ void ScenarioView::DrawEnvironmentSettings()
             StatusLine(editor::Health::Good, status_.c_str());
         }
     }
+    KeepRoom(top, dirty_, scenarioStatusHeight_);
     if (provider_ == nullptr)
     {
         ImGui::TextColored(MutedText, "Read only");
@@ -833,7 +843,7 @@ void ScenarioView::DrawEnvironmentSettings()
     }
     if (!editingAllowed_)
     {
-        MutedWrapped(training_ ? ReadOnlyWhileTraining : ReadOnlyWhileRunning);
+        MutedWrapped(ReadOnlyWhileRunning);
     }
 
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * FindWidthInEms);
@@ -961,14 +971,14 @@ void ScenarioView::DrawCurriculumHeader()
     }
     std::optional<std::size_t> const action = ViewHeader(title, purpose,
         {{"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && changed},
-            {"Save", "Check the values, then write the curriculum file. They apply at the next Train.",
+            {"Save", "Check the values, then write the curriculum file (Ctrl+S). They apply at the next Train.",
                 editingAllowed_ && changed, true}},
-        changed ? "Unsaved changes" : nullptr);
+        changed ? "Unsaved changes" : (SavedInHeader() ? status_.c_str() : nullptr));
     if (action == std::optional<std::size_t>(0))
     {
         RevertExternal();
     }
-    else if (action == std::optional<std::size_t>(1))
+    else if (action == std::optional<std::size_t>(1) || (SavePressed() && editingAllowed_ && changed))
     {
         SaveExternal();
     }
@@ -1016,9 +1026,15 @@ void ScenarioView::DrawCurriculumProgress(std::optional<editor::CurriculumProgre
     }
 }
 
+bool ScenarioView::SavedInHeader() const noexcept
+{
+    return !statusIsError_ && !status_.empty() && status_ == saveAnswer_
+        && nextTrain_.kind != editor::CurriculumResume::Kind::Changed;
+}
+
 void ScenarioView::DrawCurriculumSaveStatus() const
 {
-    if (!status_.empty())
+    if (!status_.empty() && !SavedInHeader())
     {
         StatusLine(statusIsError_ ? editor::Health::Watch : editor::Health::Good, status_.c_str());
     }
@@ -1468,6 +1484,7 @@ void ScenarioView::DrawCommonCurriculum()
 {
     auto const source = project_.root / project_.externalCurriculum;
     auto progress = editor::ReadCurriculumProgress(externalProgress_);
+    float const top = ImGui::GetCursorPosY();
     if (RestartsAtNextTrain())
     {
         // The status is the one of the curriculum as it was. One line says what is true now:
@@ -1495,6 +1512,7 @@ void ScenarioView::DrawCommonCurriculum()
     if (!draftProblem_.empty() && status_.empty())
         StatusLine(editor::Health::Watch, draftProblem_.c_str());
     DrawCurriculumSaveStatus();
+    KeepRoom(top, externalDirty_, curriculumStatusHeight_);
     // A file that does not read is said once, by the first line of the page (CurriculumProblem):
     // why, where, and what to do.
     bool const reads = externalCurriculumError_.empty();
@@ -1507,7 +1525,7 @@ void ScenarioView::DrawCommonCurriculum()
     else if (reads)
     {
         ImGui::Spacing();
-        if (!editingAllowed_) MutedWrapped(training_ ? ReadOnlyWhileTraining : ReadOnlyWhileRunning);
+        if (!editingAllowed_) MutedWrapped(ReadOnlyWhileRunning);
         DrawCurriculumStages(progress);
         DrawCurriculumRest();
         if (externalPlan_ && !stageRunner_.empty()) DrawStageCheck();

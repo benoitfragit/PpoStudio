@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file xray_shift.cpp
+ * @file
  * @brief Replay a verified decision and change a single observed scalar on the same actor.
  */
 #include "xray_shift.hpp"
@@ -124,6 +124,9 @@ void CheckActorHeader(XrayProbe const& probe, view::XrayHeader const& header)
     auto expected = probe.Header();
     expected.verified = true;
     expected.hasValue = header.hasValue;
+    // They come from the training.json of the day and enter no decision.
+    expected.gamma = header.gamma;
+    expected.lambda = header.lambda;
     if (view::XrayHeaderToJson(expected) != view::XrayHeaderToJson(header))
     {
         throw std::invalid_argument("X-ray header mismatch with the loaded policy, update or task contract");

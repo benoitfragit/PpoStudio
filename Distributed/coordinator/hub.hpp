@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/hub.hpp
+ * @file
  * @brief Where the workers find a main program: it hears their announcements, offers a port, and greets those that call.
  */
 #pragma once

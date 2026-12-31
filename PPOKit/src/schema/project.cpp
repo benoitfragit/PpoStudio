@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/schema/project.cpp
+ * @file
  * @brief Reading, writing and checking project folders.
  */
 #include "ppokit/schema/project.hpp"

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/train_settings_view.hpp
+ * @file
  * @brief ImGui editor of a train.json: the algorithm, its parameters and the probes on the Training page.
  * @details The Training page reads from top to bottom in one column. A status line says
  * whether the values work together, or what to change. Then the five settings that matter
@@ -13,7 +13,7 @@
  * amber; its tooltip keeps the detail. Ctrl+S saves, Ctrl+Z / Ctrl+Y undo and redo.
  *
  * A window that can start programs may add the section "Find good settings" under the status
- * line (ShowTune, studio/tune_panel.hpp): the page then says what the user asked for, a
+ * line (ShowTune, tune_panel.hpp): the page then says what the user asked for, a
  * search or the winner applied, and its owner does it.
  *
  * Needs a current ImGui context, nothing else (the tests run it headless).
@@ -101,8 +101,6 @@ public:
     void Focus(core::PpoParameter parameter);
     /** @brief Focus by the name of the setting, among those of the algorithm chosen; another name changes nothing. */
     void Focus(std::string const& setting);
-    /** @brief The setting of the chosen algorithm marked by Focus, by its position in its catalog. */
-    std::optional<std::size_t> FocusedOwn() const noexcept { return focusedOwn_; }
     /** @brief Tells the page the task, so that the list of algorithms offers only those that can learn it. */
     void SetTask(schema::TaskSchema const& task);
     /** @brief Why an entry of AlgorithmCatalog cannot be chosen for the task; empty when it can. */
@@ -128,10 +126,8 @@ private:
     void DrawHeader();
     /** @brief The warnings on the values, or one line saying they work together. */
     void DrawVerdict();
-    /** @brief State of the file for a header: a new file, unsaved changes, or the last save. */
+    /** @brief For a header: why the page is read-only, a new file, unsaved changes, or the last save. */
     std::string HeaderNote() const;
-    /** @brief Under a header: the refusal of the last Save, and why the page is read-only. */
-    void DrawHeaderState();
     /** @brief One setting: its name and explanation, its value, then "default" or the default with Reset. */
     void DrawRow(core::PpoParameter parameter);
     /** @brief Whether the training uses this setting as the others stand: only such a row is drawn. */
@@ -158,6 +154,10 @@ private:
     bool StartedBlank() const noexcept { return onDisk_.empty() || onDisk_.begin()->second.empty(); }
     editor::FileTexts onDisk_;
     editor::TrainSettingsDocument document_;
+    /** @brief The field being typed in or dragged, once it changed its value; 0 without any. */
+    unsigned changing_ = 0;
+    /** @brief Whether the value just changed goes on with the last change, so that both are undone at once. */
+    bool SameGesture();
     /** @brief The section "Find good settings", when the owner asked for it. */
     std::optional<TunePanel> tune_;
     std::optional<SeedTrialPanel> trial_;

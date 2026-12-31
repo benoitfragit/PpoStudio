@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file agent_tests.cpp
+ * @file
  * @brief An agent inside a loop that is not PPOStudio's: learning, saves, resume, and a
  *        supervisor that pauses and stops the learning while the loop goes on.
  */
 #include "ppokit/host/agent.hpp"
 #include "ppokit/ipc/control.hpp"
+#include "ppokit/runtime/competition.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
@@ -370,6 +371,111 @@ void TestCurriculumIsKeptPaused()
         "the progress of the curriculum is kept, paused");
 }
 
+/** @brief A run saved without its generation, as earlier versions did, resumes with the weights its journal had in force. */
+void TestWeightsOfTheJournal()
+{
+    ProjectFolder const folder("ppokit-host-journal");
+    schema::Project const project = folder.Project();
+    host::AgentOptions options = folder.Options();
+    options.updates = 2;
+    {
+        host::Agent agent(options);
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the run does not end");
+    }
+    fs::remove(project.Checkpoints() / "generation.json");
+    {
+        std::ofstream journal(project.Journal(), std::ios::binary | std::ios::app);
+        journal << R"({"event":"weights","from_update":3,"previous":[1.0,-1.0],"weights":[4.0,-1.0]})" << '\n'
+                << R"({"event":"weights","from_update":4,"previous":[4.0,-1.0],"weights":[9.0,-1.0]})" << '\n';
+    }
+    options.updates = 3;
+    host::Agent const agent(options);
+    Check(agent.Updates() == 2 && agent.RewardWeights()[0] == 4.0 && agent.RewardWeights()[1] == -1.0,
+        "the weights in force at the next update are those of the journal");
+}
+
+/**
+ * @brief An eval that finishes a save interrupted by a kill holds the project for a moment: the agent waits for it, as
+ *        ppokit-run does, and does not refuse to open.
+ */
+void TestWaitsForAnInterruptedSave()
+{
+    ProjectFolder const folder("ppokit-host-interrupted-save");
+    schema::Project const project = folder.Project();
+    fs::path const generation = project.Checkpoints() / "generation.json";
+    fs::path const pending = project.Checkpoints() / ".publication-ready";
+    host::AgentOptions options = folder.Options();
+    options.updates = 1;
+    {
+        host::Agent agent(options);
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the run does not end");
+    }
+    fs::create_directory(pending);
+    fs::copy_file(project.LatestCheckpoint(), pending / "training");
+    fs::copy_file(project.TrainingPolicy(), pending / "policy");
+    fs::rename(generation, pending / "generation.json");
+    auto held = std::make_unique<runtime::WriterLock>(std::vector<fs::path>{generation});
+    std::thread eval([&held] {
+        std::this_thread::sleep_for(300ms);
+        held.reset();
+    });
+    std::string refusal;
+    try
+    {
+        host::Agent const agent(options);
+        Check(agent.Updates() == 1, "the agent resumes the save that was interrupted");
+    }
+    catch (std::exception const& error)
+    {
+        refusal = error.what();
+    }
+    eval.join();
+    Check(refusal.empty(), ("the agent does not wait for the save: " + refusal).c_str());
+    Check(!fs::exists(pending) && fs::exists(generation), "the interrupted save is finished");
+}
+
+/**
+ * @brief A run that starts from nothing takes the whole former run to the archive, with what only ppokit-run adds to it:
+ *        the opponents of a self-play, and the BEST that an early version named after its suite, without a manifest.
+ */
+void TestArchiveOfTheWholeRun()
+{
+    ProjectFolder const folder("ppokit-host-archive");
+    schema::Project const project = folder.Project();
+    fs::path const checkpoints = project.Checkpoints();
+    fs::path const opponents = fs::path("opponents") / runtime::OpponentPoolMarker;
+    fs::path const best = fs::path("best") / "validation_5_0123456789abcdef.ppokit";
+    host::AgentOptions options = folder.Options();
+    options.updates = 1;
+    {
+        host::Agent agent(options);
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the run does not end");
+    }
+    for (char const* const name : {"opponents", "best"}) fs::create_directories(checkpoints / name);
+    Write(checkpoints / opponents, std::string(runtime::MatchmakingSchema) + "\n");
+    Write(checkpoints / best, "the BEST of update 5");
+    Write(checkpoints / "best" / "notes.txt", "mine");
+    fs::create_directory(project.Evaluations());
+    Write(project.Evaluations() / "validation.json",
+        R"({"schema": "ppokit.eval/1", "suite": "validation", "seeds": [7], "episodes": 1})");
+    options.resume = false;
+    {
+        host::Agent const agent(options);
+    }
+    fs::path const archive = fs::directory_iterator(checkpoints / "archive")->path();
+    Check(fs::exists(archive / opponents) && !fs::exists(checkpoints / "opponents"), "the opponents are archived with their run");
+    Check(fs::exists(archive / best) && !fs::exists(checkpoints / best), "a BEST without a manifest is archived with its run");
+    Check(fs::exists(checkpoints / "best" / "notes.txt"), "a file that is not of the run stays");
+
+    // The agent plays no suite: one that cannot be read is no reason to refuse.
+    Write(project.Evaluations() / "damaged.json", "{");
+    host::Agent const agent(options);
+    Check(agent.Learning(), "a damaged suite does not stop the program");
+}
+
 /** @brief Numbers as a French or German program writes them: a decimal comma, digits grouped by three. */
 class CommaNumbers final : public std::numpunct<char>
 {
@@ -579,6 +685,9 @@ int main()
         TestFinishInsideAStep();
         TestFailedUpdate();
         TestCurriculumIsKeptPaused();
+        TestWeightsOfTheJournal();
+        TestWaitsForAnInterruptedSave();
+        TestArchiveOfTheWholeRun();
         TestLocaleOfTheProgram();
         TestBounds();
         TestSacCommands();

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/project_window.cpp
+ * @file
  * @brief The window of one open project: top bar, menu, section views.
  */
 #include "project_window.hpp"
@@ -9,6 +9,7 @@
 #include "assistant_xray.hpp"
 #include "studio_icons.hpp"
 #include "open_file.hpp"
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "task_header.hpp"
 #include "view_layout.hpp"
@@ -18,6 +19,7 @@
 #include "ppokit/editor/evaluation_replay.hpp"
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/editor/learning_guide.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/task_actions.hpp"
 #include "ppokit/editor/task_rewards.hpp"
@@ -92,6 +94,17 @@ std::vector<std::string> NetworkComponents(std::filesystem::path const& network)
     return components;
 }
 
+/**
+ * @brief The session of a program the studio starts or joins. Its signs of life do not wait for a frame: a window minimised,
+ *        held by its title bar or behind a file dialog draws none, and a paused training must stay paused.
+ */
+std::unique_ptr<ipc::Supervisor> NewSession()
+{
+    auto session = std::make_unique<ipc::Supervisor>();
+    session->KeepAlive();
+    return session;
+}
+
 /** @brief The text of a task.json as JSON, without the weights of its rewards, its order kept (it is that of the values); discarded when it does not read. */
 nlohmann::ordered_json WithoutRewardWeights(std::string const& task)
 {
@@ -113,10 +126,24 @@ std::string MissingProgramText(std::string const& name)
                                          : "Program '" + name + "' not found: put it beside project.json.";
 }
 
-/** @brief A number of things in words: "1 suite", "5 suites". */
-std::string CountText(std::size_t count, char const* thing)
+/**
+ * @brief Why the window of a live game closed by itself. New projects all send their game to the same port: two of them
+ *        watched at once is what a user meets.
+ * @param start What it means for the run: "No live view", "Play stopped".
+ * @param message What the viewer said ("PPOKit datagram: port 47000 is taken"), without its name; empty when it said nothing.
+ * @param again What to do once the other viewer is closed (" and press Open viewer"); empty for nothing.
+ */
+std::string LiveViewProblem(std::string const& start, std::string const& message, char const* again)
 {
-    return std::to_string(count) + " " + thing + (count == 1 ? "" : "s");
+    constexpr std::string_view Port = "port ";
+    constexpr std::string_view Taken = " is taken";
+    std::size_t const taken = message.rfind(Taken);
+    std::size_t const port = message.rfind(Port, taken);
+    if (taken == std::string::npos || port == std::string::npos)
+        return start + ": its game window closed with an error" + (message.empty() ? std::string(".") : ": " + message);
+    std::size_t const number = port + Port.size();
+    return start + ": another viewer already uses port " + message.substr(number, taken - number) + ". Close it" + again
+        + ", or change \"port\" in network.json.";
 }
 
 /**
@@ -181,12 +208,6 @@ std::string WithoutNotSaved(std::string const& status)
 {
     constexpr std::string_view Start = "Not saved: ";
     return status.rfind(Start, 0) == 0 ? status.substr(Start.size()) : status;
-}
-
-/** @brief The name of a library project.json gives by name or by path. */
-std::string LibraryName(std::string const& library)
-{
-    return std::filesystem::path(library).stem().string();
 }
 
 using Section = ProjectWindow::Section;
@@ -788,30 +809,10 @@ void ProjectWindow::VerifyLaunchCompatibility(schema::ProjectCommand command,
     std::vector<std::string> const& arguments) const
 {
     if (!task_ || !std::filesystem::is_regular_file(project_.Network())) return;
-    auto has = [&arguments](std::string const& flag) {
-        return std::find(arguments.begin(), arguments.end(), flag) != arguments.end();
-    };
-    auto value = [&arguments](std::string const& flag) -> std::string {
-        auto const found = std::find(arguments.begin(), arguments.end(), flag);
-        return found != arguments.end() && std::next(found) != arguments.end() ? *std::next(found) : std::string();
-    };
     std::filesystem::path artifact;
-    if (command == schema::ProjectCommand::Train)
-    {
-        if (!has("--fresh")) artifact = project_.LatestCheckpoint();
-    }
-    else if (!value("--policy").empty()) artifact = project_.root / value("--policy");
-    else
-    {
-        std::string const role = value("--model");
-        if (role == "LATEST") artifact = project_.TrainingPolicy();
-        else if (!role.empty() && role != "BEST")
-        {
-            for (auto const& reference : references_)
-                if (reference.role == role) artifact = reference.file;
-        }
-        else if (role != "BEST" && !has("--best")) artifact = project_.Policy();
-    }
+    if (command != schema::ProjectCommand::Train)
+        artifact = editor::SelectedAgentFile(project_, command, arguments, agents_, references_);
+    else if (std::find(arguments.begin(), arguments.end(), "--fresh") == arguments.end()) artifact = project_.LatestCheckpoint();
     if (artifact.empty() || !std::filesystem::is_regular_file(artifact)) return;
     std::ifstream stream(artifact, std::ios::binary);
     std::string line;
@@ -895,6 +896,7 @@ void ProjectWindow::Report(std::string message, bool error)
 {
     status_ = std::move(message);
     statusIsError_ = error;
+    statusOffersFresh_ = false;
     networkRefusal_.clear();
     fileRefused_ = false;
     curriculumSaid_ = CurriculumSaid::Nothing;
@@ -1286,12 +1288,19 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         std::unique_ptr<ipc::Supervisor> session;
         if (program.stem() == "ppokit-run" || project_.controlProtocol == "udp/1")
         {
-            session = std::make_unique<ipc::Supervisor>();
+            session = NewSession();
             launchArguments.insert(launchArguments.end(), {"--control", session->Endpoint()});
         }
         process_.Start(program, launchArguments, project_.root);
         control_ = std::move(session);
         dashboard_->SetSupervisor(command == schema::ProjectCommand::Train ? control_.get() : nullptr);
+    }
+    catch (artifacts::ArtifactMismatch const& mismatch)
+    {
+        // The agent was trained for other files: a training can start without it.
+        Report(mismatch.what(), true);
+        statusOffersFresh_ = command == schema::ProjectCommand::Train;
+        return false;
     }
     catch (std::exception const& error)
     {
@@ -1420,7 +1429,7 @@ bool ProjectWindow::LaunchTimeline(std::string const& suite)
     {
         std::vector<std::string> arguments = TimelineArguments(project_.root, suite);
         std::string const publicCommand = editor::QuoteCommandLine(program, arguments);
-        std::unique_ptr<ipc::Supervisor> session = std::make_unique<ipc::Supervisor>();
+        std::unique_ptr<ipc::Supervisor> session = NewSession();
         arguments.insert(arguments.end(), {"--control", session->Endpoint()});
         process_.Start(program, arguments, project_.root);
         control_ = std::move(session);
@@ -1622,6 +1631,7 @@ void ProjectWindow::RequestStop()
 void ProjectWindow::RequestViewerStop()
 {
     if (!viewer_.Running() || viewerStopAt_) return;
+    liveViewerWatched_ = false;
     if (viewerControl_) viewerControl_->Request(ipc::Command::Stop);
     viewerStopAt_ = std::chrono::steady_clock::now();
 }
@@ -1689,10 +1699,12 @@ void ProjectWindow::PollViewerOutput()
         viewerMessage_ = line.substr(prefix.size());
         console_.Add(std::move(line));
     }
-    if (!ended || !replayViewerWatched_) return;
-    replayViewerWatched_ = false;
-    if (viewer_.ExitCode().value_or(0) != 0)
+    if (!ended) return;
+    bool const failed = viewer_.ExitCode().value_or(0) != 0;
+    if (std::exchange(replayViewerWatched_, false) && failed)
         Report("The viewer closed with an error" + (viewerMessage_.empty() ? std::string(".") : ": " + viewerMessage_), true);
+    if (std::exchange(liveViewerWatched_, false) && failed)
+        Report(LiveViewProblem("No live view", viewerMessage_, " and press Open viewer"), true);
 }
 
 void ProjectWindow::Poll()
@@ -1760,7 +1772,10 @@ void ProjectWindow::Poll()
         dashboard_->SetSupervisor(nullptr);
         control_.reset();
         if (*running_ == schema::ProjectCommand::Train) dashboard_->TrainingEnded();
-        recordingReplay_ = false;
+        // The user went to another page, or there is no replay: nothing opens by itself any more.
+        if (std::exchange(recordingReplay_, false)
+            && (section_ != Section::Evaluation || userStopped_ || (code != 0 && code != NotPassedExitCode)))
+            episodeToWatch_.reset();
         if (std::exchange(recordingXray_, false)) dashboard_->XrayRecorded();
         if (std::exchange(recordingTeacher_, false)) demonstrationsReadAt_.reset();
         if (std::exchange(improving_, false) && code == 0)
@@ -1819,8 +1834,7 @@ void ProjectWindow::StopUnwatchedPlay()
     // Esc or the close button of the game window: nothing is left to watch, so the game ends too.
     playWatched_ = false;
     bool const failed = viewer_.ExitCode().value_or(0) != 0;
-    gameClosed_ = !failed ? "Play stopped: its game window was closed."
-        : "Play stopped: its game window closed with an error" + (viewerMessage_.empty() ? std::string(".") : ": " + viewerMessage_);
+    gameClosed_ = failed ? LiveViewProblem("Play stopped", viewerMessage_, "") : "Play stopped: its game window was closed.";
     gameClosedIsError_ = failed;
     RequestStop();
 }
@@ -2072,28 +2086,29 @@ std::vector<OverviewPart> ProjectWindow::PartsOfProject() const
         || !schema::FindLibrary(project_, project_.environmentLibrary, programs_).empty();
     if (!project_.environmentLibrary.empty())
     {
-        parts.push_back({"Environment", LibraryName(project_.environmentLibrary) + (built ? "" : ", not built yet"), !built});
+        std::string const library = std::filesystem::path(project_.environmentLibrary).stem().string();
+        parts.push_back({"Environment", library + (built ? "" : ", not built yet"), !built});
     }
     if (task_)
     {
-        parts.push_back({"Task", "sees " + CountText(task_->observation.size, "value") + ", controls "
-                + CountText(task_->actionSize, "output") + ", " + CountText(task_->rewards.size(), "reward"), false});
+        parts.push_back({"Task", "sees " + editor::CountText(task_->observation.size, "value") + ", controls "
+                + editor::CountText(task_->actionSize, "output") + ", " + editor::CountText(task_->rewards.size(), "reward"), false});
     }
     if (network_)
     {
         editor::GraphDocument const& network = network_->Document();
-        parts.push_back({"Network", CountText(network.At(editor::Network::Actor).nodes.size(), "actor block") + ", "
-                + CountText(network.At(editor::Network::Critic).nodes.size(), "critic block"), false});
+        parts.push_back({"Network", editor::CountText(network.At(editor::Network::Actor).nodes.size(), "actor block") + ", "
+                + editor::CountText(network.At(editor::Network::Critic).nodes.size(), "critic block"), false});
     }
     if (project_.RunsCommonCurriculum())
     {
         std::size_t const stages = scenario_.CurriculumStageCount();
-        if (stages > 0) parts.push_back({"Curriculum", CountText(stages, "stage"), false});
+        if (stages > 0) parts.push_back({"Curriculum", editor::CountText(stages, "stage"), false});
     }
     if (evaluation_)
     {
         std::size_t const suites = evaluation_->Document().Suites().size();
-        parts.push_back({"Evaluation", suites == 0 ? "no test yet" : CountText(suites, "test suite"), false});
+        parts.push_back({"Evaluation", suites == 0 ? "no test yet" : editor::CountText(suites, "test suite"), false});
     }
     return parts;
 }
@@ -2141,7 +2156,7 @@ OverviewModel ProjectWindow::Overview() const
             model.meanReturn = editor::ReturnSeries(*log);
         }
     }
-    model.latest = LatestFigure(latest, trainStartMode_, curriculumCompleted_);
+    model.latest = LatestFigure(latest, trainStartMode_, curriculumCompleted_, running_ == schema::ProjectCommand::Train);
     model.evaluation = EvaluationFigure(model.journal ? *log : none);
     // A curriculum that is switched off is not part of where the project stands.
     if (!project_.externalCurriculum.empty() && project_.curriculumEnabled)
@@ -2203,6 +2218,12 @@ ImVec2 ProjectWindow::NavigationEntryCenter(Section section) const noexcept
     return navigationCenters_[static_cast<std::size_t>(section)];
 }
 
+void ProjectWindow::Follow()
+{
+    Poll();
+    if (section_ == Section::Run) dashboard_->FollowJournal();
+}
+
 void ProjectWindow::Draw()
 {
     Poll();
@@ -2252,7 +2273,8 @@ void ProjectWindow::Draw()
     if (evaluation_)
     {
         if (auto const action = evaluation_->TakeExportRequest())
-            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action);
+            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action, agents_);
+        else if (exportPanel_) exportPanel_->SetAgents(agents_);
     }
     if (exportPanel_)
     {
@@ -2263,6 +2285,7 @@ void ProjectWindow::Draw()
             && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Inference)).stem() == "ppokit-run";
         if (!exportPanel_->Draw(canSelect ? &launchSettings_ : nullptr, lastOnnxExport_)) exportPanel_.reset();
     }
+    CloseMenuOnEscape();
 }
 
 bool ProjectWindow::PlayerFits() const
@@ -2521,7 +2544,7 @@ std::string ProjectWindow::ShareWithComputers(std::vector<std::string>& argument
     computers.StopEstimate();
     if (arguments.empty() || computers.Missing() || std::find(arguments.begin(), arguments.end(), "--computers") != arguments.end()) return {};
     bool const ready = AlgorithmShares() && training_->Document().RandomPerEnvironment();
-    switch (editor::UseOfComputers(arguments.front(), computers.OthersEnabled(), ready))
+    switch (editor::UseOfComputers(arguments.front(), computers.OthersEnabled(true), ready))
     {
     case editor::ComputersUse::Shared:
         arguments.emplace_back("--computers");
@@ -2557,10 +2580,7 @@ void ProjectWindow::DrawRunningActions()
         stopHelp = "Ask training to save a checkpoint and stop after the current update.";
     bool const pressed = ImGui::Button(StopLabel());
     ItemTooltip(stopHelp);
-    stopButtonCenter_ = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    stopButtonCenter_.x = (stopButtonCenter_.x + maximum.x) * 0.5F;
-    stopButtonCenter_.y = (stopButtonCenter_.y + maximum.y) * 0.5F;
+    stopButtonCenter_ = ItemCenter();
     if (pressed) StopOrKill();
 }
 
@@ -2577,6 +2597,11 @@ void ProjectWindow::DrawMessages()
         if (statusIsError_)
         {
             StatusLine(editor::Health::Watch, status_.c_str());
+            if (statusOffersFresh_)
+            {
+                ContinueLine(ImGui::CalcTextSize("From scratch").x + 2.F * ImGui::GetStyle().FramePadding.x);
+                if (ImGui::SmallButton("From scratch")) Repair(editor::ReadinessFix::StartFresh);
+            }
         }
         else
         {
@@ -2693,7 +2718,7 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
                 Report(MissingProgramText("ppokit-viewer"), true);
                 return;
             }
-            auto session = std::make_unique<ipc::Supervisor>();
+            auto session = NewSession();
             std::vector<std::string> arguments{"--view", observer.component.library->Path().u8string(), "--port",
                 std::to_string(*port), "--control", session->Endpoint()};
             // A training is watched beside its curves; Play and "Open viewer" have a window of their own.
@@ -2708,6 +2733,7 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
                     + std::to_string(static_cast<int>(place.z)) + "," + std::to_string(static_cast<int>(place.w)));
             }
             viewer_.Start(viewer, arguments, project_.root);
+            liveViewerWatched_ = true;
             viewerMessage_.clear();
             viewerControl_ = std::move(session);
             viewerStopAt_.reset();
@@ -2888,6 +2914,19 @@ editor::ProgramFailure ProjectWindow::Failure(std::string const& what, int code)
     return failure;
 }
 
+std::string ProjectWindow::ScoreOfPlay() const
+{
+    if (running_ != schema::ProjectCommand::Inference || viewerForRun_) return {};
+    std::vector<std::string> const lines = ConsoleSince("");
+    // "mean return over 5 episodes: 3.2", as ppokit-run writes it.
+    constexpr std::string_view Start = "mean return over ";
+    auto const score = std::find_if(lines.rbegin(), lines.rend(),
+        [&](std::string const& line) { return line.rfind(Start, 0) == 0; });
+    std::size_t const value = score == lines.rend() ? std::string::npos : score->rfind(": ");
+    if (value == std::string::npos) return {};
+    return ": return per episode " + score->substr(value + 2) + " over " + score->substr(Start.size(), value - Start.size());
+}
+
 void ProjectWindow::ReportEnd(std::string const& what, int code)
 {
     bool const training = running_ == schema::ProjectCommand::Train && !tuneRunning_;
@@ -2915,7 +2954,8 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
     }
     else if (code == 0)
     {
-        Report(userStopped_ ? what + " stopped, as you asked." : training ? TrainingEndText(what, false) : what + " finished.",
+        Report(userStopped_ ? what + " stopped, as you asked."
+                : training ? TrainingEndText(what, false) : what + " finished" + ScoreOfPlay() + ".",
             false);
     }
     else if (userStopped_ && tuneRunning_)
@@ -2943,6 +2983,7 @@ void ProjectWindow::ReportEnd(std::string const& what, int code)
         Report(failure.text, true);
         // Said of a file whose page shows the same problem: the line goes once the file reads again (ReadAgain).
         fileRefused_ = failure.cause == editor::FailureCause::UnreadableFile;
+        statusOffersFresh_ = training && failure.cause == editor::FailureCause::NeedsFreshStart;
     }
 }
 
@@ -3081,9 +3122,13 @@ ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
         }
     }
     std::size_t const networkLines = question.lines.size();
-    if (scenario_.Dirty())
+    if (scenario_.EnvironmentDirty())
     {
         question.lines.push_back("The scenario settings have unsaved changes.");
+    }
+    if (scenario_.CurriculumDirty())
+    {
+        question.lines.push_back("The curriculum has unsaved changes.");
     }
     if (training_ && training_->Dirty())
     {
@@ -3101,9 +3146,9 @@ ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
 bool ProjectWindow::SectionUnsaved(Section section) const
 {
     if (section == Section::Environment)
-        return scenario_.Dirty();
+        return scenario_.EnvironmentDirty();
     if (section == Section::Curriculum)
-        return scenario_.Dirty();
+        return scenario_.CurriculumDirty();
     if (section == Section::Network)
     {
         return network_ && network_->Dirty();
@@ -3142,7 +3187,7 @@ void ProjectWindow::DrawSectionIssues()
                 bool const records = issue.fix == editor::ReadinessFix::RecordTeacher;
                 ImGui::BeginDisabled(ConfigurationLocked() || (records && evaluationNotBuilt_));
                 if (ImGui::SmallButton(records ? "Record the teacher"
-                            : issue.fix == editor::ReadinessFix::StartFresh ? "Start from scratch" : "Fix")) Repair(issue.fix);
+                            : issue.fix == editor::ReadinessFix::StartFresh ? "From scratch" : "Fix")) Repair(issue.fix);
                 ImGui::EndDisabled();
                 if (records && evaluationNotBuilt_) ItemTooltip(NotBuiltTooltip);
             }
@@ -3292,34 +3337,46 @@ void ProjectWindow::DrawNetwork()
 
 void ProjectWindow::WatchEpisode(std::size_t index)
 {
+    bool const recorded = std::exchange(episodeToWatch_, std::nullopt).has_value();
     auto const* saved = evaluation_->SavedResult();
     if (!saved || index >= saved->episodeCount) return;
     auto report = eval::EvaluationReportPath(project_.Checkpoints(), saved->report.suite);
     auto const problem = editor::EvaluationReplayProblem(report, evaluation_->SavedDigest(), saved->report.policySha256);
-    evaluation_->OfferRecording(problem);
-    if (!problem.empty()) return;
+    if (!problem.empty())
+    {
+        // Just recorded, and still not a replay of this evaluation: recording once more would not help.
+        if (recorded) Report(problem, true);
+        else if (RecordEvaluationReplay())
+        {
+            episodeToWatch_ = index;
+            suiteToWatch_ = evaluation_->SelectedSuite();
+        }
+        return;
+    }
     ReplayRequest request;
     request.replays = {{report.replace_extension(".ppkr"), "episode " + std::to_string(index + 1)}};
     request.episode = index;
     OpenReplayViewer(request);
 }
 
-void ProjectWindow::RecordEvaluationReplay()
+bool ProjectWindow::RecordEvaluationReplay()
 {
     auto const* saved = evaluation_->SavedResult();
-    if (!saved) return;
+    if (!saved) return false;
     if (Unsaved())
     {
         Report("Save your changes, then evaluate again before recording.", true);
-        return;
+        return false;
     }
     try
     {
         auto const suite = saved->report.suite;
         auto const arguments = editor::EvaluationRecordingArguments(project_, suite, evaluation_->SavedDigest());
         recordingReplay_ = Start(schema::ProjectCommand::Evaluate, suite, arguments);
+        if (recordingReplay_) Report("Recording the replay: it opens when it is ready.", false);
     }
     catch (std::exception const& error) { Report(error.what(), true); }
+    return recordingReplay_;
 }
 
 void ProjectWindow::DrawEvaluation()
@@ -3327,6 +3384,7 @@ void ProjectWindow::DrawEvaluation()
     if (evaluation_)
     {
         std::string const nothing = NothingToRun(schema::ProjectCommand::Evaluate, evaluation_->SelectedSuite());
+        evaluation_->SetOpponent(launchSettings_.EvaluationOpponent());
         if (evaluation_->Draw(dashboard_->Log(), CanLaunch(schema::ProjectCommand::Evaluate) && nothing.empty(), nothing))
         {
             Launch(schema::ProjectCommand::Evaluate, evaluation_->SelectedSuite());
@@ -3338,7 +3396,12 @@ void ProjectWindow::DrawEvaluation()
         if (evaluation_)
         {
             if (auto const episode = evaluation_->TakeWatchRequest()) WatchEpisode(*episode);
-            if (evaluation_->TakeRecordingRequest()) RecordEvaluationReplay();
+            else if (episodeToWatch_ && !running_)
+            {
+                // Another suite was chosen meanwhile: its episode was not asked for.
+                if (evaluation_->SelectedSuite() == suiteToWatch_) WatchEpisode(*episodeToWatch_);
+                else episodeToWatch_.reset();
+            }
         }
         return;
     }
@@ -3586,7 +3649,8 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
     if (fix == editor::ReadinessFix::StartFresh)
     {
         launchSettings_.start = LaunchSettings::Start::Fresh;
-        freshForAlgorithm_ = true;
+        // Asked by a training that failed, it is not for another algorithm: choosing the former one again changes nothing.
+        freshForAlgorithm_ = !statusOffersFresh_;
         RefreshTrainStart();
         Report("The next Train starts from scratch. The former agent will be archived.", false);
         return;
@@ -3806,14 +3870,16 @@ void ProjectWindow::DrawActionMapConfirmation()
     if (!CompiledEnvironment().empty()) ImGui::TextWrapped("Rebuild the environment before running the project.");
     DrawTaskModelImpact(project_);
     ImGui::Separator();
-    if (ImGui::Button("Change"))
+    bool const change = ImGui::Button("Change");
+    ImGui::SetItemDefaultFocus();
+    if (change || AnswerPressed())
     {
         ChangeActionMap(actionMapGroups_, actionMap_);
         actionMapSource_.clear();
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    if (ImGui::Button("Cancel") || CancelPressed())
     {
         actionMapSource_.clear();
         ImGui::CloseCurrentPopup();
@@ -3825,7 +3891,8 @@ void ProjectWindow::DrawTask()
 {
     if (BeginViewColumn("task"))
     {
-        TaskAction const action = DrawTaskHeader(TrainsWithRunner(), environmentCheck_.Running(), environmentCheck_.Report());
+        TaskAction const action = DrawTaskHeader(TrainsWithRunner(), environmentCheck_.Running(), environmentCheck_.Report(),
+            notBuilt_ ? NotBuiltTooltip : nullptr);
         if (action == TaskAction::Check)
         {
             environmentCheck_.Start(schema::FindProgram(project_, schema::ProjectCommand::Train, programs_),
@@ -3987,7 +4054,7 @@ void ProjectWindow::DrawTaskDialog()
 void ProjectWindow::DrawTaskObservation()
 {
     auto const& groups = task_->observation.groups;
-    std::string const count = CountText(task_->observation.size, "value") + " in " + CountText(groups.size(), "group");
+    std::string const count = editor::CountText(task_->observation.size, "value") + " in " + editor::CountText(groups.size(), "group");
     DrawTaskAdd(editor::TaskSection::Observation, "+ Add observation");
     SectionHeader("The agent sees", count.c_str());
     bool const narrow = ImGui::GetContentRegionAvail().x < 30.F * ImGui::GetFontSize();
@@ -4000,7 +4067,7 @@ void ProjectWindow::DrawTaskObservation()
         ImGui::TableNextColumn();
         TaskRowName(group.name);
         std::string const size = group.isSet ? "up to " + std::to_string(group.capacity) + " x " + std::to_string(group.features)
-                                             : CountText(group.features, "value");
+                                             : editor::CountText(group.features, "value");
         ContinueLine(ImGui::CalcTextSize(size.c_str()).x);
         ImGui::TextColored(FaintText, "%s", size.c_str());
         if (group.isSet) ItemTooltip("Maximum number of items and values per item.");
@@ -4248,10 +4315,11 @@ void ProjectWindow::DrawTaskRewards()
         && std::equal(rewardProbe_->channels.begin(), rewardProbe_->channels.end(), task_->rewards.begin(), task_->rewards.end(),
             [](editor::RewardSample const& sample, schema::RewardChannel const& channel) { return sample.name == channel.name; });
     std::size_t const channels = task_->rewards.size();
-    std::string const count = std::to_string(channels) + (channels == 1 ? " channel" : " channels");
-    SectionHeader("It is rewarded for", count.c_str());
+    SectionHeader("It is rewarded for", editor::CountText(channels, "channel").c_str());
     // A program of its own reads its weights where it wants.
     bool const editable = TrainsWithRunner();
+    // Ctrl+S leaves the field, and a weight is written when its field is left.
+    (void)SavePressed();
     std::string changed;
     bool activated = false;
     bool deactivated = false;
@@ -4453,7 +4521,7 @@ void ProjectWindow::DrawActionKinds()
     bool const locked = ConfigurationLocked();
     char const* blocked = TaskEditBlocked();
     DrawTaskAdd(editor::TaskSection::Action, "+ Add action");
-    SectionHeader("The agent controls", CountText(task_->actionSize, "output").c_str());
+    SectionHeader("The agent controls", editor::CountText(task_->actionSize, "output").c_str());
     float const em = ImGui::GetFontSize();
     bool const narrow = ImGui::GetContentRegionAvail().x < 38.F * em;
     if (ImGui::BeginTable("actions", narrow ? 1 : 3, ImGuiTableFlags_BordersInnerH))
@@ -4792,6 +4860,7 @@ bool ProjectWindow::OpenReplayViewer(ReplayRequest const& request)
         RequestStop();
     }
     replayViewerWatched_ = false;
+    liveViewerWatched_ = false;
     viewer_.Kill();
     viewerControl_.reset();
     viewerStopAt_.reset();
@@ -4827,10 +4896,11 @@ bool ProjectWindow::StartReplayViewer(ReplayRequest const& request)
         std::vector<std::string> arguments = {"--view", library.u8string()};
         std::vector<std::string> const replays = ViewerReplayArguments(request);
         arguments.insert(arguments.end(), replays.begin(), replays.end());
-        std::unique_ptr<ipc::Supervisor> session = std::make_unique<ipc::Supervisor>();
+        std::unique_ptr<ipc::Supervisor> session = NewSession();
         arguments.insert(arguments.end(), {"--control", session->Endpoint()});
         viewer_.Start(viewer, arguments, project_.root);
         replayViewerWatched_ = true;
+        liveViewerWatched_ = false;
         playerWindow_.reset();
         viewerMessage_.clear();
         viewerControl_ = std::move(session);
@@ -4877,7 +4947,7 @@ void ProjectWindow::ConnectTerminalRun()
 {
     try
     {
-        control_ = std::make_unique<ipc::Supervisor>();
+        control_ = NewSession();
         dashboard_->SetSupervisor(control_.get());
     }
     catch (std::exception const& error)

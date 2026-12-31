@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/tools/scaffold.hpp
+ * @file
  * @brief Writes a new project that already trains: what ppokit-new and the studio's
  *        "New project" create (project.json, task.json, network.json, training.json,
  *        eval/, components/, task.hpp, main.cpp, CMakeLists.txt, README.md).

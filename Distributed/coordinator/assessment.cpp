@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/coordinator/assessment.cpp
+ * @file
  * @brief The sentences are for the user of this computer.
  */
 #include "coordinator/assessment.hpp"

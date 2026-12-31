@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/probe_series.hpp
+ * @file
  * @brief The probes of a run journal for the studio: curves per block, and what they mean.
  * @details Pure data, no ImGui. CheckProbes reads the latest probed update of a network
  * and reports measured values outside screening thresholds for sampled blocks with parameters.

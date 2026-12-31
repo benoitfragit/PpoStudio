@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph/collection_support.hpp
+ * @file
  * @brief Projects and scripted games for the tests of the collections shared between learners.
  */
 #pragma once

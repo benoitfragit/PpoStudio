@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/components/test_view.cpp
+ * @file
  * @brief A Visualiseur DLL for the view tests: an observer that sends 2D points in UDP, and
  *        a view that draws them as circles, with the frame number.
  */

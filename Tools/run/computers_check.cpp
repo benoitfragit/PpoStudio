@@ -10,6 +10,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/distributed/computer_watch.hpp"
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/process.hpp"
 #include "ppokit/runtime/run_log.hpp"
 
@@ -18,10 +19,8 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
-#include <iomanip>
 #include <iostream>
 #include <iterator>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -49,13 +48,6 @@ constexpr std::uint64_t MostUpdates = 2000;
 constexpr std::uint64_t MostSeeds = 200000;
 
 double SecondsSince(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
-
-std::string Fixed(double value, int digits)
-{
-    std::ostringstream text;
-    text << std::fixed << std::setprecision(digits) << value;
-    return text.str();
-}
 
 std::string Content(fs::path const& path)
 {
@@ -239,8 +231,8 @@ private:
         for (distributed::WatchedComputer const& computer : computers_)
         {
             distributed::ComputerMeasure const measure = distributed::MeasureComputer(paired, computer.id, MeetPatience, Listener());
-            report_.Conclude(Verdict::Good, "Connection: " + measure.name + ", " + Fixed(static_cast<double>(measure.latency.count()) / 1000.0, 2)
-                + " ms round trip, " + Fixed(measure.sendMebibytesPerSecond, 0) + " MiB/s sent, " + Fixed(measure.receiveMebibytesPerSecond, 0) + " MiB/s received");
+            report_.Conclude(Verdict::Good, "Connection: " + measure.name + ", " + editor::FixedText(static_cast<double>(measure.latency.count()) / 1000.0, 2)
+                + " ms round trip, " + editor::FixedText(measure.sendMebibytesPerSecond, 0) + " MiB/s sent, " + editor::FixedText(measure.receiveMebibytesPerSecond, 0) + " MiB/s received");
         }
     }
 
@@ -299,6 +291,8 @@ private:
         document.erase("during_training");
         document.erase("best");
         fs::path const written = alone_.Checkpoints() / ("evaluation_" + std::string(SuiteName) + ".json");
+        // What the command says of a suite that nobody else can play.
+        std::string stays;
         auto const evaluate = [&](bool shared) {
             fs::remove(written);
             Arguments arguments{"eval", "--project", alone_.root.u8string(), "--suite", SuiteName, "--model", "LATEST"};
@@ -306,7 +300,13 @@ private:
             Outcome const outcome = Program(arguments);
             // Exit code 1: the policy, hardly trained, does not pass the suite.
             if (!fs::exists(written)) throw std::runtime_error(WhyFailed(outcome));
-            if (shared) RequireHelp(outcome);
+            if (shared)
+            {
+                auto const said = std::find_if(outcome.lines.begin(), outcome.lines.end(),
+                    [](std::string const& line) { return line.rfind("This computer alone plays the suite", 0) == 0; });
+                if (said != outcome.lines.end()) stays = *said;
+                else RequireHelp(outcome);
+            }
             return std::make_pair(outcome.seconds, Content(written));
         };
         std::pair<double, std::string> alone;
@@ -321,7 +321,10 @@ private:
         // Without a shared training, this is the first time that the other computer is asked: not timed.
         if (!refused_.empty()) (void)evaluate(true);
         auto const shared = evaluate(true);
-        Compare("Evaluation, " + std::to_string(count) + " seeds", alone.first, shared.first, alone.second == shared.second, "reports");
+        std::string const what = "Evaluation, " + std::to_string(count) + " seeds";
+        bool const same = alone.second == shared.second;
+        if (stays.empty()) Compare(what, alone.first, shared.first, same, "reports");
+        else report_.Conclude(same ? Verdict::Good : Verdict::Problem, what + ": " + (same ? "the same " : "OTHER ") + "reports. " + stays);
     }
 
     /** @brief The first suite of the project whose episodes can be shared, or the first one. */
@@ -353,9 +356,9 @@ private:
                 shares += (shares.empty() ? "" : ", ") + computer.at("name").get<std::string>() + " " + std::to_string(computer.at("environments").get<std::size_t>());
             std::string line = "Bench, environments: " + shares + "\n ";
             for (char const* const figure : {"collection", "learning", "network", "waiting", "update"})
-                line += " " + std::string(figure) + " " + Fixed(row.at(std::string(figure) + "_seconds").get<double>(), 3) + " s";
-            best = Fixed(row.at("speedup").get<double>(), 2);
-            report_.Detail(line + ", " + best + "x, " + Fixed(row.at("received_bytes").get<double>() / 1048576.0, 1) + " MiB received per update");
+                line += " " + std::string(figure) + " " + editor::FixedText(row.at(std::string(figure) + "_seconds").get<double>(), 3) + " s";
+            best = editor::FixedText(row.at("speedup").get<double>(), 2);
+            report_.Detail(line + ", " + best + "x, " + editor::FixedText(row.at("received_bytes").get<double>() / 1048576.0, 1) + " MiB received per update");
         }
         report_.Conclude(Verdict::Good, "Bench: one update of the training is " + best + "x as fast with every computer");
     }
@@ -426,8 +429,10 @@ private:
 
     void Compare(std::string const& what, double alone, double shared, bool same, std::string const& files)
     {
-        std::string const times = Fixed(alone, 1) + " s alone, " + Fixed(shared, 1) + " s together, " + Fixed(alone / shared, 2) + "x";
-        report_.Conclude(same ? Verdict::Good : Verdict::Problem, what + ": " + (same ? "the same " : "OTHER ") + files + ", " + times);
+        std::string const times = editor::FixedText(alone, 1) + " s alone, " + editor::FixedText(shared, 1) + " s together, " + editor::FixedText(alone / shared, 2) + "x";
+        // The C library picks its functions, such as `sin`, by processor: the last bit may then change.
+        std::string const found = same ? "the same " + files : "OTHER " + files + " (normal only between two kinds of processor)";
+        report_.Conclude(same ? Verdict::Good : Verdict::Problem, what + ": " + found + ", " + times);
     }
 
     /** @brief Runs ppokit-run until it ends, or until `goesOn`, called about twenty times a second with its new lines, says no. */

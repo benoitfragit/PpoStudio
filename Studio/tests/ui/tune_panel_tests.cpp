@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/tune_panel_tests.cpp
+ * @file
  * @brief "Find good settings" on the Training page, run headless: what the section shows
  *        before a search, while it runs and after it (a winner, the current settings best,
  *        a search stopped before its end), its two buttons, and the page without the section.
@@ -17,6 +17,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -516,6 +517,35 @@ void LeaderboardWidths(fs::path const& folder)
     Check(Has(wide, "Changes") && Has(draw(1400.F), "Changes"), "the column headers return after resizing");
 }
 
+/** @brief On a page with no room left the form of a trial opens in view, its button included; the page then scrolls as before. */
+void TrialOpensInView(fs::path const& folder)
+{
+    fs::path const training = folder / "trial_in_view" / "training.json";
+    WriteText(training, R"({ "schema": "ppokit.train/1" })");
+    Page page(training, folder / "trial_in_view" / "checkpoints");
+    page.context.suites = {"validation", "confirmation"};
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const previousSize = std::exchange(io.DisplaySize, ImVec2(1000.F, 720.F));
+    Frame(page);
+    Frame(page);
+    // The window ends just under the button that opens the form.
+    ImVec2 const open = page.view.Trial()->LastHotspots().open;
+    io.DisplaySize.y = open.y + ImGui::GetFrameHeightWithSpacing();
+    Click(page, open);
+    for (int frame = 0; frame < 3; ++frame) Frame(page);
+    ImVec2 const start = page.view.Trial()->LastHotspots().start;
+    Check(start.y > 0.F && start.y + ImGui::GetFrameHeight() < io.DisplaySize.y,
+        "the button that starts the trial is at " + std::to_string(start.y) + " of " + std::to_string(io.DisplaySize.y));
+    io.AddMousePosEvent(io.DisplaySize.x * 0.5F, 20.F);
+    Frame(page);
+    io.AddMouseWheelEvent(0.F, 50.F);
+    for (int frame = 0; frame < 5; ++frame) Frame(page);
+    Check(page.view.Trial()->LastHotspots().start.y > start.y, "the page scrolls back to its top");
+    io.AddMousePosEvent(-1.F, -1.F);
+    io.DisplaySize = previousSize;
+    Frame(page);
+}
+
 /** @brief "Try one change on several seeds": its fields, what it asks, its verdict and "Use". */
 void OneChange(fs::path const& folder)
 {
@@ -544,6 +574,11 @@ void OneChange(fs::path const& folder)
     Check(Has(text, "Value to try") && Has(text, "now 0.0003")
             && Has(text, "Try it on 8 seeds") && Has(text, "16 trainings of 150 updates"),
         "opened, it gives the current value and the cost: " + text);
+    Click(page, page.view.Trial()->LastHotspots().cancel);
+    text = Frame(page);
+    Check(Has(text, "[ Try a change... ]") && !Has(text, "Value to try"), "Cancel closes it again: " + text);
+    Click(page, page.view.Trial()->LastHotspots().open);
+    text = Frame(page);
     Click(page, page.view.Trial()->LastHotspots().start);
     editor::SeedTrial const& asked = page.view.Trial()->Trial();
     Check(page.asked == std::optional<TuneAction>(TuneAction::TryChange) && asked.current == 0.0003
@@ -648,6 +683,7 @@ int Run()
     Section(folder);
     LeaderboardWidths(folder);
     OneChange(folder);
+    TrialOpensInView(folder);
     fs::remove_all(folder, ignored);
     ImGui::DestroyContext();
     if (failures != 0)

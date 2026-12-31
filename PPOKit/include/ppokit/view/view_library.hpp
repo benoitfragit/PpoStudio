@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/view/view_library.hpp
+ * @file
  * @brief The viewer's side of a Visualiseur DLL: load its views, feed one with the frames
  *        received in UDP, and have it draw (ppokit/view/view_abi.h).
  * @details No graphics library here: ViewerSession is what ppokit-viewer runs each frame,

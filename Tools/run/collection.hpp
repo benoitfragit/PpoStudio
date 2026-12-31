@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection.hpp
+ * @file
  * @brief The rollouts of a training played apart from its learner: by the threads of this program, or by another one.
  * @details With "random": "per_environment" (training.json) the steps of an environment depend on this environment alone.
  * A RangeCollector plays some environments for a whole rollout from a snapshot of the learner, and gives back the segment the
@@ -173,8 +173,12 @@ struct PlayingSpeed final
 class RangeCollector final
 {
 public:
-    /** @param opponents Folder of the frozen policies, each named by its digest. */
-    RangeCollector(RunSetup const& setup, CollectionStart const& start, std::filesystem::path const& opponents);
+    /**
+     * @param opponents Folder of the frozen policies, each named by its digest.
+     * @param spare Those that stay open between two matches (RangeOpponents); it must outlive this object.
+     */
+    RangeCollector(
+        RunSetup const& setup, CollectionStart const& start, std::filesystem::path const& opponents, SparePolicies& spare);
 
     EnvironmentSpan Span() const noexcept { return span_; }
     CollectionState State() const { return {weights_, environments_.TrainingStates()}; }
@@ -297,6 +301,7 @@ private:
     std::size_t threads_;
     std::filesystem::path opponents_;
     CollectionWatch watch_;
+    SparePolicies spare_;
     std::vector<std::unique_ptr<RangeCollector>> collectors_;
 };
 

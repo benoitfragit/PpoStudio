@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file demonstration_tools.cpp
+ * @file
  * @brief The files of demonstrations/: writing a recording, telling what they hold.
  */
 #include "demonstration_tools.hpp"
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/editor/number_text.hpp"
+#include "ppokit/tools/project_build.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -27,11 +29,6 @@ namespace {
 constexpr char RecordingSchema[] = "ppokit.demonstrations/1";
 
 fs::path OriginFile(fs::path file) { return file.replace_extension(".json"); }
-
-std::string Counted(std::size_t count, char const* one, char const* several)
-{
-    return std::to_string(count) + " " + (count == 1 ? one : several);
-}
 
 } // namespace
 
@@ -107,8 +104,8 @@ void PrintDemonstrations(std::ostream& stream, demonstrations::Demonstrations co
 {
     for (demonstrations::File const& file : lines.Files())
     {
-        stream << "  " << file.path.filename().string() << ": " << Counted(file.episodes, "episode", "episodes") << ", "
-               << Counted(file.lines, "decision", "decisions");
+        stream << "  " << file.path.filename().string() << ": " << editor::CountText(file.episodes, "episode") << ", "
+               << editor::CountText(file.lines, "decision");
         if (!file.ignored.empty())
         {
             stream << " (columns not used:";
@@ -149,13 +146,13 @@ int CheckDemonstrations(schema::Project const& project)
     if (demonstrations::DemonstrationFiles(project.root).empty())
     {
         std::cout << "No demonstration yet. Record the teacher of the project, or a trained agent:\n"
-                     "  ppokit-run demonstrate --project " << project.root.string()
+                     "  ppokit-run demonstrate --project " << QuotedPath(project.root)
                   << "\nor write .csv files in " << (project.root / demonstrations::FolderName).string()
                   << ", one line per decision, with this first line:\n" << demonstrations::HeaderLine(task) << '\n';
         return 1;
     }
     demonstrations::Demonstrations const lines = demonstrations::LoadDemonstrations(project.root, task);
-    std::cout << Counted(lines.Episodes().size(), "episode", "episodes") << " to learn from, " << Counted(lines.Lines(), "decision", "decisions")
+    std::cout << editor::CountText(lines.Episodes().size(), "episode") << " to learn from, " << editor::CountText(lines.Lines(), "decision")
               << ":\n";
     PrintDemonstrations(std::cout, lines, task);
     // A file in another unit reads without a fault: its values, side by side with those of the environment, show it.

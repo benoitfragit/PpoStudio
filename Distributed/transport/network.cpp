@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/network.cpp
+ * @file
  * @brief IPv4 sockets of Windows and of Linux behind the same few calls.
  * @details Every socket is non-blocking, and every wait is cut in short ones: a stream closed by another thread is
  * noticed without closing a socket that is being used. What the sockets listen on: every address of the computer, since it may

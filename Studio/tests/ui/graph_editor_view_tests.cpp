@@ -1,18 +1,24 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/graph_editor_view_tests.cpp
+ * @file
  * @brief The imnodes editor view, run headless: real ImGui and imnodes frames without a
  *        renderer. Draws the Blue graph (every block kind but Bernoulli), a broken graph,
  *        both networks, keyboard undo/redo and saving, and types in the number fields of
  *        the inspector (convolution counts, layers and width, mask fill, log-std bounds).
  */
 #include "graph_editor_view.hpp"
+#include "studio_theme.hpp"
+
+#include "ppokit/editor/recent_projects.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imnodes.h>
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -174,7 +180,7 @@ void DrawsTheBlueGraph(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(!view.Dirty(), "drawing does not modify the graph");
 }
 
-/** @brief The Blue graph opens fitted (below 100 %), zooms around a point, stays unmodified and fits again. */
+/** @brief The Blue graph is fitted (below 100 %), zooms around a point, stays unmodified and fits again. */
 void ZoomsAndFits(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
     auto document = editor::GraphDocument::Open(ReadFile(PPOKIT_BLUE_GRAPH_BLOCKS));
@@ -183,9 +189,14 @@ void ZoomsAndFits(HeadlessImGui& imgui, schema::TaskSchema const& task)
     {
         imgui.Frame(view);
     }
+    view.FitCanvas();
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        imgui.Frame(view);
+    }
     float const fitted = view.Zoom();
     std::string const layout = view.Document().LayoutJson();
-    Check(fitted < 1.F && fitted >= 0.3F, "the Blue actor opens fitted to the canvas, below 100 %");
+    Check(fitted < 1.F && fitted >= 0.3F, "the Blue actor is fitted to the canvas, below 100 %");
     view.ZoomCanvas(1.5F, ImVec2(100.F, 100.F));
     imgui.Frame(view);
     Check(std::abs(view.Zoom() - fitted * 1.5F) < 1e-4F, "zooming multiplies the zoom");
@@ -1010,6 +1021,8 @@ void ShowsTheProblem(HeadlessImGui& imgui, schema::TaskSchema const& task)
     studio::GraphEditorView view(task, editor::GraphDocument::Open(ReadFile(PPOKIT_BLUE_GRAPH_BLOCKS)), {});
     Settle(imgui, view);
     Check(view.LastValidation().valid, "the Blue actor validates: " + view.ValidationText());
+    view.FitCanvas();
+    Settle(imgui, view);
     float const fitted = view.Zoom();
     std::size_t const blocks = NodeCount(view);
     view.SelectWire(0);
@@ -1538,6 +1551,465 @@ void Saves(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::filesystem::remove_all(folder);
 }
 
+/**
+ * @brief The inputs of a Concat stay in order: the one whose wire was removed is free again at its own
+ *        row, above those still wired, and the problem says which input to wire.
+ */
+void KeepsTheInputsInOrder(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string const own = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 60});
+    document.SetParameter(Network::Actor, own, "from", "observation.own");
+    std::string const lidar = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 260});
+    document.SetParameter(Network::Actor, lidar, "from", "observation.lidar");
+    std::string const joined = document.AddNode(Network::Actor, schema::BlockType::Concat, {330, 60});
+    document.Connect(Network::Actor, own, joined, "in1");
+    document.Connect(Network::Actor, lidar, joined, "in2");
+    document.Connect(Network::Actor, joined, document.AddNode(Network::Actor, schema::BlockType::GaussianHead, {620, 60}), "");
+    studio::GraphEditorView view(task, std::move(document), {});
+    Settle(imgui, view);
+    view.SelectWire(0);
+    view.RemoveSelection();
+    Settle(imgui, view);
+    std::string const text = imgui.FrameText(view);
+    Check(text.find("in1") < text.find("in2") && text.find("in2") != std::string::npos,
+        "the free input keeps its row, above the one still wired: " + text);
+    Check(view.ValidationText() == "Connect in1 of concat_1." && text.find("Show") != std::string::npos,
+        "the problem names the input to wire, and Show goes to it: " + view.ValidationText());
+    view.ShowProblem();
+    Settle(imgui, view);
+    Check(view.ShownPanel() == studio::GraphEditorView::Panel::None, "an input to wire opens no panel");
+    view.RemoveSelection();
+    Check(NodeCount(view) == 3 && WireCount(view) == 0, "Show selected the block with the free input");
+}
+
+/** @brief Ctrl+S while a field of the panel has the cursor: what was typed is taken, then the network is saved. */
+void SavesFromAField(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_field_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const graphPath = folder / "network.json";
+    studio::GraphEditorView view(task, Chain(), {graphPath, {}});
+    view.OpenSettings("dense_1");
+    Settle(imgui, view);
+    Check(EnterNumberField(imgui, view, "dense_1", "Width"), "the cursor is in the width of the block");
+    imgui.Type(view, "48");
+    imgui.Chord(view, ImGuiKey_S);
+    Check(CountOf(view, "dense_1", "width") == 48 && !view.Dirty() && ReadFile(graphPath).find("48") != std::string::npos,
+        "Ctrl+S takes the width being typed and saves it: " + ReadFile(graphPath));
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(CountOf(view, "dense_1", "width") != 48, "the width typed is one change, undone at once: the field was left");
+
+    // What cannot be taken is not hidden by "Saved".
+    std::string const saved = ReadFile(graphPath);
+    Check(EnterNumberField(imgui, view, "dense_1", "Width"), "the cursor is in the width again");
+    imgui.Type(view, "0");
+    imgui.Chord(view, ImGuiKey_S);
+    std::string const said = imgui.FrameText(view);
+    Check(ReadFile(graphPath) == saved && view.Dirty() && said.find("Width: at least 1") != std::string::npos,
+        "a width refused: nothing is saved and the page still says why: " + said);
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(graphPath) != saved && imgui.FrameText(view).find("Saved network.json") != std::string::npos,
+        "asked again, the rest is saved: " + imgui.FrameText(view));
+
+    // The button takes the field as Ctrl+S does.
+    Check(EnterNumberField(imgui, view, "dense_1", "Width"), "the cursor is in the width once more");
+    imgui.Type(view, "64");
+    Click(imgui, view, view.LastHotspots().save);
+    Check(!view.Dirty() && ReadFile(graphPath).find("64") != std::string::npos, "Save takes the width being typed: " + ReadFile(graphPath));
+    imgui.Chord(view, ImGuiKey_Z);
+    std::string const kept = ReadFile(graphPath);
+    Check(view.Dirty() && EnterNumberField(imgui, view, "dense_1", "Width"), "another change waits, and the cursor is in the width");
+    imgui.Type(view, "0");
+    Click(imgui, view, view.LastHotspots().save);
+    std::string const answer = imgui.FrameText(view);
+    Check(ReadFile(graphPath) == kept && view.Dirty() && answer.find("Width: at least 1") != std::string::npos,
+        "a width refused by a click on Save: nothing is saved and the page says why: " + answer);
+    Click(imgui, view, view.LastHotspots().save);
+    Check(!view.Dirty() && ReadFile(graphPath) != kept, "clicked again, the rest is saved: " + imgui.FrameText(view));
+
+    // Nothing to save: the file is not written again.
+    auto const written = std::filesystem::last_write_time(graphPath) - std::chrono::hours(1);
+    std::filesystem::last_write_time(graphPath, written);
+    imgui.Chord(view, ImGuiKey_S);
+    Check(std::filesystem::last_write_time(graphPath) == written, "Ctrl+S without a change leaves the file as it is");
+    std::filesystem::remove_all(folder);
+}
+
+/** @brief What is selected stays selected when an undo or a redo brings back or takes away a block or a wire before it. */
+void KeepsTheSelection(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    imgui.Press(view, ImGuiKey_Delete);
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_2"));
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Check(NodeCount(view) == 3 && WireCount(view) == 2, "undo brings the first block back");
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2 && Wired(view, "input_1", "dense_1"),
+        "Delete then removes the block that was selected, not the one that came back");
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+
+    // The block selected goes away with a redo: nothing is selected in its place.
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    imgui.Press(view, ImGuiKey_Delete);
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    imgui.Chord(view, ImGuiKey_Y);
+    Settle(imgui, view);
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2, "a block that a redo removed leaves no other block selected");
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Check(NodeCount(view) == 3 && WireCount(view) == 2, "and the network is back");
+
+    // The same for a wire.
+    view.SelectWire(0);
+    view.RemoveSelection();
+    Settle(imgui, view);
+    ImVec2 const middle = view.WireMiddle(0);
+    Click(imgui, view, ImVec2(view.CanvasOrigin().x + middle.x, view.CanvasOrigin().y + middle.y));
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 3 && WireCount(view) == 1 && Wired(view, "input_1", "dense_1"),
+        "Delete removes the wire that was selected, not the one that came back");
+}
+
+/** @brief A press at a point of the canvas, the pointer moved by `way`, then released. */
+void Drag(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 from, ImVec2 way)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(from.x, from.y);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    imgui.Frame(view);
+    for (int step = 1; step <= 4; ++step)
+    {
+        float const share = static_cast<float>(step) / 4.F;
+        io.AddMousePosEvent(from.x + way.x * share, from.y + way.y * share);
+        imgui.Frame(view);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    imgui.Frame(view);
+    imgui.Frame(view);
+}
+
+/** @brief A block just dropped from the panel is selected: Delete removes it, without a click on the canvas first. */
+void DeletesABlockJustDropped(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    Settle(imgui, view);
+    ImVec2 const source = view.OfferCenter("MLP");
+    ImVec2 const target(view.CanvasOrigin().x + 200.F, view.CanvasOrigin().y + 420.F);
+    Drag(imgui, view, source, ImVec2(target.x - source.x, target.y - source.y));
+    Check(NodeCount(view) == 4, "the block is dropped on the canvas");
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 3 && WireCount(view) == 2, "Delete removes the block just dropped");
+
+    // While a field has the cursor, Delete is for its text.
+    view.OpenSettings("dense_1");
+    view.SelectNode("dense_1");
+    Settle(imgui, view);
+    Check(EnterNumberField(imgui, view, "dense_1", "Width"), "the cursor is in a field");
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 3, "Delete in a field removes no block");
+    imgui.Press(view, ImGuiKey_Escape);
+
+    // The menu of a block says "Remove  Del": the key removes that block, not another one that is selected.
+    view.ClosePanel();
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    Click(imgui, view, view.NodeCenter("dense_2"), ImGuiMouseButton_Right);
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2 && Wired(view, "input_1", "dense_1"), "Del in the menu of a block removes this block");
+}
+
+/** @brief The text field at `rank` (from 0) of the panel, found as the mouse finds it: where the cursor becomes a text cursor. */
+ImVec2 PanelTextField(HeadlessImGui& imgui, studio::GraphEditorView& view, int rank)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 found(-1.F, -1.F);
+    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+    {
+        if (!window->Active || std::string(window->Name).find("block-panel") == std::string::npos)
+        {
+            continue;
+        }
+        bool inside = false;
+        ImVec2 const corner = window->Pos;
+        ImVec2 const size = window->Size;
+        for (float y = corner.y; y < corner.y + size.y && found.x < 0.F; y += 3.F)
+        {
+            io.AddMousePosEvent(corner.x + 40.F, y);
+            imgui.Frame(view);
+            bool const text = ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput;
+            if (text && !inside && rank-- == 0)
+            {
+                found = ImVec2(corner.x + 40.F, y + 6.F);
+            }
+            inside = text;
+        }
+        break;
+    }
+    return found;
+}
+
+/** @brief Clicks in a text field of the panel and types `text` in place of what it holds, without leaving it. */
+void Retype(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 field, char const* text)
+{
+    Click(imgui, view, field);
+    imgui.Chord(view, ImGuiKey_A);
+    imgui.Type(view, text);
+}
+
+/** @brief A name or a list of values is taken when its field is left, as a number is; Escape gives it up. */
+void TakesTheTextOfAFieldLeft(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document = Chain();
+    std::string const kept = document.AddNode(Network::Actor, schema::BlockType::Select, {910, 60});
+    document.Connect(Network::Actor, "dense_2", kept, "");
+    studio::GraphEditorView view(task, std::move(document), {});
+    Settle(imgui, view);
+    ImVec2 const empty(view.CanvasOrigin().x + 30.F, view.CanvasOrigin().y + 600.F);
+    view.OpenSettings("dense_1");
+    Settle(imgui, view);
+    ImVec2 const name = PanelTextField(imgui, view, 0);
+    Check(name.x > 0.F, "the settings start with the name of the block");
+    Retype(imgui, view, name, "body");
+    Click(imgui, view, empty);
+    Check(Wired(view, "input_1", "body") && view.SettingsNode() == "body",
+        "a name typed then a click elsewhere: the block has it: " + view.UnsavedChangesText());
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(Wired(view, "input_1", "dense_1") && !view.Dirty(), "one undo gives the former name back");
+
+    view.OpenSettings("dense_1");
+    Settle(imgui, view);
+    Retype(imgui, view, name, "other");
+    imgui.Press(view, ImGuiKey_Escape);
+    Click(imgui, view, empty);
+    Check(Wired(view, "input_1", "dense_1") && !view.Dirty(), "Escape gives the name up: " + view.UnsavedChangesText());
+
+    // A name that cannot be one: the reason in plain words, and the block keeps its name.
+    Retype(imgui, view, name, "1st");
+    Click(imgui, view, empty);
+    std::string said = imgui.FrameText(view);
+    Check(Wired(view, "input_1", "dense_1") && said.find("Use letters, numbers and underscores. Start with a letter or underscore.") != std::string::npos
+            && said.find("PPOKit") == std::string::npos,
+        "a name that starts with a digit is refused: " + said);
+    Retype(imgui, view, name, "dense_2");
+    Click(imgui, view, empty);
+    said = imgui.FrameText(view);
+    Check(Wired(view, "input_1", "dense_1") && said.find("This name is already used. Choose another name.") != std::string::npos,
+        "the name of another block is refused: " + said);
+
+    view.OpenSettings(kept);
+    Settle(imgui, view);
+    ImVec2 const indices = PanelTextField(imgui, view, 1);
+    Check(indices.x > 0.F, "the values kept are chosen by number");
+    Retype(imgui, view, indices, "0, 2");
+    Click(imgui, view, empty);
+    editor::EditorNode const& select = view.Document().At(Network::Actor).nodes.back();
+    Check(select.parameters.value("indices", nlohmann::ordered_json()) == nlohmann::ordered_json({0, 2}),
+        "a list typed then a click elsewhere: the block has it: " + select.parameters.dump());
+}
+
+/** @brief A block that an undo or a redo renames is the same block: still selected, with its settings still shown. */
+void KeepsTheBlockRenamed(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    view.OpenSettings("dense_1");
+    Settle(imgui, view);
+    Retype(imgui, view, PanelTextField(imgui, view, 0), "body");
+    imgui.Press(view, ImGuiKey_Enter);
+    Settle(imgui, view);
+    Check(Wired(view, "input_1", "body"), "the block has another name: " + view.UnsavedChangesText());
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Check(Wired(view, "input_1", "dense_1") && view.SettingsNode() == "dense_1",
+        "undone, its settings are still shown: '" + view.SettingsNode() + "'");
+    imgui.Chord(view, ImGuiKey_Y);
+    Settle(imgui, view);
+    Check(Wired(view, "input_1", "body") && view.SettingsNode() == "body", "redone too: '" + view.SettingsNode() + "'");
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2 && !Wired(view, "input_1", "body"), "and Delete removes it: it is still selected");
+}
+
+/** @brief Without a middle button (a laptop), Shift and a drag of the background move the canvas; the blocks stay where they are saved. */
+void MovesTheCanvasWithShift(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    ImVec2 const before = view.NodeCenter("dense_1");
+    std::string const layout = view.Document().LayoutJson();
+    ImVec2 const empty(view.CanvasOrigin().x + 60.F, view.CanvasOrigin().y + 500.F);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+    imgui.Frame(view);
+    Drag(imgui, view, empty, ImVec2(80.F, 40.F));
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+    imgui.Frame(view);
+    ImVec2 const after = view.NodeCenter("dense_1");
+    Check(std::abs(after.x - before.x - 80.F) < 1.5F && std::abs(after.y - before.y - 40.F) < 1.5F,
+        "Shift and a drag of the background move the canvas by " + std::to_string(after.x - before.x) + ", "
+            + std::to_string(after.y - before.y));
+    Check(!view.Dirty() && view.Document().LayoutJson() == layout, "and change nothing of the network");
+
+    // A plain drag on the background still draws the box that selects blocks.
+    ImVec2 const corner(view.CanvasOrigin().x + 2.F, view.CanvasOrigin().y + 2.F);
+    Drag(imgui, view, corner, ImVec2(1200.F, 400.F));
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 0, "a drag without Shift still selects the blocks it covers");
+}
+
+/** @brief A point inside the button `label` above the canvas, found by moving the mouse over it. */
+ImVec2 ButtonAboveTheCanvas(HeadlessImGui& imgui, studio::GraphEditorView& view, char const* label)
+{
+    ImGuiContext const& context = *ImGui::GetCurrentContext();
+    ImGuiID const wanted = ImHashStr(label, 0, ImGui::FindWindowByName("PPOKit studio")->ID);
+    for (float y = 4.F; y < view.CanvasOrigin().y; y += 8.F)
+    {
+        for (float x = 4.F; x < ImGui::GetIO().DisplaySize.x; x += 10.F)
+        {
+            ImGui::GetIO().AddMousePosEvent(x, y);
+            imgui.Frame(view);
+            if (context.HoveredId == wanted) return ImVec2(x, y);
+        }
+    }
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief The zoom buttons keep the middle of the canvas in place, as the wheel keeps the point under the pointer. */
+void ZoomsAboutTheMiddle(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    ImVec2 const canvas(ImGui::GetIO().DisplaySize.x - ImGui::GetStyle().WindowPadding.x - view.CanvasOrigin().x, 0.F);
+    float const middle = view.CanvasOrigin().x + canvas.x * 0.5F;
+    float const before = view.NodeCenter("dense_2").x - middle;
+    float const zoom = view.Zoom();
+    ImVec2 const button = ButtonAboveTheCanvas(imgui, view, "zoom-in");
+    Check(button.x > 0.F, "the zoom button is found");
+    Click(imgui, view, button);
+    Settle(imgui, view);
+    float const after = view.NodeCenter("dense_2").x - middle;
+    Check(view.Zoom() > zoom && std::abs(after - before * view.Zoom() / zoom) < 6.F,
+        "the zoom button zooms about the middle of the canvas: a block at " + std::to_string(before) + " goes to "
+            + std::to_string(after));
+}
+
+/** @brief A large network opens at a size one can read, from its inputs; Fit then shows the whole of it, smaller. */
+void OpensAtAReadableSize(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string last = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 60});
+    for (int layer = 1; layer <= 14; ++layer)
+    {
+        std::string const next = document.AddNode(Network::Actor, schema::BlockType::Dense, {40.F + 280.F * static_cast<float>(layer), 60});
+        document.Connect(Network::Actor, last, next, "");
+        last = next;
+    }
+    studio::GraphEditorView view(task, std::move(document), {});
+    Settle(imgui, view);
+    Check(view.Zoom() > 0.69F && view.Zoom() <= 1.F, "a network wider than the canvas opens readable: " + std::to_string(view.Zoom()));
+    ImVec2 const input = view.NodeCenter("input_1");
+    Check(input.x > view.CanvasOrigin().x && input.x < view.CanvasOrigin().x + 300.F, "with its inputs in view");
+    view.FitCanvas();
+    Settle(imgui, view);
+    ImVec2 const end = view.NodeCenter(last);
+    Check(view.Zoom() < 0.6F && end.x < ImGui::GetIO().DisplaySize.x, "Fit shows the whole network: " + std::to_string(view.Zoom()));
+}
+
+/** @brief Relative luminance of an opaque color, as WCAG 2 defines it. */
+float Luminance(ImU32 color)
+{
+    auto const linear = [](float value) {
+        return value <= 0.04045F ? value / 12.92F : std::pow((value + 0.055F) / 1.055F, 2.4F);
+    };
+    ImVec4 const channels = ImGui::ColorConvertU32ToFloat4(color);
+    return 0.2126F * linear(channels.x) + 0.7152F * linear(channels.y) + 0.0722F * linear(channels.z);
+}
+
+/** @brief The triangle of `list` that starts at `index` of its indices. */
+std::array<ImDrawVert, 3> TriangleAt(ImDrawList const& list, int index)
+{
+    return {list.VtxBuffer[list.IdxBuffer[index]], list.VtxBuffer[list.IdxBuffer[index + 1]],
+        list.VtxBuffer[list.IdxBuffer[index + 2]]};
+}
+
+/** @brief The color that the first `count` indices of `list` filled under `point`; 0 for none. */
+ImU32 FilledUnder(ImDrawList const& list, int count, ImVec2 point)
+{
+    ImVec2 const solid = ImGui::GetIO().Fonts->TexUvWhitePixel;
+    ImU32 color = 0;
+    for (int index = 0; index < count; index += 3)
+    {
+        auto const [a, b, c] = TriangleAt(list, index);
+        if (a.uv.x == solid.x && a.uv.y == solid.y && ImTriangleContainsPoint(a.pos, b.pos, c.pos, point)) color = a.col;
+    }
+    return color;
+}
+
+/** @brief Lowest contrast (1 to 21) between the title bar under `center` and the letters written on it; 0 without letters. */
+float TitleContrast(ImVec2 center)
+{
+    float lowest = 0.F;
+    for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+    {
+        ImU32 const title = FilledUnder(*list, list->IdxBuffer.Size, center);
+        for (int index = 0; title != 0 && index < list->IdxBuffer.Size; index += 3)
+        {
+            // Only a letter reads its picture over some height: a line keeps one row of it, a filled shape one point.
+            auto const [a, b, c] = TriangleAt(*list, index);
+            if (a.uv.y == c.uv.y || std::abs(a.pos.y - center.y) > 20.F) continue;
+            if (FilledUnder(*list, index, a.pos) != title) continue;
+            float const letter = Luminance(a.col) + 0.05F;
+            float const behind = Luminance(title) + 0.05F;
+            float const contrast = std::max(letter, behind) / std::min(letter, behind);
+            lowest = lowest == 0.F ? contrast : std::min(lowest, contrast);
+        }
+    }
+    return lowest;
+}
+
+/** @brief The name and the kind of a block are read on its title: selected or not, faulty or not. */
+void TitlesAreReadable(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    constexpr float Readable = 4.5F;
+    ImGuiStyle const plain = ImGui::GetStyle();
+    ImNodesStyle const plainNodes = ImNodes::GetStyle();
+    studio::ApplyStudioTheme();
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    std::string const faulty = view.LastValidation().node;
+    Check(faulty == "input_1", "one of the blocks is to fix: " + view.ValidationText());
+    for (std::string const& name : {std::string("dense_1"), faulty})
+    {
+        std::string const what = name == faulty ? "a block to fix" : "a block";
+        ImVec2 const center = view.NodeCenter(name);
+        float const rest = TitleContrast(center);
+        Check(rest >= Readable, "the title of " + what + " is readable: " + std::to_string(rest));
+        ImGui::GetIO().AddMousePosEvent(center.x, center.y);
+        Settle(imgui, view);
+        float const hovered = TitleContrast(center);
+        Check(hovered >= Readable, "also under the pointer: " + std::to_string(hovered));
+        Click(imgui, view, center);
+        float const selected = TitleContrast(center);
+        Check(selected >= Readable, "also when it is selected: " + std::to_string(selected));
+    }
+    ImGui::GetStyle() = plain;
+    ImNodes::GetStyle() = plainNodes;
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1566,6 +2038,23 @@ void DrawsComponents(HeadlessImGui& imgui)
     Check(!view.Dirty(), "drawing a component node does not modify the graph");
 }
 #endif
+
+/** @brief A library typed in the Blocks panel: `~` is the home folder, as in the other paths of Studio. */
+void ReadsTheHomeFolderOfALibrary(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    for (studio::GraphEditorView::OfferedCategory const& family : view.OfferedBlocks())
+        view.SetCategoryCollapsed(family.title, family.title != "Custom");
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().library);
+    imgui.Type(view, "~/games/lib");
+    imgui.Press(view, ImGuiKey_Enter);
+    std::string const expected = editor::TypedPath("~/games/lib").u8string();
+    std::vector<std::string> const& references = view.Document().ComponentReferences();
+    Check(references == std::vector<std::string>{expected}, "~ is the home folder: " + (references.empty() ? "nothing added" : references.front()));
+}
 
 int main()
 {
@@ -1597,6 +2086,17 @@ int main()
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);
         Saves(imgui, blue);
+        KeepsTheInputsInOrder(imgui, blue);
+        SavesFromAField(imgui, blue);
+        KeepsTheSelection(imgui, blue);
+        DeletesABlockJustDropped(imgui, blue);
+        TakesTheTextOfAFieldLeft(imgui, blue);
+        KeepsTheBlockRenamed(imgui, blue);
+        MovesTheCanvasWithShift(imgui, blue);
+        ZoomsAboutTheMiddle(imgui, blue);
+        OpensAtAReadableSize(imgui, blue);
+        TitlesAreReadable(imgui, blue);
+        ReadsTheHomeFolderOfALibrary(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

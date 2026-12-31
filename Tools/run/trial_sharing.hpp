@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/trial_sharing.hpp
+ * @file
  * @brief Trials carried out several at once: by threads of this computer, and by other computers when there are some.
  * @details Each one is carried out once: who is free takes the next one, and a trial that a computer did not finish goes back
  * to those that wait, to be done from its beginning by another.

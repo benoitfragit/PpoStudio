@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/project_window.hpp
+ * @file
  * @brief One project open in the studio: a top bar (the project, what runs, Train, Evaluate
  *        and Play, or Pause and Stop while a program runs), a menu in three groups (Set up,
  *        Train, Follow) and the view of the section chosen. Follow holds Run, the Time machine
@@ -111,6 +111,8 @@ public:
     ProjectWindow& operator=(ProjectWindow const&) = delete;
 
     void Draw();
+    /** @brief In place of Draw while the window is minimised: the output and the end of the run, its stop time-out, its journal. */
+    void Follow();
 
     /** @brief Where the window of the studio is on the desktop, for the player to open over a part of it. */
     void SetDesktopPosition(ImVec2 position) noexcept { desktopPosition_ = position; }
@@ -446,6 +448,8 @@ private:
      *        with the cause in plain words (Failure).
      */
     void ReportEnd(std::string const& what, int code);
+    /** @brief ": return per episode 3.2 over 5 episodes" after a Play that opened no player: there was nothing else to see. */
+    std::string ScoreOfPlay() const;
     /**
      * @brief Why the program that just ended failed: what ppokit-run wrote last, said for a
      *        beginner with what to do (editor/program_failure.hpp), else its exit code.
@@ -605,8 +609,10 @@ private:
     /** @brief Switches the curriculum of the project on or off, and says what the next Train does. */
     void SwitchCurriculum(bool enabled);
     void DrawEvaluation();
+    /** @brief Opens an episode of the evaluation shown; without its replay, records it first and opens it then. */
     void WatchEpisode(std::size_t index);
-    void RecordEvaluationReplay();
+    /** @brief Plays the evaluation shown again to record it; false when nothing started, with the reason. */
+    bool RecordEvaluationReplay();
     void DrawTask();
     /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
     void DrawTaskObservation();
@@ -840,6 +846,8 @@ private:
     editor::Process viewer_;
     /** @brief A replay viewer runs that nothing asked to stop: an error at its end is news. */
     bool replayViewerWatched_ = false;
+    /** @brief The same for the viewer of a live game. */
+    bool liveViewerWatched_ = false;
     /** @brief Last message of the viewer: it may arrive some frames before the end of the program. */
     std::string viewerMessage_;
     std::optional<schema::ProjectCommand> running_;
@@ -885,8 +893,11 @@ private:
     bool curriculumCompleted_ = false;
     /** @brief The evaluation that runs records the X-ray "Check evaluation X-ray" asked for. */
     bool recordingXray_ = false;
-    /** @brief The user accepted Record replay below an evaluation. */
+    /** @brief The evaluation that runs records the replay Watch asked for. */
     bool recordingReplay_ = false;
+    /** @brief The episode to open once that replay is recorded, and its suite. */
+    std::optional<std::size_t> episodeToWatch_;
+    std::string suiteToWatch_;
     /** @brief The evaluation that runs is the teacher being recorded (RecordTeacher). */
     bool recordingTeacher_ = false;
     /** @brief The program that runs prepares the improvement of the copy (ImproveCopy). */
@@ -911,7 +922,7 @@ private:
     std::string continuedAlgorithm_;
     /** @brief The next Train follows the common curriculum. */
     bool curriculumRuns_ = false;
-    /** @brief "Start from scratch" was asked because of the algorithm: undone when the former one is chosen again. */
+    /** @brief "From scratch" was asked because of the algorithm: undone when the former one is chosen again. */
     bool freshForAlgorithm_ = false;
     /** @brief The algorithm of the training checkpoint, and the file it was read from. */
     std::string checkpointAlgorithm_;
@@ -936,6 +947,8 @@ private:
     std::array<ImVec2, SectionCount> navigationCenters_{};
     std::string status_;
     bool statusIsError_ = false;
+    /** @brief The status is a training that can only start from scratch: a button beside it asks for that. */
+    bool statusOffersFresh_ = false;
     Section section_ = Section::Overview;
     bool closeRequested_ = false;
     /** @brief Whether the Task view shows its details (file, modules, scenario parameters). */

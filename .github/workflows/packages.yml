@@ -6,8 +6,8 @@
 # the SDK (tests/audit), then puts them in a release of ppostudio-production and in the catalog of the website, which offers
 # that version only, with the results of its audit. When one of these fails, nothing is published.
 # The secret PPOSTUDIO_PRODUCTION_TOKEN allows it: a fine-grained token, "Contents: read and write" on ppostudio-production
-# alone. A pull request that changes the packaging, or "Run workflow", does the same without publishing: the archives stay
-# in the run for a few days.
+# alone. "Run workflow" does the same without publishing. So does a pull request that changes the packaging, with the eight
+# Release archives only: most defects, for half of the time. The archives stay in the run for a few days.
 name: Packages
 
 on:
@@ -62,7 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, x86]
-        config: [Release, Debug]
+        config: ${{ fromJSON(github.event_name == 'pull_request' && '["Release"]' || '["Release", "Debug"]') }}
     steps:
       - name: Compiler and libraries
         run: |
@@ -110,7 +110,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, x86]
-        config: [Release, Debug]
+        config: ${{ fromJSON(github.event_name == 'pull_request' && '["Release"]' || '["Release", "Debug"]') }}
     defaults:
       run:
         shell: bash
@@ -262,8 +262,8 @@ jobs:
           pattern: packages-*
           path: packages
           merge-multiple: true
-      - name: The sixteen packages are there, with their audit
-        run: python3 packaging/publish.py packages --check
+      - name: The packages are there, with their audit
+        run: python3 packaging/publish.py packages --check ${{ github.event_name == 'pull_request' && '--release-only' || '' }}
       - name: Give them to the website
         if: github.event_name == 'push'
         env:

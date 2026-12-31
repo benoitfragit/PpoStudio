@@ -55,6 +55,23 @@ with tempfile.TemporaryDirectory() as folder:
     settings = json.loads(config.read_text())
     settings.update(every=2, keep=3)
     config.write_text(json.dumps(settings))
+    # A start killed while it made the folder of the opponents leaves it empty, or with a marker that is cut.
+    killed = root / "killed"
+    shutil.copytree(first, killed)
+    pool = killed / "checkpoints" / "opponents"
+    for left in (None, "", "ppo"):
+        shutil.rmtree(killed / "checkpoints", ignore_errors=True)
+        pool.mkdir(parents=True)
+        if left is not None:
+            (pool / ".ppokit-pool").write_text(left)
+        train(killed, 1, 1)
+        check(matches(killed)["starts"] == 32 and len(list(pool.glob("*.ppokit"))) == 1, "the new run has no pool")
+    # A folder that holds anything else is not ours.
+    shutil.rmtree(killed / "checkpoints")
+    pool.mkdir(parents=True)
+    (pool / "notes.txt").write_text("mine")
+    train(killed, 1, 1, failure="unmanaged opponents directory")
+    check([path.name for path in pool.iterdir()] == ["notes.txt"], "a refused run touched a foreign folder")
     continuous = root / "continuous"
     shutil.copytree(first, continuous)
     train(continuous, 8, 1)
@@ -93,7 +110,13 @@ with tempfile.TemporaryDirectory() as folder:
         run(first, "eval", "--opponent", "checkpoints/policy.ppokit", "--threads", threads, expected_exit=3)
         reports.append((a / "match_qualification.json").read_bytes())
     check(reports[0] == reports[1] == reports[2], "the threads changed the match report")
-    run(first, "train", "--updates", "1", failure="--competition")
+    # Each refusal ends with the way out: Studio reads it there and offers it.
+    run(first, "train", "--updates", "1",
+        failure="this agent trains with self-play: turn it on (--competition FILE) or start from scratch (--fresh)\n")
+    plain = root / "plain"
+    shutil.copytree(example, plain, ignore=shutil.ignore_patterns("checkpoints"))
+    run(plain, "train", "--updates", "1")
+    train(plain, 1, 1, failure="this agent trained without self-play: start from scratch (--fresh)\n")
     # A bad script must fail before --fresh archives the working generation or opens a new journal.
     saved = {path.relative_to(a): path.read_bytes() for path in a.rglob("*") if path.is_file()}
     config.write_text(json.dumps(dict(settings, scripted=1.0, script="unknown")))
@@ -102,7 +125,8 @@ with tempfile.TemporaryDirectory() as folder:
     check(saved == {path.relative_to(a): path.read_bytes() for path in a.rglob("*") if path.is_file()},
           "rejected script displaced the current run")
     config.write_text(json.dumps(dict(settings, scripted=1.0)))
-    train(first, 1, 1, failure="competition settings")
+    train(first, 1, 1, failure="the self-play settings, the task, the network, the seed or the parallel environments "
+        "changed: start from scratch (--fresh)\n")
     config.write_text(json.dumps(settings))
     path.write_bytes(path.read_bytes() + b"x")
     train(first, 1, 1, failure="opponent policy changed")

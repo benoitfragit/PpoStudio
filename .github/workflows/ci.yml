@@ -140,8 +140,9 @@ jobs:
         # Every error of a push in one run, not the first ones only.
         run: cmake --build build --parallel -- -k 0
 
+      # As many at the same time as the machine has cores: half of the time of the tests is spent waiting.
       - name: Test
-        run: ctest --test-dir build --output-on-failure --parallel 2
+        run: ctest --test-dir build --output-on-failure --parallel ${{ runner.os == 'Windows' && '$env:NUMBER_OF_PROCESSORS' || '$(nproc)' }}
 
       # The test above skips it, for lack of the rights. The rate and the latency need netem, which the script does without.
       - name: Three computers, each with its own network (Linux)
@@ -643,4 +644,4 @@ jobs:
         run: file build/ppokit-run build/ppokit_graph_network.so | tee /dev/stderr | grep -c 'ELF 32-bit' | grep -x 2
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure --parallel 2
+        run: ctest --test-dir build --output-on-failure --parallel $(nproc)

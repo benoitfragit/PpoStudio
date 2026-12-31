@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/transport/channel.hpp
+ * @file
  * @brief Whole messages between two computers that proved to each other that they know the same code.
  * @details On the stream, everything is a frame: its size on four bytes, compared with the largest one allowed before
  * anything is read, then its bytes. Two greetings go in the clear (protocol/greeting.hpp), then every frame is a sealed
@@ -91,6 +91,8 @@ public:
     void Close(std::string const& reason) noexcept;
     bool Closed() const noexcept { return closed_; }
     TrafficReport Traffic() const noexcept;
+    /** @brief Of the messages received, whole or not yet: what keeps the channel alive does not count. */
+    std::uint64_t MessageBytes() const noexcept { return messageBytes_; }
 
 private:
     enum class Record : std::uint8_t;
@@ -108,6 +110,7 @@ private:
     std::atomic<bool> closed_{false};
     std::atomic<std::uint64_t> sent_{0};
     std::atomic<std::uint64_t> received_{0};
+    std::atomic<std::uint64_t> messageBytes_{0};
     std::atomic<std::int64_t> latency_{0};
 
     std::timed_mutex sending_;

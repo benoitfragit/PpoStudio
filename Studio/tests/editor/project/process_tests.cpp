@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/process_tests.cpp
+ * @file
  * @brief Programs started by the studio: output collected line by line, arguments with
  *        spaces and quotes passed intact, exit codes, kill, a missing program.
  */

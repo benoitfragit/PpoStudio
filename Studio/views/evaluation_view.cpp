@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/evaluation_view.cpp
+ * @file
  * @brief Drawing of the evaluation suites editor and of their campaigns.
  */
 #include "evaluation_view.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/editor/program_failure.hpp"
+#include "page_keys.hpp"
 #include "plot_curve.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
@@ -49,8 +50,12 @@ std::filesystem::file_time_type FileTime(std::filesystem::path const& file) noex
     return std::filesystem::last_write_time(file, error);
 }
 
-/** A match may come from an earlier training. Name both policies instead of claiming it is the current one. */
-std::string MatchSummary(std::filesystem::path const& file, std::string const& suite)
+/**
+ * A match may come from an earlier training. Name both policies instead of claiming it is the current one.
+ * @param passed Whether the conditions of the suite were met; nothing when it has none.
+ * @param played Update of the agent, left as it is when it is not recorded.
+ */
+std::string MatchSummary(std::filesystem::path const& file, std::string const& suite, std::optional<bool>& passed, std::uint64_t& played)
 {
     std::ifstream input(file);
     if (!input) throw std::runtime_error("Check that the match file is readable.");
@@ -84,6 +89,8 @@ std::string MatchSummary(std::filesystem::path const& file, std::string const& s
         : "Agent " + agent.substr(0, 10) + " vs " + rival.substr(0, 10);
     std::string const update = report.contains("update") && report.at("update").is_number_unsigned()
         ? " at update " + report.at("update").dump() : std::string();
+    if (!update.empty()) played = report.at("update").get<std::uint64_t>();
+    if (report.contains("gates") && !report.at("gates").empty()) passed = report.at("passed").get<bool>();
     return wins + ", " + draws + ", " + losses + update + ". " + pairing;
 }
 
@@ -102,15 +109,42 @@ std::string ValueText(double value)
     return text;
 }
 
-/** @brief Display only. The evaluator stores and compares rates as fractions. */
+/** @brief Display only: the evaluator stores and compares rates as fractions. A target reads as its file gives it. */
 std::string MetricText(std::string const& metric, double value, std::vector<schema::EpisodeMetric> const& metrics)
 {
     if (!std::isfinite(value)) return "n/a";
-    if (editor::IsRateMetric(metric)) return ValueText(value * 100.) + "%";
+    if (editor::IsRateMetric(metric)) return ValueText(value * 100.) + " %";
     if (metric == "mean_length") return ValueText(value) + " steps";
     for (auto const& item : metrics)
         if (!item.unit.empty() && item.name + ".mean" == metric) return ValueText(value) + " " + item.unit;
     return ValueText(value);
+}
+
+/** @brief What was measured: a rate in whole percents, as on the other pages, with decimals only to tell it from its target, all or none. */
+std::string ScoreText(std::string const& metric, double value, std::vector<schema::EpisodeMetric> const& metrics,
+    double target = std::numeric_limits<double>::quiet_NaN())
+{
+    if (!std::isfinite(value) || !editor::IsRateMetric(metric)) return MetricText(metric, value, metrics);
+    // 1 above the target, -1 below, 0 when they read the same.
+    auto const side = [target](double percent) {
+        double const gap = percent - target * 100.;
+        return std::abs(gap) < 1e-6 ? 0 : (gap > 0. ? 1 : -1);
+    };
+    auto const untrue = [value, target, side](double percent) {
+        return (percent >= 100. && value < 1.) || (percent <= 0. && value > 0.)
+            || (std::isfinite(target) && side(percent) != side(value * 100.));
+    };
+    constexpr int MostDecimals = 4;
+    int decimals = 0;
+    double shown = std::round(value * 100.);
+    for (double scale = 10.; untrue(shown) && decimals < MostDecimals; scale *= 10.)
+    {
+        shown = std::round(value * 100. * scale) / scale;
+        ++decimals;
+    }
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.*f %%", decimals, shown);
+    return text;
 }
 
 std::string MetricLabel(std::string const& name, std::vector<schema::EpisodeMetric> const& metrics)
@@ -118,7 +152,7 @@ std::string MetricLabel(std::string const& name, std::vector<schema::EpisodeMetr
     if (name == "success_rate") return "Termination rate, including losses";
     if (name == "truncation_rate") return "Truncation rate";
     if (name == "mean_length") return "Mean episode length";
-    if (name == "mean_return") return "Mean episode return";
+    if (name == "mean_return") return "Return per episode";
     for (auto const& metric : metrics)
         if (metric.name + (metric.kind == schema::MetricKind::Flag ? ".rate" : ".mean") == name) return metric.label;
     return {};
@@ -269,14 +303,6 @@ void Move(std::vector<Item>& items, std::size_t index, int offset)
     }
 }
 
-/** @brief Middle of the item just drawn. */
-ImVec2 ItemCenter()
-{
-    ImVec2 const minimum = ImGui::GetItemRectMin();
-    ImVec2 const maximum = ImGui::GetItemRectMax();
-    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
-}
-
 /** @brief Opens the rules of a suite: a row each, what it is about on the left. Closed by ImGui::EndTable. */
 bool BeginRules()
 {
@@ -359,7 +385,9 @@ void EvaluationView::Revert()
         statusIsError_ = true;
         return;
     }
+    bool const settings = settingsShown_;
     RefreshResults();
+    settingsShown_ = settings;
     selected_ = std::min(selected_, document_.Suites().empty() ? 0 : document_.Suites().size() - 1);
     status_ = "Reloaded from the files.";
     statusIsError_ = false;
@@ -389,16 +417,6 @@ std::string const& EvaluationView::SavedDigest() const noexcept
     return savedEvaluation_ ? savedEvaluation_->digest : empty;
 }
 
-void EvaluationView::OfferRecording(std::string reason)
-{
-    recordingReason_ = std::move(reason);
-}
-
-bool EvaluationView::TakeRecordingRequest() noexcept
-{
-    return std::exchange(recordingRequested_, false);
-}
-
 std::optional<editor::ExportAction> EvaluationView::TakeExportRequest() noexcept
 {
     return std::exchange(exportAsked_, std::nullopt);
@@ -425,6 +443,7 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
 {
     hotspots_ = {};
     bool evaluate = false;
+    bool const save = editingAllowed_ && SavePressed();
     if (BeginViewColumn("evaluation"))
     {
         evaluate = DrawHeader(canEvaluate, whyNot);
@@ -458,11 +477,12 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
                 DrawRules(suite);
                 ImGui::EndDisabled();
             }
-            else DrawResults(suite, journal);
+            else DrawResults(suite, journal, whyNot);
             ApplySuiteChange();
         }
     }
     EndViewColumn();
+    if (save && document_.Dirty()) Save();
     return evaluate;
 }
 
@@ -470,7 +490,11 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
 {
     std::string note;
     bool const dirty = document_.Dirty();
-    if (dirty)
+    if (!editingAllowed_)
+    {
+        note = ReadOnlyWhileRunning;
+    }
+    else if (dirty)
     {
         note = "Unsaved changes";
     }
@@ -479,12 +503,14 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
         note = status_;
     }
     bool const changed = editingAllowed_ && dirty;
+    std::string const help = "Play this suite " + (opponent_.empty() ? "with the trained agent" : "against " + opponent_)
+        + ". Unsaved changes are saved first.";
     std::initializer_list<ViewAction> const actions{
         {"Evaluate now",
-            whyNot.empty() ? "Play this suite with the trained agent. Unsaved changes are saved first." : whyNot.c_str(),
+            whyNot.empty() ? help.c_str() : whyNot.c_str(),
             canEvaluate && !document_.Suites().empty()},
         {"Revert", "Drop the unsaved changes and read the files again.", changed},
-        {"Save", "Write the suites; a suite ppokit-run would refuse is not saved.", changed, true}};
+        {"Save", "Write the suites (Ctrl+S); a suite ppokit-run would refuse is not saved.", changed, true}};
     float width = ImGui::CalcTextSize(note.c_str()).x;
     for (auto const& button : actions) width += ControlWidth(button.label) + ImGui::GetStyle().ItemSpacing.x;
     bool const wrap = !note.empty() && width > ImGui::GetContentRegionAvail().x;
@@ -503,10 +529,6 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
     if (statusIsError_ && !status_.empty())
     {
         StatusLine(editor::Health::Watch, "The suites were not saved.", status_.c_str());
-    }
-    if (!editingAllowed_)
-    {
-        MutedWrapped("Read-only while a process is running.");
     }
     return action == std::optional<std::size_t>(0);
 }
@@ -577,7 +599,7 @@ std::optional<editor::ExportAction> EvaluationView::DrawExportButtons(Hotspots* 
     return selected;
 }
 
-void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal)
+void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::RunLog const* journal, std::string const& whyNot)
 {
     auto const file = eval::EvaluationReportPath(checkpoints_, suite.name);
     if (file.empty())
@@ -598,15 +620,21 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
     }
     if (document_.Dirty()) MutedWrapped("Recorded results use the conditions in effect when the agent was tested.");
     RefreshBest(suite.name);
-    DrawSavedEvaluation(file, suite.name, campaigns.empty() ? 0 : campaigns.front()->update);
+    RefreshMatch(suite.name);
+    std::uint64_t const newest = campaigns.empty() ? 0 : campaigns.front()->update;
+    // "Evaluate now" plays this match when an opponent is chosen: its result then comes first.
+    bool const matchFirst = match_.update >= newest && matchTime_ > FileTime(file);
+    if (matchFirst) DrawFixedOpponent();
+    DrawSavedEvaluation(file, suite.name, newest);
     if (!campaigns.empty()) DrawTrainingSummary(campaigns);
     DrawBest(suite);
-    DrawFixedOpponent(suite.name);
+    if (!matchFirst) DrawFixedOpponent();
     if (campaigns.empty())
     {
-        if (matchSummary_.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty() && bestError_.empty()
+        if (match_.summary.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty() && bestError_.empty()
             && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name))
-            StatusLine(editor::Health::Unknown, "Not played yet.", "Choose Evaluate now to run this suite.");
+            StatusLine(editor::Health::Unknown, "Not played yet.",
+                whyNot.empty() ? "Choose Evaluate now to run this suite." : whyNot.c_str());
     }
     else
     {
@@ -615,7 +643,7 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
     if (ImGui::TextLink("Read the results again")) RefreshResults();
 }
 
-void EvaluationView::DrawFixedOpponent(std::string const& suite)
+void EvaluationView::RefreshMatch(std::string const& suite)
 {
     auto const file = checkpoints_ / ("match_" + suite + ".json");
     std::error_code error;
@@ -625,15 +653,22 @@ void EvaluationView::DrawFixedOpponent(std::string const& suite)
         matchFile_ = file;
         matchTime_ = time;
         matchError_.clear();
-        matchSummary_.clear();
+        match_ = {};
         if (!error)
         {
-            try { matchSummary_ = MatchSummary(file, suite); }
+            try { match_.summary = MatchSummary(file, suite, match_.passed, match_.update); }
             catch (std::exception const& failure) { matchError_ = failure.what(); }
         }
         else if (error != std::errc::no_such_file_or_directory) matchError_ = error.message();
     }
-    if (!matchSummary_.empty()) StatusLine(editor::Health::Unknown, "Fixed opponent", matchSummary_.c_str());
+}
+
+void EvaluationView::DrawFixedOpponent()
+{
+    if (!match_.summary.empty())
+        StatusLine(match_.passed ? PassHealth(*match_.passed) : editor::Health::Unknown,
+            !match_.passed ? "Fixed opponent" : *match_.passed ? "Fixed opponent: passed" : "Fixed opponent: conditions not met",
+            match_.summary.c_str());
     else if (!matchError_.empty())
         StatusLine(editor::Health::Watch, "The last match cannot be read. Evaluate again.", matchError_.c_str());
 }
@@ -698,7 +733,7 @@ void EvaluationView::DrawTrainingSummary(std::vector<runtime::EvaluationRecord c
         ImGui::TableNextColumn();
     }
     ImGui::PushTextWrapPos(0.F);
-    TitleText(MetricText(metric, value, metrics).c_str(), 1.8F);
+    TitleText((gate ? ScoreText(metric, value, metrics, gate->threshold) : ScoreText(metric, value, metrics)).c_str(), 1.8F);
     ImGui::PopTextWrapPos();
     if (gate)
     {
@@ -719,7 +754,7 @@ void EvaluationView::DrawTrainingSummary(std::vector<runtime::EvaluationRecord c
         {
             ImPlot::SetupAxes("update", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             bool const rate = editor::IsRateMetric(metric);
-            if (rate) ImPlot::SetupAxisFormat(ImAxis_Y1, "%.4g%%");
+            if (rate) ImPlot::SetupAxisFormat(ImAxis_Y1, "%.4g %%");
             if (gate && std::isfinite(gate->threshold))
             {
                 double const threshold = gate->threshold * (rate ? 100. : 1.);
@@ -794,7 +829,7 @@ void EvaluationView::DrawCampaignRow(runtime::EvaluationRecord const& campaign, 
     {
         ImGui::PushStyleColor(ImGuiCol_Text, gate.passed ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : HealthColor(editor::Health::Watch));
         ImGui::TextWrapped("%s  %s  (%s %s)", gate.metric.c_str(),
-            MetricText(gate.metric, gate.value, document_.Metrics()).c_str(), gate.comparison.c_str(),
+            ScoreText(gate.metric, gate.value, document_.Metrics(), gate.threshold).c_str(), gate.comparison.c_str(),
             MetricText(gate.metric, gate.threshold, document_.Metrics()).c_str());
         ImGui::PopStyleColor();
         ExplainTerminationRate(gate.metric);
@@ -956,7 +991,7 @@ void EvaluationView::DrawConditions(FillInSentence& sentence, char const* id, st
         sentence.Number("##threshold", gate.threshold, "%.4g", 5.F);
         if (editor::IsRateMetric(gate.metric))
         {
-            ItemTooltip("Enter a fraction between 0 and 1, for example 0.8 for 80%.");
+            ItemTooltip("Enter a fraction between 0 and 1, for example 0.8 for 80 %.");
             sentence.Text(("(" + MetricText(gate.metric, gate.threshold, document_.Metrics()) + ")").c_str());
         }
         if (sentence.Button("x"))
@@ -1191,8 +1226,6 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
         evaluationFile_ = file;
         evaluationTime_ = time;
         savedEvaluation_.reset();
-        recordingReason_.clear();
-        recordingRequested_ = false;
         watchRequest_.reset();
         episodeDetails_ = false;
         originTimes_.clear();
@@ -1220,7 +1253,7 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
     if (result.policyRole == "LATEST" && result.update && *result.update < newest) return;
     std::string detail = result.policyRole;
     if (result.update) detail += (detail.empty() ? "" : " \xC2\xB7 ") + ("update " + std::to_string(*result.update));
-    detail += (detail.empty() ? "" : " \xC2\xB7 ") + std::to_string(result.episodeCount) + " episodes \xC2\xB7 mean return "
+    detail += (detail.empty() ? "" : " \xC2\xB7 ") + std::to_string(result.episodeCount) + " episodes \xC2\xB7 return per episode "
         + ValueText(result.report.meanReturn);
     if (result.report.curriculum) detail += " \xC2\xB7 stage " + result.report.curriculum->name;
     RefreshOrigin();
@@ -1238,7 +1271,7 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
         std::string const target = name + "  " + (gate.gate.comparison == eval::Comparison::GreaterOrEqual ? ">= " : "<= ")
             + MetricText(name, gate.gate.threshold, metrics);
         ImGui::PushStyleColor(ImGuiCol_Text, former ? MutedText : HealthColor(gate.passed ? editor::Health::Good : editor::Health::Watch));
-        TitleText(MetricText(name, gate.value, metrics).c_str(), result.report.gates.size() == 1 ? 1.65F : 1.F);
+        TitleText(ScoreText(name, gate.value, metrics, gate.gate.threshold).c_str(), result.report.gates.size() == 1 ? 1.65F : 1.F);
         ImGui::PopStyleColor();
         ContinueLine(ImGui::CalcTextSize(target.c_str()).x);
         ImGui::TextWrapped("%s", target.c_str());
@@ -1259,18 +1292,6 @@ void EvaluationView::DrawEpisodes(bool canWatch)
     ImGui::SameLine();
     if (ToggleChip("Details", episodeDetails_, "Show the seed, score and number of steps."))
         episodeDetails_ = !episodeDetails_;
-    if (canWatch && !recordingReason_.empty())
-    {
-        MutedWrapped(recordingReason_.c_str());
-        ImGui::BeginDisabled(!editingAllowed_);
-        if (ImGui::Button("Record replay"))
-        {
-            recordingRequested_ = true;
-            recordingReason_.clear();
-        }
-        hotspots_.record = ItemCenter();
-        ImGui::EndDisabled();
-    }
 
     float const height = static_cast<float>(std::min(list.rows.size(), ShownCampaigns)) * ImGui::GetFrameHeightWithSpacing();
     if (ImGui::BeginChild("episodes", ImVec2(0.F, height)))
@@ -1364,14 +1385,20 @@ void EvaluationView::DrawBest(editor::EditableSuite const& rules)
             || std::any_of(rules.ranking.begin(), rules.ranking.end(), [&](editor::EditableRank const& rank) { return rank.metric == metric; });
     };
     std::string values = "update " + std::to_string(best_->update);
-    std::string all = "termination rate " + MetricText("success_rate", best_->report.successRate, document_.Metrics());
+    std::string all = "termination rate " + ScoreText("success_rate", best_->report.successRate, document_.Metrics());
     if (judged("success_rate"))
     {
         values += " \xC2\xB7 " + all;
     }
+    std::string const meanReturn = "return per episode " + ValueText(best_->report.meanReturn);
+    if (judged("mean_return"))
+    {
+        values += " \xC2\xB7 " + meanReturn;
+    }
+    all += "\n" + meanReturn;
     for (eval::NamedValue const& aggregate : best_->report.aggregates)
     {
-        std::string const value = aggregate.name + " " + MetricText(aggregate.name, aggregate.value, document_.Metrics());
+        std::string const value = aggregate.name + " " + ScoreText(aggregate.name, aggregate.value, document_.Metrics());
         if (judged(aggregate.name))
         {
             values += " \xC2\xB7 " + value;

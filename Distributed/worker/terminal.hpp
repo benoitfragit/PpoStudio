@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/terminal.hpp
+ * @file
  * @brief ppokit-worker in a terminal, or with no screen at all.
  */
 #pragma once

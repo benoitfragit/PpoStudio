@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/computers_measure.hpp
+ * @file
  * @brief What other computers bring to a training: `bench --computers` times it, `computers estimate` foresees it.
  * @details Both train a new learner through the code of `train --computers` (MeasuredTraining, TrainingComputers).
  */

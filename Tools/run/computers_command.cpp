@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/computers_command.cpp
+ * @file
  * @brief The words of the command line, the table of a person and the JSON lines of Studio (ppokit.computers/1).
  */
 #include "computers_command.hpp"

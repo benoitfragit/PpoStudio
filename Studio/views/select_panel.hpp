@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/select_panel.hpp
+ * @file
  * @brief The settings of a Select block whose input has names: what it keeps, in order, and a
  *        box to check for each value of the input.
  * @details The file keeps numbers ("indices"); the names only help to choose. Drawing needs a

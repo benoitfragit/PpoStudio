@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/core/ppo_settings.hpp
+ * @file
  * @brief PPO hyper-parameters and update diagnostics shared by every PPOKit learner.
  * @details Independent of any backend: the rl_tools learner and the graph learner read
  * the same settings and report the same statistics.

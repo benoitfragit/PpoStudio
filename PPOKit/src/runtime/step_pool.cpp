@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/runtime/step_pool.cpp
+ * @file
  * @brief Threads that share the environments of a collection step.
  */
 #include "ppokit/runtime/step_pool.hpp"

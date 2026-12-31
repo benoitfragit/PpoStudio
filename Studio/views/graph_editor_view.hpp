@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/graph_editor_view.hpp
+ * @file
  * @brief ImGui + imnodes view of a block graph: a toolbar, the canvas, one panel on its right
  *        (the blocks to add, or the settings of a block) and a status line.
  * @details The view draws an editor::GraphDocument and turns user gestures into document
@@ -103,7 +103,11 @@ public:
     /** @brief Whether the only thing to save is the file removed by another program. */
     bool FileRemoved() const noexcept { return fileRemoved_; }
     /** @brief What the page says under its status, until its next change or save. */
-    void ShowMessage(std::string message) { message_ = std::move(message); }
+    void ShowMessage(std::string message)
+    {
+        message_ = std::move(message);
+        refusal_ = false;
+    }
     /** @brief True once after the user chose the file over the drawing: the caller opens the file. */
     bool TakeFileRequest() noexcept { return std::exchange(fileAsked_, false); }
     /**
@@ -125,7 +129,7 @@ public:
 
     /**
      * @brief Shows the network without letting it change (a network compiled into its program).
-     * @param reason Shown under the graph, e.g. "FlightControl3D compiles this network".
+     * @param reason Shown under the graph, e.g. "my_game compiles this network".
      */
     void SetReadOnly(std::string reason) { readOnlyReason_ = std::move(reason); }
     /** @brief Temporarily allows or blocks graph changes while a run owns the configuration. */
@@ -143,7 +147,8 @@ public:
     /**
      * @brief Zooms and pans so that the whole network fits the canvas (at most 100 %).
      * @details Needs one drawn frame to know the node sizes; before that, the fit is done
-     *          at the next frame. Each network is fitted once when it is first shown.
+     *          at the next frame. Each network is fitted once when it is first shown, at a zoom
+     *          that can be read: a large one is then not shown whole.
      */
     void FitCanvas();
     /**
@@ -255,6 +260,7 @@ public:
         ImVec2 close{};
         ImVec2 useFile{};
         ImVec2 teamCritic{};
+        ImVec2 library{};
     };
     Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
@@ -345,6 +351,12 @@ private:
     std::string AddOffered(BlockOffer const& offer, editor::Position position);
     /** @brief Hands to imnodes the selection asked through SelectNode or SelectWire. */
     void ApplySelectionRequests();
+    /** @brief After a change, selects again on the canvas what was selected before it and still exists. */
+    void RestoreSelection();
+    /** @brief Notes what is selected on the canvas just drawn. */
+    void RememberSelection();
+    /** @brief The rank of a wire of the network shown, if it still has it. */
+    std::optional<std::size_t> FindWire(editor::EditorEdge const& wire) const;
     /** @brief The node `name` of the network shown, or null. */
     editor::EditorNode const* FindNode(std::string const& name) const;
     void DrawParameters(editor::EditorNode const& node);
@@ -424,7 +436,7 @@ private:
     void DrawConvolution(editor::EditorNode const& node, bool grid);
     /** @brief The settings of the blocks of ppokit/graph/blocks_extra.hpp (layer_norm, add...). */
     void DrawExtraParameters(editor::EditorNode const& node, schema::BlockType type);
-    /** @brief Historical entity-mask semantics used by Airspace encoders, pools and attention. */
+    /** @brief How encoders, pools and attention treat absent entities (their mask fill). */
     void DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type);
     /** @brief "Separate keys" of a masked attention: adds or removes its keys port. */
     void DrawAttentionKeys(editor::EditorNode const& node);
@@ -443,6 +455,10 @@ private:
     /** @brief Undoes or redoes one change, and keeps the list of unsaved changes in step. */
     void UndoChange();
     void RedoChange();
+    /** @brief Undo or Redo of the document; the block it renames stays the one shown and selected. */
+    void StepHistory(void (editor::GraphDocument::*step)());
+    /** @brief The panel and the selection know a block by its name: they follow it under another one. */
+    void FollowRename(editor::Network network, std::string const& from, std::string const& to);
     void TrackDrags();
 
     /**
@@ -455,6 +471,13 @@ private:
 
     /** @brief Applies a document change: revalidates and marks the canvas for repositioning. */
     void Changed();
+    /** @brief Says under the graph why something was not done. */
+    void Refuse(std::string why)
+    {
+        message_ = std::move(why);
+        refusal_ = true;
+        refusedAt_ = ImGui::GetFrameCount();
+    }
     /** @brief Compares the document with what was last saved; a document back to it has nothing unsaved. */
     void RefreshDirty();
     /**
@@ -467,6 +490,18 @@ private:
     bool Apply(std::string description, Operation&& operation);
 
     std::vector<std::string> InputPortsOf(editor::EditorNode const& node) const;
+    /** @brief An input of a block that waits for a wire. */
+    struct InputToWire final
+    {
+        std::string node;
+        std::string port;
+    };
+    /** @brief The input left free before a wired one (in1 free, in2 wired) when that is what the validation refuses. */
+    std::optional<InputToWire> FreeInput() const;
+    /** @brief Whether the problem is a library of the network that is not there. */
+    bool LibraryMissing() const;
+    /** @brief The block the problem is about; empty when it is about none. */
+    std::string ProblemBlock() const;
     /** @brief The component of a "component:<name>@<version>" node, or null when no library provides it. */
     component::ComponentRef const* FindComponent(std::string const& type) const;
     /** @brief Reopens the libraries when the document's list changed (not every frame). */
@@ -507,6 +542,8 @@ private:
     std::array<Extent, NetworkCount> extents_{};
     /** @brief A fit waits for the node sizes of the next frame. */
     std::array<bool, NetworkCount> fitPending_{true, true, true};
+    /** @brief The pending fit was asked for (FitCanvas): it shows the whole network. Else the network is being opened. */
+    std::array<bool, NetworkCount> fitAsked_{};
     /** @brief Frames drawn since positions were last pushed to imnodes. */
     std::array<int, NetworkCount> settledFrames_{};
     /** @brief Size and top left corner of the canvas in pixels, from the last frame. */
@@ -530,6 +567,14 @@ private:
         std::size_t node = 0;
     };
     std::optional<Wiring> wiring_;
+    /** @brief What is selected on each canvas. imnodes knows blocks and wires by their rank only, which a change moves. */
+    struct Selection final
+    {
+        std::vector<std::string> nodes;
+        std::vector<editor::EditorEdge> wires;
+    };
+    std::array<Selection, NetworkCount> selected_{};
+    std::array<bool, NetworkCount> selectionStale_{};
     /** @brief A block or a wire to select on the canvas at the next frame (SelectNode, SelectWire). */
     std::optional<std::string> nodeSelectRequest_;
     std::optional<std::size_t> wireSelectRequest_;
@@ -578,6 +623,14 @@ private:
     };
     std::optional<PendingNumber> pendingNumber_;
     std::string message_;
+    /** @brief message_ says why something was not done: it is drawn in the amber of what is to fix. */
+    bool refusal_ = false;
+    /** @brief The frame of the last refusal. */
+    int refusedAt_ = -1;
+    /** @brief The frame of the last press on Save. */
+    int saveActivatedAt_ = 0;
+    /** @brief A menu was open at the last frame. */
+    bool menuOpen_ = false;
     /** @brief Why the network cannot be changed; empty when it can. */
     std::string readOnlyReason_;
     bool editingAllowed_ = true;

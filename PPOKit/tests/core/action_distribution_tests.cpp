@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/action_distribution_tests.cpp
+ * @file
  * @brief Categorical head and joint action distribution: values, stability, masks,
  *        sampling and gradients against finite differences.
  */
@@ -570,7 +570,9 @@ void MixedDistributionSamplesAndScores()
     std::array<float, 5> fractional{0.F, 1.5F, 1.F, 0.F, 0.F};
     Check(Throws([&] { distribution.LogProbability(fractional.data()); }), "a fractional category is refused");
     std::array<float, 6> const noChoice{1.F, 0.F, 0.F, 0.F, 0.F, 0.F};
+    Check(distribution.HasChoice(), "a state that allows a category has a choice");
     distribution.Bind(outputs.View(), noChoice.data());
+    Check(!distribution.HasChoice(), "a state that allows no category has none");
     Check(Throws([&] { distribution.Sample(random, action.data()); }), "sampling without any allowed category fails");
     Check(Throws([&] { distribution.Mode(action.data()); }), "the mode without any allowed category fails");
 }

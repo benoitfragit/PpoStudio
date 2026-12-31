@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection_server.hpp
+ * @file
  * @brief `ppokit-run serve-collection`: plays some environments of a training that learns on another computer.
  */
 #pragma once

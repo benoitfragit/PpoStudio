@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file viewer/replay_switch.hpp
+ * @file
  * @brief Going from one replay to another in the viewer while staying at the same moment:
  *        the snapshots of a training timeline play the same seeded episodes, so the same
  *        episode and step show what another policy did there.

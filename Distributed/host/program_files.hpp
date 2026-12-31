@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/host/program_files.hpp
+ * @file
  * @brief Telling the files that can act on a computer from its data.
  */
 #pragma once

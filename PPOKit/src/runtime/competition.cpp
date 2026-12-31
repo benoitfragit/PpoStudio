@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "ppokit/runtime/competition.hpp"
 #include "../schema/json_validation.hpp"
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 
@@ -42,6 +43,15 @@ std::string CompetitionText(CompetitionPlan const& plan)
     Json doc{{"schema", Schema}, {"every", plan.every}, {"keep", plan.keep},
              {"scripted", plan.scripted}, {"script", plan.script}};
     return doc.dump(2) + "\n";
+}
+
+bool IsOpponentPool(std::filesystem::path const& folder)
+{
+    auto const path = folder / OpponentPoolMarker;
+    if (std::filesystem::is_symlink(folder) || !std::filesystem::is_regular_file(std::filesystem::symlink_status(path))) return false;
+    std::ifstream input(path);
+    std::string marker;
+    return std::getline(input, marker) && marker == MatchmakingSchema;
 }
 
 double MatchRecord::Score() const noexcept

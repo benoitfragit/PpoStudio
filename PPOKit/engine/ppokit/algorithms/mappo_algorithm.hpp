@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/mappo_algorithm.hpp
+ * @file
  * @brief MAPPO for a team (ppokit/graph/team_graph_learner.hpp) as a TeamAlgorithm.
  */
 #pragma once

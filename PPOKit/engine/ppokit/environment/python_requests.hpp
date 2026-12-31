@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/environment/python_requests.hpp
+ * @file
  * @brief Lets several Python games play at the same time from one thread.
  * @details The step of a Python game is a request to its process, then a wait for the answer. Sending the
  * requests of every environment before waiting for the first answer makes the processes work together:

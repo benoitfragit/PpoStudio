@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/team_critic_panel.hpp
+ * @file
  * @brief "Team critic", in the panel of the network editor: what the critic of a team sees.
  * @details Draws an editor::TeamCriticForm and returns the change the user asked for; the editor
  * applies it, with its undo history. Drawing needs a current ImGui context, nothing else.

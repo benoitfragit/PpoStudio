@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/train_settings_tests.cpp
+ * @file
  * @brief PPO parameters of train.json: the catalog, the "ppo" section and its messages,
  *        the studio document (kept sections, reset, save) and the plain-language advice.
  */
@@ -65,6 +65,20 @@ std::string ErrorOf(std::string const& text)
         ppokit::schema::ParsePpoParameters(text, "train.json");
     }
     catch (ppokit::schema::SchemaError const& error)
+    {
+        return error.what();
+    }
+    return {};
+}
+
+/** @brief What Load says of a file it cannot read, or empty when it opens a document. */
+std::string RefusalOf(std::filesystem::path const& file)
+{
+    try
+    {
+        (void)TrainSettingsDocument::Load(file);
+    }
+    catch (std::exception const& error)
     {
         return error.what();
     }
@@ -189,6 +203,19 @@ void EditsAndKeepsTheRestOfTheFile()
     std::string const saved((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
     Check(Contains(saved, "\"rollout_steps\": 4096") && !Contains(saved, "4096.0"), "whole numbers are written as such");
     stream.close();
+    // A file that is there and cannot be read is no missing file: Save would write the default values over it.
+    std::filesystem::path const folder = path.parent_path() / "ppokit_train_settings_folder.json";
+    std::filesystem::create_directories(folder);
+    std::string refusal = RefusalOf(folder);
+    std::filesystem::remove(folder, ignored);
+    Check(refusal == "cannot read " + folder.u8string(), "a folder in the place of the file is refused by its name: " + refusal);
+    std::filesystem::permissions(path, std::filesystem::perms::owner_write);
+    if (!std::ifstream(path)) // an administrator, or Windows, reads it all the same
+    {
+        refusal = RefusalOf(path);
+        Check(refusal == "cannot read " + path.u8string(), "a file that cannot be opened is refused by its name: " + refusal);
+    }
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
     created.Set(PpoParameter::InitialLogStd, 1.0);
     created.Set(PpoParameter::MaximumLogStd, 0.0);
     bool refused = false;
@@ -460,6 +487,62 @@ void KeepsTheSettingsOfBeforeACopy()
     std::filesystem::remove_all(folder);
 }
 
+/** @brief "random": "per_environment", which the other algorithms refuse in training.json, waits with the settings of PPO. */
+void KeepsTheGeneratorsOfPpo()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit-former-generators";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const file = folder / "training.json";
+    std::filesystem::path const waiting = folder / "training.ppo.json";
+    auto const load = [&file] { return TrainSettingsDocument::Load(file); };
+    auto const throughSac = [&](TrainSettingsDocument document) {
+        for (ppokit::editor::AlgorithmEntry const& entry : ppokit::editor::AlgorithmCatalog())
+            if (std::string_view(entry.name) == "sac") document.UseAlgorithm(&entry);
+        document.Save(file);
+        document = load();
+        document.UseAlgorithm(nullptr);
+        return document;
+    };
+
+    std::ofstream(file) << R"({"schema":"ppokit.train/1","ppo":{"seed":3}})";
+    Check(!throughSac(load()).RandomPerEnvironment() && !std::filesystem::exists(waiting), "one generator for all: nothing waits");
+    for (ppokit::editor::AlgorithmEntry const& entry : ppokit::editor::AlgorithmCatalog())
+    {
+        std::filesystem::remove(waiting);
+        std::ofstream(file) << R"({"schema":"ppokit.train/1","ppo":{"seed":3,"environments":8},"random":"per_environment"})";
+        auto document = load();
+        std::string const before = document.Text();
+        document.UseAlgorithm(&entry);
+        document.Save(file);
+        document = load();
+        Check(!document.Dirty() && !Contains(document.Text(), "random"), std::string(entry.name) + " does not read what PPO alone uses");
+        // Another save, the project closed in between, does not lose it.
+        document.SetProbeEvery(10);
+        document.Save(file);
+        document = load();
+        document.SetProbeEvery(0);
+        document.UseAlgorithm(nullptr);
+        Check(document.Text() == before, std::string("PPO finds its generators after ") + entry.name + ": " + document.Text());
+    }
+
+    // One generator for all again: what waited must not come back.
+    auto document = load();
+    document.UseAlgorithm(nullptr);
+    document.SetRandomPerEnvironment(false);
+    document = throughSac(document);
+    Check(!document.RandomPerEnvironment(), "a key taken away stays away");
+    document.SetRandomPerEnvironment(true);
+    document.Save(file);
+    std::ofstream(waiting) << "{ damaged";
+    std::string refusal;
+    try { (void)throughSac(document); }
+    catch (std::exception const& error) { refusal = error.what(); }
+    Check(Contains(refusal, "training.ppo.json") && Contains(refusal, "Correct the file or delete it") && load().RandomPerEnvironment(),
+        "a damaged file is named, never replaced: " + refusal);
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 int main()
@@ -476,6 +559,7 @@ int main()
         SharesTheRolloutBetweenEnvironments();
         EditsDqn();
         KeepsTheSettingsOfBeforeACopy();
+        KeepsTheGeneratorsOfPpo();
     }
     catch (std::exception const& error)
     {

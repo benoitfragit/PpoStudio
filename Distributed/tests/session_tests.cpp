@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/session_tests.cpp
+ * @file
  * @brief A main program and the workers, with real programs, and no network: LocalComputers, then a conversation by hand.
  */
 #include "check.hpp"
@@ -116,10 +116,7 @@ void ProgramsOfAComputer()
     CheckRefused<ComputerLost>([&] { lost->Receive(20s); }, "unplugged", "a computer that is lost");
 #if !defined(_WIN32)
     // Killed at once, it is reaped a moment later (ChildProcess): under ThreadSanitizer, not always before this line.
-    auto const dead = [process] { return ::kill(process, 0) != 0 && errno == ESRCH; };
-    for (auto const end = std::chrono::steady_clock::now() + 20s; !dead() && std::chrono::steady_clock::now() < end;)
-        std::this_thread::sleep_for(10ms);
-    Check(dead(), "its program is dead");
+    Check(Await([&] { return ::kill(process, 0) != 0 && errno == ESRCH; }), "its program is dead");
 #else
     static_cast<void>(process);
 #endif
@@ -184,16 +181,25 @@ std::pair<std::string, int> Offer(Conversation& worker, std::string const& name,
     project.manifest.files = {file};
     worker.channel->Send(protocol::Encode(project));
     int questions = 0;
+    // The question comes after the message that announces it, or never: a refusal that is remembered comes instead.
+    std::optional<worker::Decision> unsaid;
+    auto const end = std::chrono::steady_clock::now() + 20s;
     for (;;)
     {
-        auto const message = worker.channel->Receive(20s);
+        auto const question = worker.desk.Now().question;
+        if (unsaid && question)
+        {
+            worker.desk.Answer(question->number, *unsaid);
+            unsaid.reset();
+        }
+        auto const message = worker.channel->Receive(unsaid ? 2ms : 20s);
+        if (!message && unsaid && std::chrono::steady_clock::now() < end) continue;
         if (!message) return {"nothing", questions};
         switch (protocol::KindOf(*message))
         {
         case protocol::MessageKind::Asking:
             ++questions;
-            if (!Await([&] { return worker.desk.Now().question.has_value(); }, 300ms)) break;
-            if (decision) worker.desk.Answer(worker.desk.Now().question->number, *decision);
+            unsaid = decision;
             break;
         case protocol::MessageKind::Missing:
             worker.channel->Send(protocol::Encode(protocol::FilePart{0, 0, reinterpret_cast<std::uint8_t const*>(code.data()), code.size()}));

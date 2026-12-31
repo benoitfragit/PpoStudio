@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/worker/window.hpp
+ * @file
  * @brief The window of ppokit-worker on Windows. What it says is in view.hpp.
  */
 #pragma once

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/algorithms/imitation_algorithm.hpp
+ * @file
  * @brief Supervised learning of what a teacher does (behavioural cloning), for one agent.
  * @details D. Pomerleau, "Efficient Training of Artificial Neural Networks for Autonomous Navigation", Neural
  * Computation 3 (1991). The policy learns from the demonstrations of the project

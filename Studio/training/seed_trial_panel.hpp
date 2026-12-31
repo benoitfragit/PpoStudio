@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/seed_trial_panel.hpp
+ * @file
  * @brief "Try one change on several seeds", a section of the Training page: one setting,
  *        another value for it, a button that trains both on the same seeds, and the verdict.
  * @details The section reads the files of the last trial (ppokit/editor/seed_trial.hpp) and
@@ -70,6 +70,7 @@ public:
     {
         ImVec2 open;
         ImVec2 start;
+        ImVec2 cancel;
         ImVec2 use;
         ImVec2 confirm;
     };
@@ -91,6 +92,8 @@ private:
     /** @brief Whether the fields are shown, and whether a value to try was chosen for the setting. */
     bool open_ = false;
     bool chosen_ = false;
+    /** @brief Frames left to bring the form just opened into view. */
+    int reveal_ = 0;
     Hotspots hotspots_;
 };
 

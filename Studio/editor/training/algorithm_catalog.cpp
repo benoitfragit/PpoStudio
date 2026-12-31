@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/editor/algorithm_catalog.cpp
+ * @file
  * @brief The algorithms offered beside PPO: DQN, SAC and imitation.
  */
 #include "ppokit/editor/algorithm_catalog.hpp"
@@ -9,10 +9,9 @@
 #include "ppokit/core/dqn_settings.hpp"
 #include "ppokit/core/imitation_settings.hpp"
 #include "ppokit/core/sac_settings.hpp"
+#include "ppokit/editor/number_text.hpp"
 
 #include <cmath>
-#include <iomanip>
-#include <sstream>
 #include <string_view>
 
 namespace ppokit::editor {
@@ -21,13 +20,6 @@ namespace {
 using core::DqnParameter;
 using core::ImitationParameter;
 using core::SacParameter;
-
-std::string Shown(double value)
-{
-    std::ostringstream text;
-    text << std::setprecision(10) << value;
-    return text.str();
-}
 
 constexpr std::size_t At(DqnParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
 constexpr std::size_t At(ImitationParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
@@ -41,7 +33,7 @@ std::string CheckDqn(std::vector<double> const& values)
     if (!unequal.empty()) return unequal;
     if (memory < steps)
     {
-        return "The replay memory (" + Shown(memory) + " steps) is smaller than the steps of an update (" + Shown(steps)
+        return "The replay memory (" + NumberAsTyped(memory) + " steps) is smaller than the steps of an update (" + NumberAsTyped(steps)
             + "): the first ones are forgotten before they teach anything.";
     }
     return {};
@@ -57,17 +49,17 @@ std::string CheckSac(std::vector<double> const& values)
     if (!unequal.empty()) return unequal;
     if (memory < steps)
     {
-        return "The replay memory (" + Shown(memory) + " steps) is smaller than the steps of an update (" + Shown(steps)
+        return "The replay memory (" + NumberAsTyped(memory) + " steps) is smaller than the steps of an update (" + NumberAsTyped(steps)
             + "): the first ones are forgotten before they teach anything.";
     }
     if (minibatch > memory)
     {
-        return "The replay memory (" + Shown(memory) + " steps) never holds a minibatch (" + Shown(minibatch)
+        return "The replay memory (" + NumberAsTyped(memory) + " steps) never holds a minibatch (" + NumberAsTyped(minibatch)
             + "): the training would never learn. Raise the first or lower the second.";
     }
     if (random > memory)
     {
-        return "The random steps at the start (" + Shown(random) + ") are more than the replay memory holds (" + Shown(memory)
+        return "The random steps at the start (" + NumberAsTyped(random) + ") are more than the replay memory holds (" + NumberAsTyped(memory)
             + "): most are forgotten before they teach anything.";
     }
     return {};
@@ -78,7 +70,7 @@ std::string SingleAgentOffPolicy(schema::TaskSchema const& task, char const* nam
 {
     if (task.maximumAgents > 1)
     {
-        return std::string(name) + " learns one agent; this task has " + Shown(static_cast<double>(task.maximumAgents)) + ".";
+        return std::string(name) + " learns one agent; this task has " + NumberAsTyped(static_cast<double>(task.maximumAgents)) + ".";
     }
     for (schema::ObservationGroup const& group : task.observation.groups)
     {
@@ -112,7 +104,7 @@ std::string CheckImitation(std::vector<double> const& values)
 std::string RefuseImitation(schema::TaskSchema const& task)
 {
     return task.maximumAgents > 1
-        ? "Imitation learns one agent; this task has " + Shown(static_cast<double>(task.maximumAgents)) + "."
+        ? "Imitation learns one agent; this task has " + NumberAsTyped(static_cast<double>(task.maximumAgents)) + "."
         : std::string();
 }
 
@@ -142,9 +134,9 @@ std::string UnequalShare(double rolloutSteps, double environments)
     double const remainder = std::fmod(rolloutSteps, environments);
     if (remainder == 0.0) return {};
     double const below = rolloutSteps - remainder;
-    std::string const proposal = below > 0.0 ? Shown(below) + " or " + Shown(below + environments)
-                                             : Shown(below + environments);
-    return Shown(environments) + " environments cannot share " + Shown(rolloutSteps)
+    std::string const proposal = below > 0.0 ? NumberAsTyped(below) + " or " + NumberAsTyped(below + environments)
+                                             : NumberAsTyped(below + environments);
+    return NumberAsTyped(environments) + " environments cannot share " + NumberAsTyped(rolloutSteps)
         + " rollout steps equally: the training will not start. Use rollout_steps " + proposal
         + ", or a number of environments that divides the rollout.";
 }

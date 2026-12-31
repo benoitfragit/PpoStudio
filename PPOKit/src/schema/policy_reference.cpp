@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-/** @file policy_reference.cpp
+/** @file
  * @brief Validate reference metadata before presenting or opening a deployed policy.
  */
 #include "ppokit/schema/policy_reference.hpp"

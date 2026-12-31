@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/view_tests.cpp
+ * @file
  * @brief A Visualiseur end to end, without a window: its observer sends frames in UDP, the
  *        viewer session receives them and its view draws them through a recording PpokitDraw.
  *        Also the frame format itself, and damaged frames.
@@ -9,6 +9,7 @@
 #include "ppokit/component/library.hpp"
 #include "ppokit/view/frames.hpp"
 #include "ppokit/view/replay.hpp"
+#include "ppokit/view/sdk.hpp"
 #include "ppokit/view/view_library.hpp"
 
 #include <chrono>
@@ -76,6 +77,7 @@ void Frames()
     float const rewards[4] = {0.5F, -1.F, 0.25F, 2.F};
     float const* const values[2] = {pose, rewards};
     std::size_t const size = writer.Write(9, 2, values);
+    Check(size == view::FrameWriter::SizeOf({{"pose", 3}, {"rewards", 2}}, 2), "the size of a frame is known before it is written");
     std::optional<view::Frame> const frame = view::ReadFrame(writer.Data(), size);
     Check(frame && frame->sequence == 9 && frame->agents == 2 && frame->ports.size() == 2, "a frame reads back");
     Check(frame && frame->Value("pose", 1, 2) == 6.F && frame->Value("rewards", 0, 1) == -1.F,
@@ -300,6 +302,21 @@ void EndToEnd()
     Check(message.find("has no view 'radar' (views: dots)") != std::string::npos, "an unknown view is named");
 }
 
+/** @brief A view whose constructor throws something that is not a std::exception. */
+struct ThrowsANumber final
+{
+    explicit ThrowsANumber(std::string const&) { throw 7; }
+};
+
+/** @brief Whatever a view throws when it opens is a refusal with a reason, not the end of the viewer. */
+void ViewThatCannotOpen()
+{
+    char reason[64] = "";
+    Check(view::detail::CreateView<ThrowsANumber>("{}", reason, sizeof(reason)) == nullptr
+            && std::string(reason) == "unknown exception",
+        std::string("a view that throws a number is refused with a reason: ") + reason);
+}
+
 } // namespace
 
 int main()
@@ -311,6 +328,7 @@ int main()
         ReplayFile();
         ReplayPlayback();
         EndToEnd();
+        ViewThatCannotOpen();
     }
     catch (std::exception const& error)
     {

@@ -281,7 +281,7 @@ private:
         std::size_t const given = Lose(index + 1);
         if (!problem.empty())
         {
-            lines_.push_back(helper.computer + " plays no more of this evaluation: " + problem
+            lines_.push_back(helper.computer + " plays no more of this evaluation: " + ReasonOf(helper.computer, problem)
                 + (given == 0 ? "" : " Its " + std::to_string(given) + (given == 1 ? " seed is" : " seeds are") + " played by the others."));
             toSay_.store(true);
         }
@@ -384,11 +384,11 @@ std::vector<CampaignProgram> StartPrograms(ComputersSession& session, distribute
         }
         catch (distributed::ComputerRefused const& refused)
         {
-            listener.Say(helper.Name() + " does not help. " + refused.what());
+            listener.Say(helper.Name() + " does not help: " + ReasonOf(helper.Name(), refused.what()));
         }
         catch (distributed::ComputerLost const& lost)
         {
-            listener.Say(helper.Name() + " does not help. " + lost.what());
+            listener.Say(helper.Name() + " does not help: " + ReasonOf(helper.Name(), lost.what()));
         }
     }
     return programs;
@@ -402,12 +402,12 @@ CampaignResult SharedCampaigns::Play(Campaign const& campaign, CampaignFiles con
     std::size_t threads, PlayControl& control)
 {
     elsewhere_ = 0;
-    if (programs_.empty()) return PlayCampaign(campaign, players, threads, control);
     if (std::string const alone = WhyOneThread(campaign, players); !alone.empty())
     {
         if (say_) say_("This computer alone plays the suite '" + campaign.suite.name + "': " + alone + ".");
         return PlayCampaign(campaign, players, threads, control);
     }
+    if (programs_.empty()) return PlayCampaign(campaign, players, threads, control);
     CampaignOrder order;
     order.number = ++campaigns_;
     order.suite = eval::SuiteToJson(campaign.suite);
@@ -426,9 +426,20 @@ CampaignResult SharedCampaigns::Play(Campaign const& campaign, CampaignFiles con
     return AssembleCampaign(campaign, std::move(played));
 }
 
-EvaluationComputers::EvaluationComputers(std::filesystem::path const& project, distributed::ProgressListener const& listener)
-    : session_(project, listener), campaigns_(StartPrograms(session_, listener), listener.say)
+EvaluationComputers::EvaluationComputers(std::filesystem::path project, distributed::ProgressListener listener)
+    : project_(std::move(project)), listener_(std::move(listener)), campaigns_({}, listener_.say)
 {
+}
+
+CampaignResult EvaluationComputers::Play(Campaign const& campaign, CampaignFiles const& files, CampaignPlayers const& players,
+    std::size_t threads, PlayControl& control)
+{
+    if (!session_ && WhyOneThread(campaign, players).empty())
+    {
+        session_ = std::make_unique<ComputersSession>(project_, listener_);
+        campaigns_ = SharedCampaigns(StartPrograms(*session_, listener_), listener_.say);
+    }
+    return campaigns_.Play(campaign, files, players, threads, control);
 }
 
 } // namespace ppokit::tools

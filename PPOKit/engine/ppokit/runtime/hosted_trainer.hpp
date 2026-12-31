@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/hosted_trainer.hpp
+ * @file
  * @brief Hosted MAPPO: the client's simulation drives the loop and calls PPOKit each step.
  * @details In the Owned mode PPOKit calls the task (Reset, Step). Here the client keeps its
  * own loop (an ECS, a renderer, synchronized agents) and calls the trainer:
@@ -26,7 +26,7 @@
  * std::size_t ObservationSize() const, CriticSize() const, ActionSize() const;
  * float LogStd(std::size_t component) const;                      // of each Gaussian component
  * void ActorMeans(float const* const* observations, std::size_t rows, float* outputs);
- * void CriticValues(float const* const* inputs, std::size_t rows, float* values);
+ * void CriticValues(float const* const* inputs, std::size_t rows, float* values); // a value depends on its row alone
  * // Training: forward rows (null rows are padding), then backward and one optimizer step.
  * void ActorForward(float const* const* observations, std::size_t rows, float* outputs);
  * void ActorBackwardAndStep(float const* outputGradients, float const* logStdGradients);
@@ -83,12 +83,14 @@
 #include "ppokit/heads/action_distribution.hpp"
 #include "ppokit/runtime/team_rollout.hpp"
 #include "ppokit/runtime/team_diagnostics.hpp"
+#include "ppokit/runtime/team_ppo_settings.hpp"
 #include "ppokit/runtime/ppo_update_engine.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -183,67 +185,6 @@ enum class AgentPresence : std::uint8_t
     Active,
 };
 
-/** @brief PPO hyper-parameters of a hosted MAPPO update, in the scalar of the rollout. */
-struct TeamPpoSettings final
-{
-    /** @brief Discount factor: weight of future rewards. */
-    float gamma = 0.99F;
-    /** @brief GAE bias/variance trade-off. */
-    float lambda = 0.95F;
-    /** @brief PPO clipping range epsilon. */
-    float clip = 0.2F;
-    /** @brief Weight of the entropy bonus of the action distribution. */
-    float entropyCoefficient = 0.F;
-    /** @brief Sampled KL target; zero disables the actor-step guard. */
-    float targetKl = 0.F;
-    /** @brief Entropy coefficient schedule (core/ppo_schedules.hpp); Constant by default. */
-    core::EntropySchedule entropySchedule = core::EntropySchedule::Constant;
-    float finalEntropyCoefficient = 0.F;
-    std::size_t entropyScheduleUpdates = 1000;
-    /** @brief Scale of the critic's targets (core/value_normalizer.hpp); None by default. */
-    core::ValueNormalization valueNormalization = core::ValueNormalization::None;
-    /** @brief Half-width of the value clipping, in the critic's scale; 0 turns it off. */
-    float valueClip = 0.F;
-    /** @brief Passes over each rollout. */
-    std::size_t epochs = 4;
-    /** @brief Rows per minibatch (the models' batch size). */
-    std::size_t minibatch = 64;
-};
-
-/** @brief Diagnostics of one hosted update; means over the optimized samples. */
-struct TeamUpdateStatistics final
-{
-    std::uint64_t update = 0;
-    float policyLoss = 0.F;
-    float valueLoss = 0.F;
-    float entropy = 0.F;
-    float approximateKl = 0.F;
-    float clipFraction = 0.F;
-    /** @brief Critic quality before the update (1 is perfect). */
-    float explainedVariance = 0.F;
-    /** @brief Mean |advantage| of the available rows, before normalization. */
-    float advantageAbsMean = 0.F;
-    /** @brief Sums of |gradient| sent to the networks (scale of the updates). */
-    float actorDerivativeL1 = 0.F;
-    float criticDerivativeL1 = 0.F;
-    float logStdGradientL1 = 0.F;
-    /** @brief Mean standard deviation of the Gaussian actions after the update. */
-    float actionStdMean = 0.F;
-    std::size_t learnableRows = 0;
-    std::size_t criticRows = 0;
-    /** @brief Minibatches whose actor step was skipped by the KL guard. */
-    std::size_t actorKlSkips = 0;
-    /** @brief Entropy coefficient the update used (the schedule's). */
-    float entropyCoefficient = 0.F;
-    /** @brief Fraction of the critic rows whose value clipping held them (0 without value clipping). */
-    float valueClipFraction = 0.F;
-    /** @brief Mean and deviation of the value targets after the update (0 and 1 without value normalization). */
-    float valueMean = 0.F;
-    float valueDeviation = 1.F;
-    /** @brief Policy shift caused by publishing new observation statistics (0 without running normalization). */
-    float normalizationKl = 0.F;
-};
-
 /**
  * @brief Optional notifications of the phases of an update (progress logs, timings).
  * @details Called synchronously from Observe; an empty function is skipped.
@@ -322,7 +263,6 @@ public:
     std::size_t Agents() const noexcept { return rollout_.Agents(); }
     std::size_t TeamSteps() const noexcept { return rollout_.TeamSteps(); }
     std::size_t CollectedTeamSteps() const noexcept { return rollout_.Collected(); }
-    bool HasPendingAction() const noexcept { return pending_; }
     /** @brief True between updates: no team step collected, none pending (safe to save or evaluate). */
     bool AtUpdateBoundary() const noexcept { return !pending_ && rollout_.Collected() == 0; }
     /**
@@ -605,9 +545,6 @@ public:
 
     /** @brief The distribution of the actions, to check one that was drawn elsewhere (CanGive). */
     heads::ActionDistribution<float> const& Distribution() const noexcept { return distribution_; }
-
-    /** @brief Forgets an action without feedback (the simulation was reset mid-step). */
-    void AbortPendingStep() noexcept { pending_ = false; }
 
     /** @brief Rows of the rollout, for a client's diagnostics or tests. */
     Rollout const& RolloutRows() const noexcept { return rollout_; }
@@ -1017,33 +954,60 @@ private:
         StepActor(batchLearnable);
     }
 
-    /** @brief V(critic) and V(nextCritic) of every member row, with this update's critic. */
+    /**
+     * @brief V(critic) and V(nextCritic) of every member row, with this update's critic.
+     * @details What follows a step is most often the next step of the same agent, the same critic input bit for bit:
+     * its value is then already known. An episode that ends, a rollout that ends or a member that leaves has its own.
+     */
     void EvaluateBaselines()
     {
         updateEngine_.ResetOrder(rollout_.MemberCount());
         for (std::size_t offset = 0; offset < updateEngine_.Size(); offset += settings_.minibatch)
         {
             SelectBatch(offset);
-            for (bool const next : {false, true})
+            EvaluateBatch(false);
+        }
+        std::size_t rows = 0;
+        for (std::size_t member = 0; member < rollout_.MemberCount(); ++member)
+        {
+            std::size_t const index = rollout_.Member(member);
+            auto& transition = rollout_[index];
+            std::size_t const following = index + Agents();
+            if (following < rollout_.Size() && rollout_[following].member
+                && std::memcmp(transition.nextCritic.data(), rollout_[following].critic.data(),
+                       transition.nextCritic.size() * sizeof(float)) == 0)
             {
-                for (std::size_t row = 0; row < settings_.minibatch; ++row)
-                {
-                    auto const* const transition = batchRows_[row];
-                    batchCritics_[row] = transition == nullptr
-                        ? nullptr
-                        : (next ? transition->nextCritic.data() : transition->critic.data());
-                }
-                models_.CriticValues(batchCritics_.data(), settings_.minibatch, batchValues_.data());
-                for (std::size_t row = 0; row < settings_.minibatch; ++row)
-                {
-                    auto* const transition = batchRows_[row];
-                    if (transition != nullptr)
-                    {
-                        // The GAE and the bootstrap read values in the environment's scale.
-                        (next ? transition->nextValue : transition->value) =
-                            static_cast<float>(valueNormalizer_.Denormalize(batchValues_[row]));
-                    }
-                }
+                transition.nextValue = rollout_[following].value;
+                continue;
+            }
+            batchRows_[rows] = &transition;
+            batchCritics_[rows] = transition.nextCritic.data();
+            if (++rows == settings_.minibatch)
+            {
+                EvaluateBatch(true);
+                rows = 0;
+            }
+        }
+        if (rows != 0)
+        {
+            std::fill(batchRows_.begin() + static_cast<std::ptrdiff_t>(rows), batchRows_.end(), nullptr);
+            std::fill(batchCritics_.begin() + static_cast<std::ptrdiff_t>(rows), batchCritics_.end(), nullptr);
+            EvaluateBatch(true);
+        }
+    }
+
+    /** @brief Values of the critic inputs in batchCritics_, for the rows in batchRows_: `next` or their own. */
+    void EvaluateBatch(bool next)
+    {
+        models_.CriticValues(batchCritics_.data(), settings_.minibatch, batchValues_.data());
+        for (std::size_t row = 0; row < settings_.minibatch; ++row)
+        {
+            auto* const transition = batchRows_[row];
+            if (transition != nullptr)
+            {
+                // The GAE and the bootstrap read values in the environment's scale.
+                (next ? transition->nextValue : transition->value) =
+                    static_cast<float>(valueNormalizer_.Denormalize(batchValues_[row]));
             }
         }
     }

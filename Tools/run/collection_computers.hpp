@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/collection_computers.hpp
+ * @file
  * @brief `train --computers`: the environments of a training shared with other computers.
  * @details RemotePlayer plays a span through `ppokit-run serve-collection` on one computer. TrainingComputers finds the computers,
  * measures them, shares the environments, and says who does what: to the user, and to Studio (checkpoints/computers.json).
@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <limits>
 #include <memory>
@@ -39,10 +40,11 @@ public:
     /**
      * @param threads Of that computer: they give the spans it plays apart (SpansOf).
      * @param opponents Folder of the frozen policies on this computer: those the other one lacks are sent before a rollout.
-     * @param silence Without a word for so long, it is lost.
+     * @param silence Without a word for so long, it is lost (ProgramSilence).
+     * @param stopping Whether the user asked to stop: what is loaded or measured there is then not waited for.
      */
     RemotePlayer(RunSetup const& setup, std::shared_ptr<distributed::RemoteProgram> program, std::size_t threads,
-        std::filesystem::path opponents, std::chrono::milliseconds silence);
+        std::filesystem::path opponents, std::chrono::milliseconds silence, std::function<bool()> stopping = {});
 
     CollectionState Prepare(CollectionStart const& start) override;
     CollectionState State() const override { return state_; }
@@ -72,6 +74,7 @@ private:
     std::size_t threads_;
     std::filesystem::path opponents_;
     std::chrono::milliseconds silence_;
+    std::function<bool()> stopping_;
     std::uint64_t number_ = 0;
     std::vector<EnvironmentSpan> spans_;
     CollectionState state_;
@@ -146,8 +149,8 @@ private:
     std::vector<std::unique_ptr<Known>> helpers_;
     /** @brief Names and identities of those that went away. */
     std::vector<distributed::ComputerDescription> lost_;
-    /** @brief Those whose work was no good stay out, until they connect again. */
-    std::vector<std::shared_ptr<distributed::Computer>> excluded_;
+    /** @brief Those whose work was no good stay out, until they connect again: a connection that ended is not kept. */
+    std::vector<std::weak_ptr<distributed::Computer>> excluded_;
     /** @brief Seconds this computer takes for one environment and one rollout, on one thread. */
     double hereSeconds_ = 0.0;
     std::size_t limit_;

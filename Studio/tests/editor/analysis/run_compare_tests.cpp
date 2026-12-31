@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <utility>
 
 using namespace ppokit;
 
@@ -94,6 +95,34 @@ int main()
     longer.weightChanges = {{8, {1}, {2}}, {2, {2}, {1}}};
     result = editor::CompareRuns(longer, b, {}, {}, "");
     check(result.messages.front().find("invalid") != std::string::npos, "disordered weight history");
+    // DQN has neither entropy nor KL, SAC has no KL: what an algorithm does not write is no gap.
+    auto trainedBy = [&a](runtime::NamedValues const& statistics) {
+        auto log = a;
+        for (auto& row : log.updates) row.ppo = statistics;
+        return log;
+    };
+    auto const dqn = trainedBy(runtime::DqnMetrics({}));
+    auto const sac = trainedBy(runtime::SacMetrics({}));
+    std::pair<runtime::RunLog, std::size_t> const others[] = {{dqn, 3}, {sac, 4}};
+    for (auto const& [log, curves] : others)
+    {
+        result = editor::CompareRuns(log, log, {}, {}, "");
+        check(result.messages.front().find("choose a suite") != std::string::npos, "two runs of another algorithm");
+        check(result.curves.size() == curves, "no curve of what neither run has");
+        options.comparison = &result;
+        check(editor::RunReportHtml(log, options).find("No data.") == std::string::npos, "no empty chart in the page");
+        for (auto const& [x, y] : {std::pair{log, a}, std::pair{a, log}})
+            check(editor::CompareRuns(x, y, {}, {}, "").messages.front() == "Not comparable: different algorithms.",
+                "two algorithms are not compared");
+    }
+    check(editor::CompareRuns(sac, dqn, {}, {}, "").messages.front() == "Not comparable: different algorithms.",
+        "neither are two others");
+    b = dqn;
+    b.updates.back().ppo.clear();
+    check(editor::CompareRuns(dqn, b, {}, {}, "").messages.front() == "Not comparable: B: missing training sample.",
+        "a sample that is missing");
+
+    b = a;
     b.updates.resize(4);
     rejects(b, "too few updates");
     b.updates.clear();

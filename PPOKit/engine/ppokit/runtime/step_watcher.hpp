@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/runtime/step_watcher.hpp
+ * @file
  * @brief Called after every environment step of a collection: live control, observers.
  */
 #pragma once

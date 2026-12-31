@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/scheduling_tests.cpp
+ * @file
  * @brief Work given to computers that break at random: everything is done exactly once, in order. Then environments
  *        shared between unequal computers, against every other sharing.
  */

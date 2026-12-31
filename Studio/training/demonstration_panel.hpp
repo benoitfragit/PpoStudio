@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/demonstration_panel.hpp
+ * @file
  * @brief The section "Demonstrations" of the Training page: what the agent copies, and the button that records a teacher.
  * @details Shown while the learning algorithm is imitation. It starts nothing itself: its owner takes the request
  * (TakeRequest) and runs `ppokit-run demonstrate`.
@@ -9,8 +9,6 @@
 #pragma once
 
 #include "ppokit/editor/imitation_progress.hpp"
-
-#include <imgui.h>
 
 #include <cstddef>
 #include <optional>
@@ -44,14 +42,11 @@ public:
     bool TakeImprove() { return std::exchange(improve_, false); }
     /** @brief Episodes written in the field. */
     std::size_t Episodes() const noexcept { return static_cast<std::size_t>(episodes_); }
-    /** @brief Middle of the button drawn last, in screen coordinates. */
-    ImVec2 ButtonCenter() const noexcept { return button_; }
 
 private:
     int episodes_ = DefaultEpisodes;
     bool asked_ = false;
     bool improve_ = false;
-    ImVec2 button_{0.F, 0.F};
 };
 
 /** @brief "100 episodes, 13200 decisions. 80 to learn from, 20 kept aside to check the copy." */

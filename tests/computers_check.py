@@ -4,7 +4,8 @@
 
 computers_check.py PPOKIT_RUN PPOKIT_WORKER [PONG]
 
-With PONG, a project made from it. Without it, the example of the installation that holds these programs.
+With PONG, a project made from it, whose suite no other computer can play. Without it, the example of the
+installation that holds these programs: its suite is shared.
 """
 from pathlib import Path
 import json
@@ -35,8 +36,10 @@ def main():
             training = json.loads((game / "training.json").read_text())
             training["ppo"].update(environments=4, rollout_steps=8192, epochs=1)
             (game / "training.json").write_text(json.dumps(training))
+            for suite in (game / "eval").glob("*.json"):
+                suite.write_text(json.dumps(dict(json.loads(suite.read_text()), environment_scope="campaign")))
             project = ["--project", game]
-        with LoopbackComputers(RUN, WORKER, root / "computers", names=("PC-Salon",), added=False, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
+        with LoopbackComputers("computers_check", RUN, WORKER, root / "computers", names=("PC-Salon",), added=False, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
             code = others.code("PC-Salon")
             command = [RUN, "computers", "check", *project, "--report", report, "--seconds", "1"]
             process = subprocess.Popen(command, env=others.environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -59,6 +62,7 @@ def main():
                      "A computer that comes back: "):
             check(any(part in line for line in verdicts), f"{part} is no success:\n{output}")
         check("PROBLEM" not in text and "NOT TRIED" not in text, text)
+        check(("This computer alone plays the suite" in text) == bool(PONG), "who plays the suite:\n" + text)
         for secret in (code, code.replace("-", ""), "127.0.0.1", str(root)):
             check(secret not in text, f"the report holds {secret}")
 

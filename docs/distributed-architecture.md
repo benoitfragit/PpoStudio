@@ -71,7 +71,7 @@ the user says so. Its data may change without a question, so it names no library
 `PPOKIT_LIBRARIES_INSIDE` for that, and the new programs of a project take their place there once its user allows them. What an allowed
 project does there, it does with the rights of that user: nothing confines it.
 
-The folders beside the project are those `project.json` declares, such as `"companions": ["../CloudbreakPilot"]`. Without that key, they
+The folders beside the project are those `project.json` declares, such as `"companions": ["../HarborPilot"]`. Without that key, they
 are those its JSON files name with `../`, and the command says which ones it took. `sweep`, `tune`, `bench` and `check` copy a project the
 same way. A path that leads further, such as `../../Shared`, is refused with the name of the file that holds it.
 
@@ -81,7 +81,7 @@ same way. A path that leads further, such as `../../Shared`, is refused with the
 suite, the policy (its bytes and their SHA-256), the opponent, the training state, the stage and the weights, then seeds. A thread
 of this computer takes the next one when it is free. Another computer always holds a little more than its threads play: as many seeds as it finishes
 between two of its answers, which come every 50 ms at most, so that neither a slow network nor long episodes leave a thread waiting. Once no seed is left,
-a free thread plays one that a slower computer has not finished: the first result counts, and only one. Its doubles travel as their bits. The report is therefore that of one computer, byte for byte. A suite that one thread must play alone is
+a free thread plays one that a slower computer has not finished: the first result counts, and only one. Its doubles travel as their bits. The report is therefore that of one computer, byte for byte, between processors of the same kind. A suite that one thread must play alone is
 played here, and the command says why.
 
 **Trials.** A trial of `sweep` or `tune` stays on one computer, which holds the base snapshot. It receives what the trial tries and, for the next
@@ -90,7 +90,8 @@ at once, when every SHA-256 is right. The files are those of a local trial, but 
 computer carries out as many trials at once as the threads it lends hold; the ranking is made here and does not know who did what.
 
 **When something fails.** The work of a computer that goes away is given to the others. So are the seeds of one that says it cannot play them, and it
-gets no more of this evaluation. A trial that a computer could not carry out is done by this one, and the other gets no more trials after two such
+gets no more of this evaluation. `serve-trial` says every second that it runs: after 60 seconds without a word, though its computer answers, its trials
+are given to the others too. A trial that a computer could not carry out is done by this one, and the other gets no more trials after two such
 failures in a row. If the game or the settings are to blame, this computer thus ends up with the work and gives its usual message.
 
 ## Training one model
@@ -117,8 +118,9 @@ steps, 3 agents present of 6 and 480 observed values, a segment of everything ta
 The key is for PPO and MAPPO; the other algorithms refuse it. The generators come from the seed, the environment and the update they
 are made at, and are saved with the training. It can be given to a project already trained: its generators are then new.
 
-"The same bits" holds between processes that run the same build. Another build (32 against 64 bits, another compiler or standard
-library) rounds differently: the learner accepts its segments and learns from them, but the weights are not those of one computer.
+"The same bits" holds between processes that run the same build on processors of the same kind. Another build (32 against 64 bits, another
+compiler or standard library) rounds differently, and so does the C library where the processor has no FMA nor AVX2: the learner accepts such
+segments and learns from them, but the weights are not those of one computer.
 
 What the key changes, on one computer as on several, so that both give the same bits:
 

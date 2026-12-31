@@ -1,16 +1,20 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/view_layout_tests.cpp
+ * @file
  * @brief The parts shared by the views, run headless: a header whose actions answer a click,
  *        a status line in plain words, settings that say "default" or offer Reset, the link
  *        to the advanced settings, and a sentence with blanks that wraps in a narrow column.
  */
+#include "studio_icons.hpp"
+#include "studio_theme.hpp"
 #include "view_layout.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <imnodes.h>
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <optional>
@@ -61,6 +65,27 @@ std::string Frame(std::function<void()> const& content, float width = 1000.F)
     ImGui::End();
     ImGui::Render();
     return text;
+}
+
+/** @brief Vertices of `color` drawn by a frame of `content`. */
+int Painted(std::function<void()> const& content, ImVec4 color)
+{
+    Frame(content);
+    ImU32 const wanted = ImGui::ColorConvertFloat4ToU32(color);
+    int count = 0;
+    for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+        for (ImDrawVert const& vertex : list->VtxBuffer) count += vertex.col == wanted ? 1 : 0;
+    return count;
+}
+
+/** @brief A main button that cannot be pressed has no fill: its outline still says that it is a button. */
+void DimmedButtonsHaveAnOutline()
+{
+    auto const button = [](bool enabled, bool primary) {
+        return Painted([=] { studio::IconLabelButton("Train", studio::StudioIcon::Train, "", enabled, primary); }, studio::FrameOutline);
+    };
+    Check(button(false, true) > 0 && button(false, true) == button(false, false), "a dimmed main button is outlined as another button");
+    Check(button(true, true) == 0, "one that can be pressed is a plain block");
 }
 
 /** @brief The text of the frame drawn with the pointer at `point`: its tooltip included. */
@@ -398,29 +423,80 @@ bool DrawnWithin(ImDrawList const& drawList, int first, float left, float right)
 void BarsStayInsideTheirWidth()
 {
     bool thin = false;
-    bool range = false;
-    bool single = false;
-    float widths[3] = {};
+    float width = 0.F;
     Frame([&]() {
         ImDrawList const& drawList = *ImGui::GetWindowDrawList();
         float const left = ImGui::GetCursorScreenPos().x;
-        int first = drawList.VtxBuffer.Size;
+        int const first = drawList.VtxBuffer.Size;
         studio::ThinBar(1.7F, 120.F);
-        widths[0] = ImGui::GetItemRectSize().x;
+        width = ImGui::GetItemRectSize().x;
         thin = DrawnWithin(drawList, first, left, left + 120.F);
-        first = drawList.VtxBuffer.Size;
-        studio::RangeBar(0.9F, -0.2F, 80.F);
-        widths[1] = ImGui::GetItemRectSize().x;
-        range = DrawnWithin(drawList, first, left, left + 80.F);
-        first = drawList.VtxBuffer.Size;
-        studio::RangeBar(1.F, 1.F, 60.F);
-        widths[2] = ImGui::GetItemRectSize().x;
-        single = DrawnWithin(drawList, first, left, left + 60.F);
     });
-    Check(widths[0] == 120.F && widths[1] == 80.F && widths[2] == 60.F, "a bar takes the width asked");
+    Check(width == 120.F, "a bar takes the width asked");
     Check(thin, "a share above 1 fills the bar and no more");
-    Check(range, "a range given backwards or past its limits stays inside the bar");
-    Check(single, "a single value at the upper limit is a tick inside the bar");
+}
+
+/** @brief Box around what the last frame drew in `color`, whatever its opacity; inverted when it drew nothing in it. */
+ImRect Drawn(ImVec4 color)
+{
+    ImU32 const wanted = ImGui::ColorConvertFloat4ToU32(color) & ~IM_COL32_A_MASK;
+    ImRect box(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+    for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+    {
+        for (ImDrawVert const& vertex : list->VtxBuffer)
+        {
+            if ((vertex.col & ~IM_COL32_A_MASK) == wanted && (vertex.col & IM_COL32_A_MASK) != 0) box.Add(vertex.pos);
+        }
+    }
+    return box;
+}
+
+/** @brief The dot of the last tab stands between its name and the "?", and its help is written like any other. */
+void TheDotOfATabIsBesideTheHelp()
+{
+    auto const draw = []() {
+        studio::SetPageTabs({{"Task", "What the agent sees."},
+                                {"Curriculum", "The file does not read.", studio::PageMark::Problem}}, 1);
+        studio::ViewHeader("Curriculum", "Easy games first.");
+        studio::TakePageTab();
+    };
+    Frame(draw);
+    ImRect const dot = Drawn(studio::HealthColor(editor::Health::Watch));
+    Check(!dot.IsInverted(), "the tab has its dot");
+    std::string const text = Hover(draw, dot.GetCenter());
+    Check(Has(text, "The file does not read.") && !Has(text, "Easy games first."),
+        "the pointer on the dot of a tab is not on the \"?\" of the page: " + text);
+    ImGuiWindow const* const tooltip = ImGui::FindWindowByName("##Tooltip_00");
+    Check(tooltip != nullptr && tooltip->ContentSize.y == ImGui::GetFontSize(),
+        "the help of a tab has the size of the text, not of the names of the tabs");
+}
+
+/** @brief The accent says "this one works now": it never colors what cannot be clicked. */
+void TheAccentMarksWhatCanBeClicked()
+{
+    ImU32 const accent = ImGui::ColorConvertFloat4ToU32(studio::PrimaryAccent);
+    bool enabled = true;
+    auto const button = [&]() {
+        ImGui::BeginDisabled(!enabled);
+        studio::AccentButton("Save");
+        ImGui::EndDisabled();
+    };
+    auto const filled = [&]() {
+        ImVector<ImDrawVert> const& vertices = ImGui::GetDrawData()->CmdLists[0]->VtxBuffer;
+        return std::any_of(vertices.begin(), vertices.end(), [&](ImDrawVert const& vertex) { return vertex.col == accent; });
+    };
+    Frame(button);
+    Check(filled(), "the main button of a question is filled like Train");
+    enabled = false;
+    Frame(button);
+    Check(!filled(), "it is dimmed when it cannot be clicked");
+
+    auto const header = [&]() { studio::ViewHeader("Training", nullptr, {{"Save", nullptr, enabled, true}}); };
+    Frame(header);
+    Check(Drawn(studio::PrimaryAccent).IsInverted(), "Save has no accent when there is nothing to save");
+    enabled = true;
+    Frame(header);
+    Check(!Drawn(studio::PrimaryAccent).IsInverted(), "it has it when there is");
 }
 
 int Run()
@@ -447,7 +523,14 @@ int Run()
     SentenceHoldsBoxesButtonsAndLinks();
     ColumnIsBounded();
     BarsStayInsideTheirWidth();
+    TheDotOfATabIsBesideTheHelp();
+    DimmedButtonsHaveAnOutline();
+    // Last: with the colors and the outlines of the studio.
+    ImNodes::CreateContext();
+    studio::ApplyStudioTheme();
+    TheAccentMarksWhatCanBeClicked();
 
+    ImNodes::DestroyContext();
     ImGui::DestroyContext();
     return failures;
 }

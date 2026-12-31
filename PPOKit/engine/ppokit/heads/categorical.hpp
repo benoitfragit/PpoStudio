@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/heads/categorical.hpp
+ * @file
  * @brief Categorical action head: one choice among K categories, drawn from softmax(logits).
  * @details The actor outputs K logits per decision. PPO needs the log-probability of the
  * chosen category, the entropy of the decision and their derivatives with respect to the

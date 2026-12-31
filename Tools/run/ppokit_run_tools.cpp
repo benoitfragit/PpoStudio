@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/ppokit_run_tools.cpp
+ * @file
  * @brief `ppokit-run rewards` (the reward analyzer of a run journal), `ppokit-run report`
  *        (a run explained in one self-contained HTML page), `ppokit-run sweep` (several
  *        seeds, settings and weight sets trained on copies of a project, then ranked by an
@@ -20,6 +20,7 @@
 
 #include "ppokit/editor/imitation_progress.hpp"
 #include "reward_probe.hpp"
+#include "run_options.hpp"
 #include "stop_request.hpp"
 #include "trial_sharing.hpp"
 #include "trials.hpp"
@@ -47,6 +48,7 @@
 #include "ppokit/environment/python_game.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/publication.hpp"
+#include "ppokit/runtime/run_files.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/eval/best_store.hpp"
@@ -100,20 +102,19 @@ std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites)
     return ". Available: " + names;
 }
 
-void RequireNewSuiteName(std::vector<std::filesystem::path> const& files, std::vector<eval::EvaluationSuite> const& suites)
+void RequireOneRanking(schema::Project const& project, std::vector<eval::EvaluationSuite> const& suites)
 {
-    for (std::size_t former = 0; former + 1 < suites.size(); ++former)
+    std::string ranking;
+    for (eval::EvaluationSuite const& suite : suites)
     {
-        if (suites[former].name != suites.back().name) continue;
-        throw std::runtime_error(files.at(former).string() + " and " + files.at(suites.size() - 1).filename().string()
-            + " both name their suite '" + suites.back().name + "': give each its own \"suite\" name, or remove one");
+        if (suite.best.empty()) continue;
+        if (!ranking.empty())
+        {
+            throw std::runtime_error(project.Evaluations().string() + ": suites '" + ranking + "' and '"
+                + suite.name + "' both declare \"best\": a project keeps one BEST, ranked by one suite");
+        }
+        ranking = suite.name;
     }
-}
-
-std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project)
-{
-    return {project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
-        project.Journal()};
 }
 
 double Median(std::vector<double> values)
@@ -133,7 +134,7 @@ std::string Value(int argc, char** argv, int& index, std::string const& name)
 {
     if (index + 1 >= argc)
     {
-        throw ToolUsageError(name + " requires a value");
+        throw UsageError(name + " requires a value");
     }
     return argv[++index];
 }
@@ -152,30 +153,9 @@ std::size_t Count(std::string const& text, std::string const& name, bool zero)
     }
     if (used != text.size() || text.empty() || text[0] == '-' || (!zero && value == 0))
     {
-        throw ToolUsageError(name + " requires a " + (zero ? "non-negative" : "positive") + " integer: '" + text + "'");
+        throw UsageError(name + " requires a " + (zero ? "non-negative" : "positive") + " integer: '" + text + "'");
     }
     return static_cast<std::size_t>(value);
-}
-
-/** @brief The suites of eval/, in file-name order, read with the episode metrics of the task. */
-std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project, schema::TaskSchema const& task)
-{
-    std::vector<fs::path> files;
-    if (fs::is_directory(project.Evaluations()))
-    {
-        for (fs::directory_entry const& entry : fs::directory_iterator(project.Evaluations()))
-        {
-            if (entry.path().extension() == ".json") files.push_back(entry.path());
-        }
-    }
-    std::sort(files.begin(), files.end());
-    std::vector<eval::EvaluationSuite> suites;
-    for (fs::path const& file : files)
-    {
-        suites.push_back(eval::LoadEvaluationSuite(file, task.metrics));
-        RequireNewSuiteName(files, suites);
-    }
-    return suites;
 }
 
 /** @brief Refuse a project that was never trained, with what to do about it. */
@@ -208,7 +188,7 @@ void RequireSuite(schema::Project const& a, schema::Project const& b, std::strin
         std::vector<eval::EvaluationSuite> suites;
         try
         {
-            suites = ProjectSuites(*project, schema::LoadTaskSchema(project->Task()));
+            suites = runtime::ProjectSuites(*project, schema::LoadTaskSchema(project->Task()));
         }
         catch (std::exception const&)
         {
@@ -236,15 +216,15 @@ int Rewards(int argc, char** argv)
         else if (argument == "--project") project = Value(argc, argv, index, argument);
         else if (argument == "--journal") journal = Value(argc, argv, index, argument);
         else if (argument == "--last") last = Count(Value(argc, argv, index, argument), argument, false);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (project.empty() == journal.empty())
     {
-        throw ToolUsageError("rewards reads --project DIR or --journal FILE");
+        throw UsageError("rewards reads --project DIR or --journal FILE");
     }
     if (probe)
     {
-        if (project.empty() || last != 0) throw ToolUsageError("rewards --probe takes --project DIR alone");
+        if (project.empty() || last != 0) throw UsageError("rewards --probe takes --project DIR alone");
         std::string const probed = editor::RewardProbeJson(ProbeRewards(schema::LoadProject(project)));
         // A line of its own, whatever the game printed: the Studio reads it.
         std::cout << '\n' << probed << std::endl;
@@ -281,10 +261,10 @@ int Compare(int argc, char** argv)
         if (argument == "--project") projects.emplace_back(Value(argc, argv, index, argument));
         else if (argument == "--suite" && suite.empty()) suite = Value(argc, argv, index, argument);
         else if (argument == "--html" && !html) html = true;
-        else throw ToolUsageError("unexpected compare argument '" + argument + "'");
+        else throw UsageError("unexpected compare argument '" + argument + "'");
     }
     if (projects.size() != 2 || projects.front().empty() || projects.back().empty())
-        throw ToolUsageError("compare requires --project A --project B");
+        throw UsageError("compare requires --project A --project B");
     auto const a = schema::LoadProject(projects.front());
     auto const b = schema::LoadProject(projects.back());
     for (schema::Project const* const project : {&a, &b}) RequireJournal(*project, "compare");
@@ -327,11 +307,11 @@ int Report(int argc, char** argv)
         if (argument == "--project") project = Value(argc, argv, index, argument);
         else if (argument == "--journal") journal = Value(argc, argv, index, argument);
         else if (argument == "--output") output = Value(argc, argv, index, argument);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (project.empty() && journal.empty())
     {
-        throw ToolUsageError("report reads --project DIR and/or --journal FILE");
+        throw UsageError("report reads --project DIR and/or --journal FILE");
     }
     editor::RunReportOptions options;
     std::optional<schema::Project> loaded;
@@ -368,6 +348,9 @@ int Report(int argc, char** argv)
 
 // ---------------------------------------------------------------------------------------------
 // Ranking of sweep and tune
+
+/** @brief The built-in metric that is paid in the unit of the reward weights. */
+constexpr char const* MeanReturn = "mean_return";
 
 /** @brief The suite and the metric that rank the runs of a sweep or the candidates of a search. */
 struct TuneRanking final
@@ -439,7 +422,7 @@ TuneRanking ChooseRanking(eval::EvaluationSuite const& suite, std::string const&
         if (!suite.gates.empty())
             return {suite.name, suite.gates.front().metric,
                 suite.gates.front().comparison == eval::Comparison::GreaterOrEqual, suite.Episodes()};
-        return {suite.name, "mean_return", true, suite.Episodes()};
+        return {suite.name, MeanReturn, true, suite.Episodes()};
     }
     if (std::find(metrics.begin(), metrics.end(), wanted) == metrics.end())
     {
@@ -478,6 +461,9 @@ struct SweepSpec final : TrialRules
     bool higherIsBetter = true;
     /** @brief "reference": the configuration the others are compared with, seed by seed; empty for a ranking alone. */
     std::optional<SweepReference> reference;
+
+    /** @brief Whether each configuration is paid with weights of its own: the unit of the mean return changes with them. */
+    bool VariesWeights() const noexcept { return weights.size() > 1; }
 };
 
 bool IsName(std::string const& name)
@@ -732,10 +718,18 @@ void RequireOwnFolders(SweepSpec const& spec, fs::path const& source)
     }
 }
 
+/** @brief The text `key` of a spec, or `absent` without it. @throws std::runtime_error when it is no text. */
+std::string TextOf(Json const& root, char const* key, std::string const& absent, fs::path const& source)
+{
+    if (!root.contains(key)) return absent;
+    if (!root.at(key).is_string()) throw std::runtime_error(source.string() + ": \"" + key + "\" is a text");
+    return root.at(key).get<std::string>();
+}
+
 SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
 {
     Json const root = ReadJson(path);
-    if (!root.is_object() || root.value("schema", "") != "ppokit.sweep/1")
+    if (!root.is_object() || root.value("schema", Json()) != "ppokit.sweep/1")
     {
         throw std::runtime_error(path.string() + ": expected \"schema\": \"ppokit.sweep/1\"");
     }
@@ -752,7 +746,7 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     SweepSpec spec;
     // Beside the spec unless it says otherwise: the project folder itself is never written.
     fs::path const folder = fs::absolute(path).parent_path();
-    spec.output = folder / root.value("output", path.stem().string() + ".sweep");
+    spec.output = folder / TextOf(root, "output", path.stem().string() + ".sweep", path);
     // Its checkpoints folder is the exception: no copy of the project holds it, and `tune` writes there too.
     fs::path const checkpoints = schema::LoadProject(project).Checkpoints();
     bool const besideRuns = Within(spec.output, checkpoints) && !Within(checkpoints, spec.output)
@@ -782,13 +776,19 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     fs::path const training = schema::LoadProject(project).Training();
     if (fs::exists(training)) spec.section = SettingsSection(ReadJson(training));
     spec.settings = ReadVariants(root, "settings", spec.section.c_str(), path);
+    for (Variant const& settings : spec.settings)
+    {
+        if (settings.values.contains("seed"))
+            throw std::runtime_error(path.string() + ": \"settings\"." + settings.name + "." + spec.section
+                + " has a \"seed\": list it in \"seeds\"");
+    }
     spec.weights = ReadVariants(root, "weights", "rewards", path);
     if (!root.contains("suite") || !root.at("suite").is_string())
     {
         throw std::runtime_error(path.string() + ": \"suite\" names the eval/ suite that ranks the runs");
     }
     spec.suite = root.at("suite").get<std::string>();
-    spec.rankBy = root.value("rank_by", std::string());
+    spec.rankBy = TextOf(root, "rank_by", {}, path);
     if (root.contains("threads"))
     {
         spec.threads = Count(root.at("threads").dump(), "threads", false);
@@ -796,6 +796,32 @@ SweepSpec ReadSweep(fs::path const& path, fs::path const& project)
     if (root.contains("reference")) spec.reference = ReadReference(root.at("reference"), spec, path);
     RequireOwnFolders(spec, path);
     return spec;
+}
+
+/**
+ * @brief Refuses a sweep of which a run could not train: a setting that training.json does not
+ *        take, or a weight of no reward channel.
+ * @param project The project the runs copy.
+ * @param source The spec, named in the message.
+ */
+void RequireTrainable(SweepSpec const& spec, schema::Project const& project, fs::path const& source)
+{
+    Json const training = ReadJson(project.Training());
+    for (Variant const& settings : spec.settings)
+    {
+        try
+        {
+            (void)schema::ParseTrainingPlan(WithSettings(training, settings).dump(), source.string() + ": \"settings\"." + settings.name);
+        }
+        catch (std::exception const&)
+        {
+            // training.json itself may be at fault: then it says so.
+            (void)schema::LoadTrainingPlan(project.Training());
+            throw;
+        }
+    }
+    Json const task = ReadJson(project.Task());
+    for (Variant const& weights : spec.weights) (void)WithWeights(task, weights);
 }
 
 /**
@@ -825,7 +851,7 @@ constexpr int GatesNotPassed = 3;
  *        or its training failed by itself (a divergence, at the first update included).
  * @details One stopped early (a time limit, a request to stop) had another budget. One refused
  *          at its start opened no journal, so its result has no "transitions".
- * @param result Its result.json; a run whose copy could not be made has none.
+ * @param result Its result.json; a run that could not be carried out (its copy, a kill) has none.
  * @param updates Budget of the runs.
  */
 bool TriedItsSettings(Json const& result, std::uint64_t updates)
@@ -836,34 +862,45 @@ bool TriedItsSettings(Json const& result, std::uint64_t updates)
     return !StoppedBeforeTheBudget(result, updates) && (evaluated == 0 || evaluated == GatesNotPassed);
 }
 
-/** @brief Whether the finished run of `result` was asked the same as `run`, whatever the order of the keys. */
-bool AskedTheSame(Json const& result, SweepSpec const& spec, SweepRun const& run)
+/**
+ * @brief Whether the finished run of `result` was asked the same as `run`, whatever the order of the keys.
+ * @param evaluates Whether the runs of the sweep evaluate during training (EvaluatesDuringTraining).
+ */
+bool AskedTheSame(Json const& result, SweepSpec const& spec, SweepRun const& run, bool evaluates)
 {
     nlohmann::json asked = result.at("request");
     // A run that also evaluated during training trained the same way: it has its final score too.
-    if (!spec.RanksSpeed() && asked.is_object()) asked.erase("evaluates_during_training");
-    return asked == nlohmann::json(RunRequest(spec, run));
+    if (!evaluates && asked.is_object()) asked.erase(EvaluatesKey);
+    // Older versions recorded a "seed" among the settings, and trained with the one of "seeds" all the same.
+    if (asked.is_object() && asked.contains(spec.section) && asked[spec.section].is_object()) asked[spec.section].erase("seed");
+    return asked == nlohmann::json(RunRequest(spec, run, evaluates));
 }
 
 /**
  * @brief Refuses to publish or compare finished runs that another version of the spec asked for.
+ * @param evaluates Whether the runs of the sweep evaluate during training (EvaluatesDuringTraining).
  * @throws std::runtime_error naming the first run made with other updates, suite or values.
  * @return How many finished runs do not record their request (written by an older version).
  */
-std::size_t CheckFinishedRuns(SweepSpec const& spec, std::vector<SweepRun> const& runs)
+std::size_t CheckFinishedRuns(SweepSpec const& spec, std::vector<SweepRun> const& runs, bool evaluates)
 {
     std::size_t unrecorded = 0;
     for (SweepRun const& run : runs)
     {
         if (!fs::exists(run.Result())) continue;
         Json const result = ReadJson(run.Result());
+        if (evaluates && !spec.RanksSpeed() && !result.value("request", Json::object()).contains(EvaluatesKey))
+        {
+            throw std::runtime_error("sweep: " + run.name + " was made by an older version, without the evaluations that the "
+                "curriculum waits for: choose another \"output\"");
+        }
         if (!result.contains("request") && spec.RanksSpeed())
         {
             throw std::runtime_error("sweep: " + run.name + " was made by an older version, which does not say when the "
                 "suite passed: choose another \"output\"");
         }
         if (!result.contains("request")) ++unrecorded;
-        else if (!AskedTheSame(result, spec, run))
+        else if (!AskedTheSame(result, spec, run, evaluates))
         {
             throw std::runtime_error("sweep: " + run.name
                 + " was run with other \"updates\", \"suite\", \"rank_by\" or values: its result does not answer this sweep. Choose "
@@ -921,7 +958,7 @@ std::string ChangedSince(fs::path const& base, fs::path const& project, std::str
     auto const identity = [&suite](schema::Project const& of) -> std::string {
         try
         {
-            return eval::SuiteSha256(RankingSuite(ProjectSuites(of, schema::LoadTaskSchema(of.Task())), suite));
+            return eval::SuiteSha256(RankingSuite(runtime::ProjectSuites(of, schema::LoadTaskSchema(of.Task())), suite));
         }
         catch (std::exception const&)
         {
@@ -1018,8 +1055,9 @@ Json CompareWithReference(SweepSpec const& spec, std::vector<ConfigurationScores
  *        without result, whose result has no score, or whose training stopped before the
  *        budget without completing its curriculum: "stopped_early" counts those), then the
  *        better mean of the ranking metric over the evaluated seeds, then the higher mean
- *        return; still tied, the order of the spec (settings, then weights) stays. Runs whose
- *        curriculum completed before the budget are scored, and "curriculum_completed" counts them.
+ *        return, unless the weights vary; still tied, the order of the spec (settings, then
+ *        weights) stays. Runs whose curriculum completed before the budget are scored, and
+ *        "curriculum_completed" counts them.
  */
 Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
 {
@@ -1094,6 +1132,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
             // Written only when there are some: these may have been asked for fewer updates.
             if (stoppedUnrecorded != 0) configurations.back()["stopped_early_unrecorded"] = stoppedUnrecorded;
             scored.push_back({settings.name, weights.name, figures, untried});
+            if (spec.VariesWeights()) figures.meanReturn = 0.0;
             ranked.push_back(std::move(figures));
         }
     }
@@ -1147,12 +1186,14 @@ std::string FormatComparisons(Json const& reference, bool speed)
     return text.str();
 }
 
-std::string FormatSummary(Json const& summary)
+/** @param variesWeights SweepSpec::VariesWeights: the mean return settled no tie. */
+std::string FormatSummary(Json const& summary, bool variesWeights)
 {
     std::ostringstream text;
     text << "Ranked by " << summary.at("rank_by").get<std::string>() << " ("
          << summary.value("prefer", std::string("higher"))
-         << " is better; fewer failed seeds first; ties: higher mean return) on suite '"
+         << " is better; fewer failed seeds first; ties: " << (variesWeights ? "the order of the spec" : "higher mean return")
+         << ") on suite '"
          << summary.at("suite").get<std::string>() << "' (mean over the evaluated seeds; no configuration is promoted):\n";
     char line[256];
     std::snprintf(line, sizeof(line), "  %-4s %-20s %-16s %5s %6s %9s %9s %9s %9s %9s %12s\n", "rank", "settings",
@@ -1205,15 +1246,17 @@ std::string FormatSummary(Json const& summary)
  * @brief The ranking of a sweep: its suite must be in eval/, and "rank_by" a metric that suite
  *        reports; without "rank_by", the suite's own goal (its first "best" criterion, else
  *        its first gate, else mean_return), in the direction it prefers. editor::FirstPassUpdate
- *        ranks by learning speed: sooner is better.
+ *        ranks by learning speed: sooner is better. Several sets of weights are never ranked by
+ *        the mean return, whose unit changes with them.
  * @throws std::runtime_error for an unknown suite or metric, before anything runs.
  */
 void ResolveRanking(fs::path const& project, SweepSpec& spec)
 {
     schema::Project const source = schema::LoadProject(project);
     schema::TaskSchema const task = schema::LoadTaskSchema(source.Task());
-    std::vector<eval::EvaluationSuite> const suites = ProjectSuites(source, task);
+    std::vector<eval::EvaluationSuite> const suites = runtime::ProjectSuites(source, task);
     if (suites.empty()) throw std::runtime_error("sweep: the project has no evaluation suite in eval/");
+    RequireOneRanking(source, suites);
     eval::EvaluationSuite const suite = RankingSuite(suites, spec.suite);
     if (spec.RanksSpeed())
     {
@@ -1232,10 +1275,17 @@ void ResolveRanking(fs::path const& project, SweepSpec& spec)
         if (suite.gates.empty())
             throw std::runtime_error("sweep: \"rank_by\": \"" + spec.rankBy + "\" needs a suite with \"gates\": without a "
                 "condition, '" + suite.name + "' passes at its first evaluation");
+        auto const pays = [](eval::Gate const& gate) { return gate.metric == MeanReturn; };
+        if (spec.VariesWeights() && std::any_of(suite.gates.begin(), suite.gates.end(), pays))
+            throw std::runtime_error("sweep: '" + suite.name + "' passes on " + MeanReturn + " (its unit changes with the "
+                "weights): choose a suite whose \"gates\" are metrics of the task");
         spec.higherIsBetter = false;
         return;
     }
     TuneRanking const ranking = ChooseRanking(suite, spec.rankBy, eval::MetricNames(task.metrics));
+    if (spec.VariesWeights() && ranking.metric == MeanReturn)
+        throw std::runtime_error(std::string("sweep: ") + MeanReturn + " cannot rank several \"weights\" (its unit changes with the "
+            "weights): rank by a metric of the task, such as \"rank_by\": \"success.rate\"");
     spec.rankBy = ranking.metric;
     spec.higherIsBetter = ranking.higherIsBetter;
 }
@@ -1264,13 +1314,13 @@ TrialJob JobOf(TrialKind kind, TrialRules const& rules, SweepRun const& run)
     return {{kind, rules, *run.settings, *run.weights, run.seed, run.name}, run.folder};
 }
 
-/** @brief Whether this program can use other computers. @throws ToolUsageError when it was built without them. */
+/** @brief Whether this program can use other computers. @throws UsageError when it was built without them. */
 bool AllowComputers()
 {
 #if PPOSTUDIO_DISTRIBUTED
     return true;
 #else
-    throw ToolUsageError("--computers: this PPOStudio was built without the work on several computers");
+    throw UsageError("--computers: this PPOStudio was built without the work on several computers");
 #endif
 }
 
@@ -1303,11 +1353,11 @@ int Sweep(int argc, char** argv)
         else if (argument == "--parallel") parallel = Count(Value(argc, argv, index, argument), argument, false);
         else if (argument == "--resume") resume = true;
         else if (argument == "--computers") computers = AllowComputers();
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (project.empty() || specPath.empty())
     {
-        throw ToolUsageError("sweep requires --project DIR and --spec FILE");
+        throw UsageError("sweep requires --project DIR and --spec FILE");
     }
     project = fs::absolute(project);
     SweepSpec spec = ReadSweep(specPath, project);
@@ -1323,6 +1373,7 @@ int Sweep(int argc, char** argv)
         throw std::runtime_error(std::string(error.what())
             + ". (The project may be right now, but this sweep keeps the copy it started from: choose another \"output\")");
     }
+    RequireTrainable(spec, schema::LoadProject(keepsSnapshot ? ProjectIn(base, project) : project), specPath);
     if (!resume && HoldsRuns(spec.output, base))
     {
         throw std::runtime_error("sweep: " + spec.output.string()
@@ -1331,11 +1382,12 @@ int Sweep(int argc, char** argv)
     fs::create_directories(spec.output);
     runtime::WriterLock const held = HoldFolder(spec.output);
     // --resume keeps the snapshot the finished runs were copied from.
-    if (!keepsSnapshot)
-    {
-        StagedSnapshot snapshot(project, base);
-        snapshot.Place();
-    }
+    std::optional<StagedSnapshot> snapshot;
+    if (!keepsSnapshot) snapshot.emplace(project, base);
+    // Read as the runs will read it, in the copy: one that cannot be read leaves nothing of a new copy.
+    bool const evaluates = EvaluatesDuringTraining(spec,
+        schema::LoadProject(ProjectIn(keepsSnapshot ? base : PartialSnapshotOf(base), project)));
+    if (snapshot) snapshot->Place();
     std::vector<SweepRun> runs;
     for (Variant const& settings : spec.settings)
     {
@@ -1353,7 +1405,7 @@ int Sweep(int argc, char** argv)
             }
         }
     }
-    std::size_t const unrecorded = CheckFinishedRuns(spec, runs);
+    std::size_t const unrecorded = CheckFinishedRuns(spec, runs, evaluates);
     std::string const changed = keepsSnapshot ? ChangedSince(base, project, spec.suite) : std::string();
     std::vector<SweepRun const*> pending;
     for (SweepRun const& run : runs)
@@ -1404,7 +1456,7 @@ int Sweep(int argc, char** argv)
     RunTrials(jobs, parallel, {self, {}, nullptr}, copied, helpers.get(), events);
     Json const summary = Summarize(spec, runs);
     WriteJson(spec.output / "summary.json", summary, "sweep summary");
-    std::string const text = FormatSummary(summary);
+    std::string const text = FormatSummary(summary, spec.VariesWeights());
     WriteText(spec.output / "summary.txt", text, "sweep summary");
     std::cout << text << std::flush;
     Json const& configurations = summary.at("configurations");
@@ -1465,19 +1517,19 @@ TuneOptions ReadTuneOptions(int argc, char** argv)
         else if (argument == "--seeds") options.seeds = Count(Value(argc, argv, index, argument), argument, false);
         else if (argument == "--suite") options.suite = Value(argc, argv, index, argument);
         else if (argument == "--rank-by") options.rankBy = Value(argc, argv, index, argument);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (options.project.empty())
     {
-        throw ToolUsageError("tune requires --project DIR");
+        throw UsageError("tune requires --project DIR");
     }
     if (options.apply && options.searchOption)
     {
-        throw ToolUsageError("tune --apply writes the winner of the last search: it takes --project DIR alone");
+        throw UsageError("tune --apply writes the winner of the last search: it takes --project DIR alone");
     }
     if (options.seeds < editor::MinimumTuneSeeds)
     {
-        throw ToolUsageError("tune --seeds is at least " + std::to_string(editor::MinimumTuneSeeds)
+        throw UsageError("tune --seeds is at least " + std::to_string(editor::MinimumTuneSeeds)
             + ": with one seed per candidate the noise of the seeds cannot be measured, so no candidate could ever "
               "replace the current settings");
     }
@@ -1750,7 +1802,8 @@ TuneSubject ReadTuneSubject(schema::Project const& project, TuneOptions const& o
             + (plan.Dqn() ? "DQN" : plan.Sac() ? "SAC" : "imitation") + ": compare its settings with ppokit-run sweep");
     }
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
-    std::vector<eval::EvaluationSuite> const suites = ProjectSuites(project, task);
+    std::vector<eval::EvaluationSuite> const suites = runtime::ProjectSuites(project, task);
+    RequireOneRanking(project, suites);
     TuneSubject subject;
     subject.ranking = ChooseRanking(RankingSuite(suites, options.suite), options.rankBy, eval::MetricNames(task.metrics));
     std::ifstream trainingFile(project.Training(), std::ios::binary);
@@ -1801,6 +1854,8 @@ int Tune(int argc, char** argv)
     // trains that snapshot only.
     fs::path const baseFolder = tuneFolder / editor::TuneBaseFolderName;
     StagedSnapshot snapshot(folder, baseFolder);
+    // Every run reads the curriculum before its training: one that cannot be read leaves the former search whole too.
+    (void)EvaluatesDuringTraining(TrialRules{}, schema::LoadProject(ProjectIn(PartialSnapshotOf(baseFolder), folder)));
     ClearSearchFolder(tuneFolder, PartialSnapshotOf(baseFolder));
     snapshot.Place();
     schema::Project const base = schema::LoadProject(ProjectIn(baseFolder, folder));
@@ -1911,7 +1966,7 @@ void RequirePublishedPolicy(schema::Project const& project, SelectedPolicy& poli
 {
     fs::path const latest = project.TrainingPolicy();
     if (!fs::is_regular_file(latest) || !fs::equivalent(policy.file, latest)) return;
-    runtime::ReadPublished(project, TrainingOutputs(project), [&project, &latest, &policy] {
+    runtime::ReadPublished(project, runtime::TrainingOutputs(project), [&project, &latest, &policy] {
         auto const generation = runtime::ReadPublicationManifest(project);
         if (!generation) return;
         if (artifacts::Sha256OfFile(latest) != generation->policyDigest)
@@ -1931,18 +1986,26 @@ std::string UpperCase(std::string text)
     return text;
 }
 
-/** @brief The start of the mark every generated companion of a header carries: such a file may be written again. */
+/** @brief The start of the mark that an exported header and its companions carry: such a file may be written again. */
 constexpr char ExportMark[] = "Generated by PPOStudio (ppokit-run export)";
 
-/** @brief A companion of the exported header must not replace a file that the user wrote under its name. */
+/**
+ * @brief Neither the exported header nor a companion of it may replace a file that the user wrote under its name.
+ * @details An empty one holds nothing to lose: a script may have made it to choose the name.
+ */
 void RequireOwnExport(fs::path const& path)
 {
+    fs::file_status const status = fs::status(path);
+    if (!fs::exists(status)) return;
+    // Asked before it is read: a pipe would be waited for.
+    if (!fs::is_regular_file(status))
+        throw std::runtime_error("export writes files, and " + path.string() + " is not one: choose another --output");
     std::ifstream in(path, std::ios::binary);
     std::string const text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (fs::exists(path) && text.find(ExportMark) == std::string::npos)
+    if (!text.empty() && text.find(ExportMark) == std::string::npos)
     {
-        throw std::runtime_error("export also writes " + path.string() + ", but a file that it did not write is there: "
-            "move it, or choose another --output");
+        throw std::runtime_error("export would replace " + path.string()
+            + ", which it did not write: move it, or choose another --output");
     }
 }
 
@@ -1961,7 +2024,7 @@ int ExchangePolicy(int argc, char** argv)
     for (int index = 2; index < argc; ++index)
     {
         std::string const argument = argv[index];
-        if (!c99 && !seen.insert(argument).second) throw ToolUsageError("repeated argument " + argument);
+        if (!c99 && !seen.insert(argument).second) throw UsageError("repeated argument " + argument);
         auto const value = [&] { return Value(argc, argv, index, argument); };
         if (argument == "--project") folder = fs::u8path(value());
         else if (argument == "--output") output = fs::u8path(value());
@@ -1969,26 +2032,26 @@ int ExchangePolicy(int argc, char** argv)
         else if (!importing && argument == "--policy") policy = fs::u8path(value());
         else if (!importing && argument == "--model") model = value();
         else if (c99 && argument == "--name") prefix = value();
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
     if (folder.empty() || output.empty() || (importing && input.empty()))
     {
-        if (importing) throw ToolUsageError("import-onnx requires --project DIR --input FILE.onnx --output FILE.ppokit");
-        if (!c99) throw ToolUsageError("export-onnx requires --project DIR --output FILE.onnx");
-        throw ToolUsageError("export requires --project DIR and --output FILE.h");
+        if (importing) throw UsageError("import-onnx requires --project DIR --input FILE.onnx --output FILE.ppokit");
+        if (!c99) throw UsageError("export-onnx requires --project DIR --output FILE.onnx");
+        throw UsageError("export requires --project DIR and --output FILE.h");
     }
     if (!c99)
     {
         std::string const suffix = importing ? ".ppokit" : ".onnx";
         if (!output.has_extension()) output += suffix;
         if (UpperCase(output.extension().u8string()) != UpperCase(suffix))
-            throw ToolUsageError("choose a new " + suffix + " file for --output");
+            throw UsageError("choose a new " + suffix + " file for --output");
         if ((seen.count("--model") && model.empty()) || (seen.count("--policy") && policy.empty()))
-            throw ToolUsageError("choose --model LATEST, --model BEST or --policy FILE");
+            throw UsageError("choose --model LATEST, --model BEST or --policy FILE");
     }
-    if (!model.empty() && !policy.empty()) throw ToolUsageError(command + " takes --model or --policy, not both");
+    if (!model.empty() && !policy.empty()) throw UsageError(command + " takes --model or --policy, not both");
     if (!model.empty() && model != BestRole && model != LatestRole)
-        throw ToolUsageError(command + " --model is BEST or LATEST");
+        throw UsageError(command + " --model is BEST or LATEST");
     schema::Project const project = schema::LoadProject(folder);
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     schema::BlockGraphSchema const graphs = [&project, &task] {
@@ -2039,8 +2102,7 @@ int ExchangePolicy(int argc, char** argv)
     test += "_test.c";
     fs::path report = stem;
     report += "_report.md";
-    RequireOwnExport(test);
-    RequireOwnExport(report);
+    for (fs::path const& file : {output, test, report}) RequireOwnExport(file);
     PolicyExportFiles const files = ExportPolicy(setup, output.filename().string());
     WriteText(output, files.header, "exported policy");
     WriteText(test, files.test, "test of the exported policy");
@@ -2070,15 +2132,15 @@ std::map<std::string, std::string> XrayOptions(int argc, char** argv, std::initi
     {
         std::string const name = argv[i];
         if (!values.emplace(name, Value(argc, argv, i, name)).second)
-            throw ToolUsageError("duplicate " + command + " argument: " + name);
+            throw UsageError("duplicate " + command + " argument: " + name);
     }
     for (auto const* name : required)
     {
         if (!values.count(name) || values.at(name).empty())
-            throw ToolUsageError(command + " requires " + name);
+            throw UsageError(command + " requires " + name);
     }
     if (values.size() != required.size() + (optional ? values.count(optional) : 0))
-        throw ToolUsageError("unknown " + command + " argument");
+        throw UsageError("unknown " + command + " argument");
     return values;
 }
 
@@ -2089,7 +2151,7 @@ int XrayAuditCommand(int argc, char** argv)
     arguments.erase(std::remove(arguments.begin() + 2, arguments.end(), std::string("--require-critic-values")),
         arguments.end());
     auto const flags = static_cast<std::size_t>(argc) - arguments.size();
-    if (flags > 1) throw ToolUsageError("duplicate xray-audit argument: --require-critic-values");
+    if (flags > 1) throw UsageError("duplicate xray-audit argument: --require-critic-values");
     bool const requireCriticValues = flags == 1;
     auto const values = XrayOptions(static_cast<int>(arguments.size()), arguments.data(),
         {"--project", "--policy", "--xray-file"}, "--expected-episodes");
@@ -2100,7 +2162,7 @@ int XrayAuditCommand(int argc, char** argv)
         auto const end = text.data() + text.size();
         auto const parsed = std::from_chars(text.data(), end, expected);
         if (parsed.ec != std::errc{} || parsed.ptr != end || expected == 0)
-            throw ToolUsageError("xray-audit requires a positive --expected-episodes count");
+            throw UsageError("xray-audit requires a positive --expected-episodes count");
     }
     auto const project = schema::LoadProject(values.at("--project"));
     auto const result = AuditProjectDecisions(project, values.at("--policy"), values.at("--xray-file"));
@@ -2136,7 +2198,7 @@ int XrayShift(int argc, char** argv)
         auto const end = text.data() + text.size();
         auto const parsed = std::from_chars(text.data(), end, result);
         if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(result))
-            throw ToolUsageError(std::string("invalid xray-shift value for ") + name);
+            throw UsageError(std::string("invalid xray-shift value for ") + name);
     };
     std::size_t record, coordinate;
     float delta, lower, upper;
@@ -2169,14 +2231,14 @@ int Check(int argc, char** argv)
 {
     bool const worker = argc == 5 && std::string_view(argv[4]) == "--worker";
     if ((!worker && argc != 4) || std::string_view(argv[2]) != "--project" || !*argv[3])
-        throw ToolUsageError("check takes --project DIR");
+        throw UsageError("check takes --project DIR");
     fs::path const project = fs::u8path(argv[3]);
     if (worker)
     {
         fs::path const folder = fs::current_path();
         if (!fs::equivalent(folder.parent_path(), fs::temp_directory_path())
             || folder.filename().string().rfind("ppokit.check.", 0) != 0 || !fs::is_empty(folder))
-            throw ToolUsageError("check takes --project DIR");
+            throw UsageError("check takes --project DIR");
         editor::EnvironmentReport report;
         try
         {
@@ -2224,9 +2286,9 @@ int Demonstrations(int argc, char** argv)
     {
         std::string const argument = argv[index];
         if (argument == "--project") project = Value(argc, argv, index, argument);
-        else throw ToolUsageError("unknown argument '" + argument + "'");
+        else throw UsageError("unknown argument '" + argument + "'");
     }
-    if (project.empty()) throw ToolUsageError("demonstrations takes --project DIR");
+    if (project.empty()) throw UsageError("demonstrations takes --project DIR");
     return CheckDemonstrations(schema::LoadProject(project));
 }
 
@@ -2248,8 +2310,6 @@ void RequireBuilt(schema::Project const& project)
     throw std::runtime_error("the project '" + project.name + "' is not built yet: its library " + library
         + " is not beside project.json.\n" + how);
 }
-
-ToolUsageError::ToolUsageError(std::string const& message) : std::runtime_error(message) {}
 
 bool IsTool(int argc, char** argv)
 {

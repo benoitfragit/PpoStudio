@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tools/xray_probe.hpp
+ * @file
  * @brief The decision X-ray probe of ppokit-run: a host-side shadow of the policy a network
  *        DLL plays, which tells what the DLL does not (distribution, value, critic input).
  * @details The network ABI returns the action of a policy and nothing else. The probe builds,

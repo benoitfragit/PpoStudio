@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/graph/collection_tests.cpp
+ * @file
  * @brief A rollout played by several collectors is, bit for bit, the one its learner plays alone.
  * @details Every comparison is of bytes: the training checkpoint holds the weights, both Adams, the
  * statistics, the generators and the learning rate; the statistics of the updates are compared

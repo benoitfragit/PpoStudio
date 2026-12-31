@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file src/tools/policy_export.cpp
+ * @file
  * @brief Generator of the self-contained C99 header of a trained actor (policy_export.hpp).
  * @details The header is assembled from three parts written while the blocks are walked in
  * graph order: the tables (one constant array per parameter tensor), the locals (one buffer
@@ -2142,17 +2142,6 @@ std::vector<std::string> UnsupportedExportBlocks(schema::BlockNetworkSpec const&
     return unsupported;
 }
 
-std::string GeneratePolicyHeader(PolicyExportModel const& model)
-{
-    if (model.task == nullptr || model.actor == nullptr || model.graph == nullptr)
-    {
-        throw std::invalid_argument("policy export: a task, an actor and its graph are required");
-    }
-    RequirePrefix(model.prefix);
-    RequireExportable(*model.actor);
-    return HeaderWriter(model).Write();
-}
-
 void detail::WithLoadedPolicy(PolicyExportSetup const& setup, VisitPolicy const& visit)
 {
     if (setup.task == nullptr || setup.graphs == nullptr)
@@ -2172,11 +2161,6 @@ PolicyExportFiles ExportPolicy(PolicyExportSetup const& setup, std::string const
         files = FilesOf(model, headerName, decide);
     });
     return files;
-}
-
-std::string ExportPolicyHeader(PolicyExportSetup const& setup)
-{
-    return ExportPolicy(setup, "policy.h").header;
 }
 
 } // namespace ppokit::tools

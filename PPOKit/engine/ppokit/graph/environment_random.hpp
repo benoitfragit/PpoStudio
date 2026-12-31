@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file PPOKit/engine/ppokit/graph/environment_random.hpp
+ * @file
  * @brief One generator per environment for the actions (training.json "random": "per_environment").
  * @details The generator of a learner normally draws the actions of every environment in turn: what one
  * environment plays depends on all the others. With a generator of its own, an environment plays

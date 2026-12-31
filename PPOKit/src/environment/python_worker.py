@@ -73,6 +73,14 @@ def numbers(count):
     return f"{count} number" + ("" if count == 1 else "s")
 
 
+def counted(answer, call, *names):
+    """What a call of the game returned, unless values are missing: the former API of Gym had fewer."""
+    given = len(answer) if isinstance(answer, (tuple, list)) else int(answer is not None)
+    if given != len(names):
+        raise GameError(f"{call}() must return {len(names)} values ({', '.join(names)}): it returned {given}")
+    return answer
+
+
 def load(script):
     """The Python file of the project, as a module: its folder is where it finds its own files."""
     folder = os.path.dirname(script)
@@ -201,10 +209,13 @@ class Rewards:
     def __init__(self, names):
         self.names = names
 
-    def points(self, reward, info):
+    def points(self, reward, info, agent=None):
         given = info.get("rewards") if info else None
         if given is None:
             if len(self.names) == 1:
+                if reward is None:
+                    raise GameError("step() gave no reward" + (f" to the agent \"{agent}\"" if agent else "")
+                                    + ": it must give a number, even 0")
                 return (float(reward),)
             raise GameError(f"task.json has {len(self.names)} rewards ({', '.join(self.names)}): the game must give the "
                             "points of each one in info[\"rewards\"], or task.json must keep only one reward")
@@ -226,13 +237,14 @@ class Solo:
         self.pack = struct.Struct(f"={len(task['rewards'])}d").pack
 
     def reset(self, seed):
-        observation, info = self.game.reset(seed=seed)
+        observation, info = counted(self.game.reset(seed=seed), "reset", "observation", "info")
         self.infos = (info,)
         self.shown = observation
         return b"\x01" + self.observations.row(observation)
 
     def step(self, values):
-        observation, reward, terminated, truncated, info = self.game.step(self.actions.convert(values))
+        observation, reward, terminated, truncated, info = counted(
+            self.game.step(self.actions.convert(values)), "step", "observation", "reward", "terminated", "truncated", "info")
         self.infos = (info,)
         self.shown = observation
         end = TERMINATED if terminated else TRUNCATED if truncated else RUNNING
@@ -257,27 +269,38 @@ class Team:
         self.no_points = (0.0,) * len(task["rewards"])
         self.pack = struct.Struct(f"={self.capacity * len(task['rewards'])}d").pack
 
-    def rows(self, observations, present):
+    def rows(self, observations, present, call):
         """Which agents count, and what each one sees."""
+        for name in present:
+            if name not in observations:
+                raise GameError(f"{call}() showed nothing to the agent \"{name}\": it must give an observation to every agent "
+                                "still in the game")
         return bytes(name in present for name in self.names) + b"".join(
             converter.row(observations[name]) if name in observations else self.nothing
             for name, converter in zip(self.names, self.observations))
 
     def reset(self, seed):
-        observations, infos = self.game.reset(seed=seed)
+        observations, infos = counted(self.game.reset(seed=seed), "reset", "observations", "infos")
         self.listed = list(self.game.agents)
         self.playing = [name for name in self.names if name in self.listed]
         self.infos = tuple((infos or {}).values())
-        return self.rows(observations, self.playing)
+        return self.rows(observations, self.playing, "reset")
 
     def step(self, values):
         actions = {name: self.actions[row].convert(values[row * self.width:(row + 1) * self.width])
                    for row, name in enumerate(self.names) if name in self.playing}
-        observations, rewards, terminations, truncations, infos = self.game.step(actions)
+        observations, rewards, terminations, truncations, infos = counted(
+            self.game.step(actions), "step", "observations", "rewards", "terminations", "truncations", "infos")
         points = []
         for name in self.names:
-            points += (self.rewards.points(rewards.get(name, 0.0), infos.get(name) if infos else None)
-                       if name in self.playing else self.no_points)
+            if name not in self.playing:
+                points += self.no_points
+                continue
+            try:
+                reward = rewards[name]
+            except KeyError:  # Forgotten, or given to another name: it must not count as zero.
+                reward = None
+            points += self.rewards.points(reward, infos.get(name) if infos else None, name)
         self.infos = tuple((infos or {}).values())
         left = [name for name in self.playing
                 if name in self.game.agents and not terminations.get(name) and not truncations.get(name)]
@@ -292,7 +315,7 @@ class Team:
         # A game cut short was not over: the critic must judge the team as it still stands.
         present = [name for name in self.playing if name in observations] if end == TRUNCATED else left
         self.playing, self.listed = left, listed
-        return end, self.rows(observations, present) + self.pack(*points)
+        return end, self.rows(observations, present, "step") + self.pack(*points)
 
 
 class Worker:
@@ -470,6 +493,16 @@ def leave_with(parent):
     os._exit(1)
 
 
+# ppokit-run sees that the game is gone when nobody holds these any more.
+channel = [requests, ANSWERS]  # noqa: F821
+
+
+def leave_channel():
+    """In a program that the game started by a fork, which may outlive it."""
+    while channel:  # Once: the programs started by this one may have other files under the same numbers.
+        os.close(channel.pop())
+
+
 def read(stream, size):
     data = stream.read(size)
     if len(data) != size:
@@ -516,6 +549,7 @@ def serve(worker, stream, watching):
 
 if os.name != "nt":  # Windows ends this program itself: see python_process.cpp.
     threading.Thread(target=leave_with, args=(os.getppid(),), daemon=True).start()
+    os.register_at_fork(after_in_child=leave_channel)
 worker = Worker()
 try:
     serve(worker, stream, watching)  # noqa: F821

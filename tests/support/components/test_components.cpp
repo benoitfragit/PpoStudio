@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/components/test_components.cpp
+ * @file
  * @brief A component DLL written with the SDK, for the component tests: a trainable
  *        scale, a set counter without gradient, a set gate, a stateful memory and a
  *        component whose forward fails, and two observers that check what they are given.

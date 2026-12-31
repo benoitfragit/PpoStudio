@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/include/ppokit/distributed/computers.hpp
+ * @file
  * @brief The computers that help this one, as ppokit-run sees them: no socket, no cipher, no PPO.
  * @details A helping computer does one thing: it runs `ppokit-run` on a project it was sent, and
  * carries messages between that program and this one. What the messages hold (episodes to play,
@@ -89,6 +89,11 @@ public:
      *         left (what() then holds the last lines it wrote on its error output).
      */
     virtual std::optional<Bytes> Receive(std::chrono::milliseconds patience) = 0;
+    /**
+     * @brief Bytes of messages that came so far, with those of a message still on its way: on a slow network, they tell a
+     *        program that speaks from one that hangs. What only says that the computer is there does not count.
+     */
+    virtual std::uint64_t ArrivedBytes() const noexcept = 0;
 };
 
 /** @brief One computer that accepted to help. Calls come from one thread at a time. */
@@ -130,7 +135,8 @@ public:
     virtual ~Computers() = default;
     /**
      * @brief The enabled computers that are there now, waiting at most `patience` for the ones expected.
-     * @details A computer of another version or variant is left out, with a line in `notes` that says what to do.
+     * @details A computer of another version or variant is left out, with a line in `notes` that says what to do. One that
+     * says it cannot help is not waited for, nor for long one that says nothing.
      */
     virtual std::vector<std::shared_ptr<Computer>> Gather(std::chrono::milliseconds patience,
         std::vector<std::string>& notes) = 0;

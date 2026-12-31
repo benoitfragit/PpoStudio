@@ -62,9 +62,9 @@ constexpr char Unbounded[] = R"("trunk": {"type": "dense", "width": 1024, "activ
 
 struct Project final
 {
-    Project(std::string const& actions, std::string const& actor, std::string const& training)
+    Project(std::string const& actions, std::string const& actor, std::string const& training, std::string const& groups = "")
         : task(schema::ParseTaskSchema(R"({"schema": "ppokit.task/1", "name": "choice", "namespace": "choice",
-              "observation": {"seen": {"size": 2}}, )" + actions + R"(, "rewards": {"Right": {"label": "Right", "weight": 1.0}}})", "task.json")),
+              "observation": {"seen": {"size": 2})" + groups + "}, " + actions + R"(, "rewards": {"Right": {"label": "Right", "weight": 1.0}}})", "task.json")),
           graphs(schema::ParseBlockGraph(R"({"schema": "ppokit.graph/2", "actor": {"nodes": {"in": {"type": "input", "from": "observation.seen"}, )"
               + actor + R"(}, "critic": {"nodes": {"in": {"type": "input", "from": "observation.seen"}, "value": {"type": "value"}},
               "edges": [["in", "value"]]}})", "network.json", task)),
@@ -151,6 +151,69 @@ void OneStepFollowsThePapers()
     }
     Check(targetsDiffer, "the trials tell double targets from the others");
     Check(beyondOne, "and the squared loss from the Huber loss");
+}
+
+/**
+ * What a cut step leads to counts as its best choice allowed there. None allowed, as when a clock stops the game: nothing
+ * can follow, the step is worth its reward. A choice that does not count in that state is 0, as the policy plays it.
+ */
+void TheMaskSaysWhatCanFollow()
+{
+    std::string const masked = R"("actions": {"move": {"head": "categorical", "names": ["direction"], "categories": 3,
+        "mask": "legal", "active": {"direction": {"when": "open", "above": 0.5}}}})";
+    std::string const groups = R"(, "legal": {"size": 3}, "state": {"fields": ["open"]})";
+    std::mt19937 rng(5);
+    std::normal_distribution<float> normal;
+    bool maskDecides = false;
+    for (unsigned trial = 0; trial < 64; ++trial)
+    {
+        std::array<bool, Actions> const allowed{(trial & 1U) != 0, (trial & 2U) != 0, (trial & 4U) != 0};
+        bool const counts = (trial & 8U) == 0;
+        bool const twice = (trial & 16U) == 0;
+        Project const project(masked, Linear, std::string(R"("gamma": 0.9, "rollout_steps": 1, "replay_steps": 1, "minibatch": 1,
+            "gradient_steps": 1, "learning_rate": 0.1, "target_every": 1000, "loss": "squared", "double_targets": ")")
+                + (twice ? "on" : "off") + R"(", "seed": )" + std::to_string(trial + 1), groups);
+        DqnAlgorithm learner(project.Setup());
+        std::array<float, 6> const seen{normal(rng), normal(rng), 1.F, 1.F, 1.F, 1.F};
+        std::array<float, 6> const last{normal(rng), normal(rng), allowed[0] ? 1.F : 0.F, allowed[1] ? 1.F : 0.F,
+            allowed[2] ? 1.F : 0.F, counts ? 1.F : 0.F};
+        auto const read = [&](std::array<float, 6> const& observation) {
+            float const* const values = learner.Q(observation.data());
+            return Values{values[0], values[1], values[2]};
+        };
+        Values const frozen = read(last);
+        std::string const name = "mask trial " + std::to_string(trial);
+        // The first update moves the network away from its target, which stays the first network.
+        for (int update = 0; update < 2; ++update)
+        {
+            float const action = static_cast<float>(rng() % Actions);
+            Values const before = read(seen);
+            Values const chooses = twice ? read(last) : frozen;
+            std::size_t best = counts ? Actions : 0;
+            for (std::size_t choice = 0; counts && choice < Actions; ++choice)
+                if (allowed[choice] && (best == Actions || chooses[choice] > chooses[best])) best = choice;
+            maskDecides = maskDecides || (best < Actions && best != Largest(chooses));
+            double const target = 0.5 + (best < Actions ? 0.9 * frozen[best] : 0.0);
+            double const error = before[static_cast<std::size_t>(action)] - target;
+
+            AlgorithmStep step;
+            step.observation = seen.data();
+            step.action = &action;
+            step.reward = 0.5;
+            step.end = StepEnd::Truncated;
+            (void)learner.Value(last.data(), 0);
+            learner.Append(step, 0);
+            auto const statistics = learner.Update();
+            Check(std::abs(statistics.valueLoss - 0.5 * error * error) < 1e-4 * (1.0 + error * error),
+                name + ", update " + std::to_string(update) + ": what follows the cut");
+        }
+        if (!counts || allowed[0] || allowed[1] || allowed[2]) continue;
+        float action = 0.F;
+        double unused = 0.0;
+        Refuses([&] { learner.Best(last.data(), &action); }, "allows no category", name + ": a decision asked there");
+        Refuses([&] { learner.Decide(last.data(), &action, unused, unused, 0); }, "allows no category", name + ": the same in a training");
+    }
+    Check(maskDecides, "the trials tell the best allowed choice from the best one");
 }
 
 /** Two environments, more steps than the memory holds: the last ones are there, each with what followed it. */
@@ -358,6 +421,7 @@ int main()
     try
     {
         OneStepFollowsThePapers();
+        TheMaskSaysWhatCanFollow();
         ReplayKeepsTheLastSteps();
         LearnsAndResumes(folder);
         FailedUpdateIsUndone(folder);

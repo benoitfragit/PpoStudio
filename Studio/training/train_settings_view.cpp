@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/train_settings_view.cpp
+ * @file
  * @brief Drawing of the parameter editor of train.json.
  */
 #include "train_settings_view.hpp"
 
 #include "help_tooltip.hpp"
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 
 #include <imgui.h>
@@ -19,9 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
-#include <iomanip>
 #include <optional>
-#include <sstream>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -31,11 +31,10 @@ namespace {
 
 using core::PpoParameter;
 
-/** @brief One of the settings shown first: its name and its explanation in plain words. */
+/** @brief One of the settings shown first, with its explanation in plain words. */
 struct MainSetting final
 {
     PpoParameter parameter;
-    char const* label;
     /** @brief One sentence; the horizon writes its own (HorizonExplanation). */
     char const* explanation;
     /** @brief Unit written after the value, or nullptr. */
@@ -44,13 +43,13 @@ struct MainSetting final
 
 /** @brief The five settings that matter most, in reading order; the others are advanced. */
 constexpr std::array<MainSetting, 5> MainSettings{{
-    {PpoParameter::ActorLearningRate, "Learning rate", "Size of each learning step. Lower it if the curves jump around.",
+    {PpoParameter::ActorLearningRate, "Size of each learning step. Lower it if the curves jump around.",
         nullptr},
-    {PpoParameter::Gamma, "Horizon (gamma)", nullptr, nullptr},
-    {PpoParameter::RolloutSteps, "Data per update", "Steps collected before each update. More is steadier but slower.",
+    {PpoParameter::Gamma, nullptr, nullptr},
+    {PpoParameter::RolloutSteps, "Steps collected before each update. More is steadier but slower.",
         "steps"},
-    {PpoParameter::EntropyCoefficient, "Exploration", "Higher keeps the agent trying new actions for longer.", nullptr},
-    {PpoParameter::Environments, "Parallel environments", "Episodes run at the same time while collecting.", nullptr},
+    {PpoParameter::EntropyCoefficient, "Higher keeps the agent trying new actions for longer.", nullptr},
+    {PpoParameter::Environments, "Episodes run at the same time while collecting.", nullptr},
 }};
 
 /** @brief The main setting of a parameter, or null for an advanced one. */
@@ -83,14 +82,6 @@ constexpr float ValueWidthInEms = 8.F;
 constexpr float FactorButtonsInEms = 4.F;
 /** @brief Probe interval proposed when the probes are switched on. */
 constexpr std::size_t DefaultProbeEvery = 10;
-
-/** @brief A number as a user would read it (0.0003, 4096, 0.99). */
-std::string Shown(double value)
-{
-    std::ostringstream text;
-    text << std::setprecision(10) << value;
-    return text.str();
-}
 
 /** @brief Whether a parameter does something with the other values: false when its schedule is off. */
 bool UsedWith(PpoParameter parameter, core::PpoParameterValues const& values) noexcept
@@ -133,8 +124,8 @@ std::string Footer(core::PpoParameterSpec const& spec, char const* gesture)
         return std::string("training.json key: ") + spec.name + "\nDefault "
             + spec.choices[static_cast<std::size_t>(spec.defaultValue)] + ", one of: " + choices + "\n" + gesture;
     }
-    return std::string("training.json key: ") + spec.name + "\nDefault " + Shown(spec.defaultValue) + ", range ["
-        + Shown(spec.minimum) + ", " + Shown(spec.maximum) + "]\n" + gesture;
+    return std::string("training.json key: ") + spec.name + "\nDefault " + editor::NumberAsTyped(spec.defaultValue) + ", range ["
+        + editor::NumberAsTyped(spec.minimum) + ", " + editor::NumberAsTyped(spec.maximum) + "]\n" + gesture;
 }
 
 char const* GestureHint(core::PpoParameterSpec const& spec) noexcept
@@ -155,7 +146,7 @@ char const* GestureHint(core::PpoParameterSpec const& spec) noexcept
     {
         return "Type a whole number, or use the - / + buttons.";
     }
-    return "Drag to adjust, or double-click to type a value.";
+    return "Drag to adjust, or click to type a value.";
 }
 
 } // namespace
@@ -184,6 +175,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         Analyse();
     }
     HandleShortcuts();
+    bool const save = editingAllowed_ && SavePressed();
     if (BeginViewColumn("training"))
     {
         DrawHeader();
@@ -231,6 +223,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         ImGui::EndDisabled();
     }
     EndViewColumn();
+    if (save && document_.Dirty()) Save();
     if (scrollToFocused_ && focusedRowY_)
     {
         // The column does not scroll: the window that holds it does.
@@ -314,6 +307,10 @@ void TrainSettingsView::SetTask(schema::TaskSchema const& task)
 
 std::string TrainSettingsView::HeaderNote() const
 {
+    if (!editingAllowed_)
+    {
+        return ReadOnlyWhileRunning;
+    }
     if (!std::filesystem::exists(path_))
     {
         return "New file: Save creates it.";
@@ -323,18 +320,6 @@ std::string TrainSettingsView::HeaderNote() const
         return "Unsaved changes";
     }
     return statusIsError_ ? std::string() : status_;
-}
-
-void TrainSettingsView::DrawHeaderState()
-{
-    if (statusIsError_)
-    {
-        StatusLine(editor::Health::Watch, status_.c_str());
-    }
-    if (!editingAllowed_)
-    {
-        MutedWrapped("Read-only while a process is running.");
-    }
 }
 
 void TrainSettingsView::DrawHeader()
@@ -363,7 +348,10 @@ void TrainSettingsView::DrawHeader()
     {
         Save();
     }
-    DrawHeaderState();
+    if (statusIsError_)
+    {
+        StatusLine(editor::Health::Watch, status_.c_str());
+    }
 }
 
 void TrainSettingsView::DrawVerdict()
@@ -437,6 +425,7 @@ void TrainSettingsView::Revert()
 
 void TrainSettingsView::HandleShortcuts()
 {
+    if (!ImGui::IsAnyItemActive()) changing_ = 0;
     if (!editingAllowed_ || ImGui::GetIO().WantTextInput)
     {
         return; // Ctrl+Z in a text field edits the text, not the document.
@@ -448,10 +437,6 @@ void TrainSettingsView::HandleShortcuts()
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y))
     {
         document_.Redo();
-    }
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
-    {
-        Save();
     }
 }
 
@@ -514,7 +499,7 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     double value = document_.Values()[parameter];
     if (DrawValue(spec, value))
     {
-        document_.Set(parameter, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
+        document_.Set(parameter, value, SameGesture());
         if (focused)
         {
             focused_.reset(); // changed: the mark has done its work
@@ -530,7 +515,7 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     if (document_.IsSet(parameter) && document_.Values()[parameter] != spec.defaultValue)
     {
         char const* const choice = core::ChoiceName(parameter, spec.defaultValue);
-        std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : Shown(spec.defaultValue));
+        std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : editor::NumberAsTyped(spec.defaultValue));
         if (SettingState(SettingMark::Changed, fallback.c_str()))
         {
             document_.Reset(parameter);
@@ -538,8 +523,8 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     }
     else if (parameter == PpoParameter::Environments)
     {
-        // A useful comparison: more environments than threads do not collect faster.
-        std::string const threads = "this PC has " + std::to_string(std::thread::hardware_concurrency()) + " threads";
+        // A useful comparison: more environments than threads do not collect faster. Asked once: the system reads a file.
+        static std::string const threads = "this PC has " + std::to_string(std::thread::hardware_concurrency()) + " threads";
         SettingState(SettingMark::Default, threads.c_str());
     }
     else
@@ -551,7 +536,6 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
 
 char const* TrainSettingsView::Label(PpoParameter parameter)
 {
-    if (MainSetting const* const main = FindMain(parameter)) return main->label;
     char const* const name = core::SpecOf(parameter).name;
     editor::HelpEntry const* const help = editor::FindHelp(name);
     return help != nullptr ? help->title : name;
@@ -585,9 +569,8 @@ bool DrawFactorField(double& value, float width, char const* format)
     return changed;
 }
 
-} // namespace
-
-bool TrainSettingsView::DrawValue(core::PpoParameterSpec const& spec, double& value)
+/** @brief The field of a setting, and its buttons if it has any; true when the value changed. */
+bool DrawValueField(core::PpoParameterSpec const& spec, double& value)
 {
     float const width = ImGui::GetFontSize() * ValueWidthInEms;
     if (spec.choices != nullptr)
@@ -626,6 +609,24 @@ bool TrainSettingsView::DrawValue(core::PpoParameterSpec const& spec, double& va
     float const speed = static_cast<float>((spec.maximum - spec.minimum) / DragPixelsPerRange);
     return ImGui::DragScalar("##value", ImGuiDataType_Double, &value, speed, &spec.minimum, &spec.maximum, "%.4g",
         ImGuiSliderFlags_AlwaysClamp);
+}
+
+} // namespace
+
+bool TrainSettingsView::SameGesture()
+{
+    // The field that changed something and was not left since. A click on a button ends with none active.
+    ImGuiID const field = ImGui::IsItemActive() ? ImGui::GetItemID() : 0;
+    return std::exchange(changing_, field) == field && field != 0;
+}
+
+bool TrainSettingsView::DrawValue(core::PpoParameterSpec const& spec, double& value)
+{
+    // One item with its buttons: what is typed until the field is left is one change, undone at once.
+    ImGui::BeginGroup();
+    bool const changed = DrawValueField(spec, value);
+    ImGui::EndGroup();
+    return changed;
 }
 
 void TrainSettingsView::DrawProbes()
@@ -755,12 +756,12 @@ void TrainSettingsView::DrawOwnRow(editor::AlgorithmEntry const& algorithm, std:
     double value = document_.OwnValue(index);
     if (DrawValue(spec, value))
     {
-        document_.SetOwn(index, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
+        document_.SetOwn(index, value, SameGesture());
         if (focused) focusedOwn_.reset();
     }
     bool const changed = document_.OwnIsSet(index) && document_.OwnValue(index) != spec.defaultValue;
     char const* const choice = core::ChoiceName(spec, spec.defaultValue);
-    std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : Shown(spec.defaultValue));
+    std::string const fallback = "default " + (choice != nullptr ? std::string(choice) : editor::NumberAsTyped(spec.defaultValue));
     if (changed ? SettingState(SettingMark::Changed, fallback.c_str()) : SettingState(SettingMark::Default))
     {
         document_.ResetOwn(index);

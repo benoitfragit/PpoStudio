@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file include/ppokit/editor/program_failure.hpp
+ * @file
  * @brief Why a program the studio started ended with a failure, in plain words.
  * @details An exit code says nothing to a beginner. ppokit-run says why it refuses on its last
  * line that starts with "ppokit-run: "; a program the system ended leaves it in its exit code:
@@ -39,6 +39,8 @@ enum class FailureCause
     AlreadyTraining,
     /** @brief A file of the project is not valid JSON; `detail` is its name. */
     UnreadableFile,
+    /** @brief What the agent was trained with has changed: only a training from scratch can go on. */
+    NeedsFreshStart,
     /** @brief Ended from outside: SIGKILL (as for a lack of memory), SIGTERM, SIGINT or SIGHUP. */
     Killed,
     /** @brief Ended on a fault of its own: any other signal (a segmentation fault, an abort), a fault code on Windows. */

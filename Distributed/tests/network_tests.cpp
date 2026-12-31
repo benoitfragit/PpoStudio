@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Distributed/tests/network_tests.cpp
+ * @file
  * @brief Two ppokit-worker and a main program on this computer, over TCP: paired, busy, killed, frozen, back again.
  */
 #include "check.hpp"
@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 
@@ -68,7 +69,13 @@ public:
         process_ = std::make_unique<ChildProcess>(program_, arguments, fs::path(), ChildProcess::Streams::Console);
         Check(Await([&] { return !Code().empty(); }), "the worker draws a code");
     }
-    void Kill() { process_.reset(); }
+    /** @brief It has ended once this returns: the next one refuses to start while its folder is taken. */
+    void Kill()
+    {
+        process_->Kill();
+        Check(Await([&] { return ExitCode().has_value(); }), "a worker that is killed ends");
+        process_.reset();
+    }
     std::optional<int> ExitCode() { return process_->ExitCode(); }
 
     std::string Code() const
@@ -148,6 +155,15 @@ int PlayMain(fs::path const& project, fs::path const& report)
     return EXIT_FAILURE;
 }
 
+/** @brief How long `action` takes. */
+template<typename Action>
+std::chrono::steady_clock::duration Timed(Action&& action)
+{
+    auto const begun = std::chrono::steady_clock::now();
+    action();
+    return std::chrono::steady_clock::now() - begun;
+}
+
 /** @brief A computer that announces itself and does nothing else. */
 void OtherPrograms(std::uint16_t port)
 {
@@ -187,20 +203,74 @@ void OtherPrograms(std::uint16_t port)
         }
     });
     {
-        ComputersSeen const seen = ComputerWatch().Look(1s);
+        ComputerWatch watch;
+        ComputersSeen seen;
+        Await([&] {
+            seen = watch.Look(100ms);
+            return StateOf(seen, "PC-Ancien") != ComputerState::Offline && StateOf(seen, "PC-Windows") != ComputerState::Offline
+                && StateOf(seen, "PC-Voisin") != ComputerState::Offline;
+        });
         Check(StateOf(seen, "PC-Ancien") == ComputerState::OtherVersion, "another version is told");
         Check(StateOf(seen, "PC-Windows") == ComputerState::OtherVariant, "another system is told");
         Check(StateOf(seen, "PC-Voisin") == ComputerState::NotAdded, "a computer that was not added is shown");
         Check(std::all_of(seen.computers.begin(), seen.computers.end(), [](WatchedComputer const& computer) { return !computer.advice.empty(); }), "with what to do");
         NetworkComputers computers;
+        bool helped = false;
+        Check(Await([&] {
+            std::vector<std::string> notes;
+            helped = helped || !computers.Gather(100ms, notes).empty();
+            return Has(notes, "PC-Ancien does not help. It has PPOStudio 0.1.0") && Has(notes, "PC-Windows does not help. It runs windows-x86");
+        }), "the job says why");
+        Check(!helped, "none of them helps");
         std::vector<std::string> notes;
-        Check(computers.Gather(1s, notes).empty(), "none of them helps");
-        Check(Has(notes, "PC-Ancien does not help. It has PPOStudio 0.1.0") && Has(notes, "PC-Windows does not help. It runs windows-x86"), "the job says why");
+        Check(Timed([&] { computers.Gather(20s, notes); }) < 10s, "a computer that says it cannot help is not waited for");
     }
     stop = true;
     announcer.join();
+    {
+        std::vector<std::string> notes;
+        auto const waited = Timed([&] { NetworkComputers().Gather(10s, notes); });
+        Check(Has(notes, "PC-Ancien does not help. Start ppokit-worker there"), "a computer that is switched off is told");
+        Check(waited > 2s && waited < 10s, "after the time of two announcements at least, and not of the whole patience");
+    }
     paired.Remove("pc-ancien");
     paired.Remove("PC-Windows");
+}
+
+/** @brief A computer whose first word is that it still helps the command that just ended: its next one counts. */
+void FormerCommand(std::uint16_t port)
+{
+    PairedComputers paired;
+    transport::DatagramSocket socket(0, true);
+    protocol::Announcement self;
+    self.version = host::Version();
+    self.variant = host::Variant();
+    self.name = "PC-Libre";
+    self.worker[0] = 4;
+    self.busy = true;
+    PairedComputer known;
+    known.code = "K7QM4TXB9RWD2HPC";
+    known.ticket = std::string(64, '0');
+    known.id = protocol::Hex(self.worker);
+    known.name = self.name;
+    paired.Put(known);
+
+    NetworkComputers computers;
+    std::atomic<bool> offered{false};
+    std::thread announcer([&] {
+        for (int second = 0; second < 3; ++second)
+        {
+            for (std::uint16_t offset = 0; offset < transport::Ports; ++offset) socket.Send(protocol::Encode(self), {0x7F000001U, static_cast<std::uint16_t>(port + offset)});
+            self.busy = false;
+            auto const heard = socket.Receive(1s);
+            if (heard && protocol::DecodeOffer(heard->datagram.data(), heard->datagram.size())) offered = true;
+        }
+    });
+    std::vector<std::string> notes;
+    computers.Gather(3s, notes);
+    announcer.join();
+    Check(offered, "a computer that is free a second later is asked to help");
+    paired.Remove("PC-Libre");
 }
 
 /** @brief Someone who tries codes on a main program, as fast as it can. */
@@ -239,18 +309,21 @@ void SilentConnections(std::uint16_t port)
     coordinator::Hub hub(std::move(settings));
     std::vector<std::unique_ptr<transport::ByteStream>> silent;
     for (std::size_t count = 0; count < coordinator::Hub::MaximumPending; ++count) silent.push_back(transport::Connect({0x7F000001U, hub.Port()}, 2s));
-    std::this_thread::sleep_for(500ms);
-    std::size_t open = 0;
-    for (auto const& stream : silent)
-    {
+    auto const isOpen = [](std::unique_ptr<transport::ByteStream> const& stream) {
         std::uint8_t byte = 0;
         try
         {
             stream->Read(&byte, 1, 0ms);
-            ++open;
+            return true;
         }
-        catch (transport::StreamClosed const&) {}
-    }
+        catch (transport::StreamClosed const&)
+        {
+            return false;
+        }
+    };
+    // They are taken in order: once the last one is closed, the fate of each is known.
+    Await([&] { return !isOpen(silent.back()); });
+    auto const open = static_cast<std::size_t>(std::count_if(silent.begin(), silent.end(), isOpen));
     Check(open == coordinator::Hub::MaximumPendingFromOne, "an address does not take every place (" + std::to_string(open) + ")");
 }
 
@@ -340,7 +413,13 @@ void ComputersOfANetwork(fs::path const& self, fs::path const& worker, fs::path 
         Check(Await([&] { return StateOf(watch.Look(200ms), "PC-Salon") == ComputerState::Busy; }), "Studio sees that it works");
         {
             NetworkComputers others;
-            Check(others.Gather(1500ms, notes).empty() && Has(notes, "already helps"), "another main program is told that it is busy");
+            bool helped = false;
+            Check(Await([&] {
+                notes.clear();
+                helped = helped || !others.Gather(1500ms, notes).empty();
+                return Has(notes, "already helps");
+            }) && !helped, "another main program is told that it is busy");
+            Check(Timed([&] { others.Gather(20s, notes); }) < 10s, "and does not wait for the end of the other work");
             notes.clear();
         }
 
@@ -369,6 +448,21 @@ void ComputersOfANetwork(fs::path const& self, fs::path const& worker, fs::path 
     Check(Await([&] { return std::all_of(processes.begin(), processes.end(), Dead); }, 5s), "it is killed: no program is left on the others");
     std::vector<std::string> notes;
     Check(NetworkComputers().Gather(20s, notes).size() == 2, "they are free for the next one");
+    {
+        NetworkComputers one;
+        NetworkComputers other;
+        std::vector<std::string> said;
+        std::size_t shared = 0;
+        auto const waited = Timed([&] {
+            auto elsewhere = std::async(std::launch::async, [&] { return other.Gather(20s, said).size(); });
+            shared = one.Gather(20s, notes).size();
+            shared += elsewhere.get();
+        });
+        Check(shared == 2 && waited < 10s, "two commands at once share them, and none waits for the other");
+        said.insert(said.end(), notes.begin(), notes.end());
+        Check(said.size() == 2 && Has({said[0]}, " does not help. It already helps another main program.") && Has({said[1]}, " does not help. It already helps another main program."),
+            "each says why it has one only");
+    }
 
     std::string const former = second.Code();
     second.Kill();
@@ -442,8 +536,9 @@ int main(int argc, char** argv)
     if (mode == "main" && argc == 4) return PlayMain(fs::u8path(argv[2]), fs::u8path(argv[3]));
     if (argc != 3) return EXIT_FAILURE;
     fs::path const worker = fs::absolute(fs::u8path(argv[2]));
-    // Ports of its own, so that several of these tests may run at the same time.
-    std::uint16_t const port = static_cast<std::uint16_t>(20000 + 4 * (std::random_device{}() % 2500));
+    // CTest runs several tests at the same time: each draws among ports of its own (the others: tests/loopback_computers.py).
+    std::uint32_t const first = mode == "frozen" ? 22000 : 20000;
+    std::uint16_t const port = static_cast<std::uint16_t>(first + 4 * (std::random_device{}() % 500));
     Set("PPOKIT_COMPUTERS_LOOPBACK", std::to_string(port));
     TemporaryFolder folder;
     Set("PPOKIT_COMPUTERS_DIR", (folder.Path() / "computers").u8string());
@@ -452,6 +547,7 @@ int main(int argc, char** argv)
         if (mode == "network")
         {
             OtherPrograms(port);
+            FormerCommand(port);
             CodesTriedInALoop(port);
             SilentConnections(port);
             OffersOfAStranger(port, worker, folder.Path());

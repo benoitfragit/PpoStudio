@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file studio/tests/support/computers_program.cpp
+ * @file
  * @brief A ppokit-run without a network, for the tests of the studio: the commands `computers` of
  *        docs/reference/computers.md, played from the files of PPOKIT_COMPUTERS_DIR.
  * @details network.json: the computers that would be seen, and "problem". computers.json: those added, in the format of

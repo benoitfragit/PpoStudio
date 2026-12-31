@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/categorical_policy_tests.cpp
+ * @file
  * @brief Categorical heads end to end: task.json and graph.json validation, a mixed
  *        Gaussian + Bernoulli + categorical policy learned by PPO, masks, checkpoints and
  *        resume, and a categorical team policy learned by the hosted MAPPO trainer.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file tests/fuzz/distributed_targets.cpp
+ * @file
  * @brief What another computer sends, true or not, and what is kept about the others.
  */
 #include "fuzz_target.hpp"
@@ -79,9 +79,9 @@ void ReadMessage(std::string const& content)
 protocol::Project SomeProject()
 {
     protocol::Project project;
-    project.name = "Cloudbreak";
-    project.folder = "cloudbreak";
-    for (char const* const path : {"cloudbreak/environment.so", "cloudbreak/project.json", "shared/map.bin"})
+    project.name = "Harbor";
+    project.folder = "harbor";
+    for (char const* const path : {"harbor/environment.so", "harbor/project.json", "shared/map.bin"})
     {
         protocol::ManifestFile file;
         file.path = path;
@@ -242,7 +242,7 @@ std::vector<std::string> Notebooks()
     std::filesystem::path const folder = Scratch() / "worker-seed";
     distributed::worker::Notebook notebook(folder);
     notebook.Meet({}, {});
-    notebook.Allow({}, {"Cloudbreak", std::string(64, 'c'), true});
+    notebook.Allow({}, {"Harbor", std::string(64, 'c'), true});
     return {ReadFile(folder / "worker.json")};
 }
 
@@ -371,7 +371,8 @@ std::vector<std::string> Trials()
     score.score = 0.5;
     score.stoppedAt = 3;
     return {TextOf(tools::Encode({tools::TrialMessageKind::Order, 1, tools::OrderContents(order)})),
-        TextOf(tools::Encode({tools::TrialMessageKind::Done, 1, tools::ScoreContents(score)}))};
+        TextOf(tools::Encode({tools::TrialMessageKind::Done, 1, tools::ScoreContents(score)})),
+        TextOf(tools::Encode({tools::TrialMessageKind::Working, 0, {}}))};
 }
 
 /** @brief Nothing but the two folders is in `root`: no file that arrives leaves its own, and none is left half written. */

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/run/campaign_messages.hpp
+ * @file
  * @brief The messages of a campaign whose seed groups are played by several computers.
  * @details The main program sends a campaign, then packets of seed groups of it, each once the former one is answered. The other
  * one plays without waiting for the next packet, and answers each of them, soon, with what it has finished since its last answer,

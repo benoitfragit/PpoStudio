@@ -11,10 +11,12 @@ The games are small and need only numpy: their spaces are stand-ins for those of
 import argparse
 import hashlib
 import json
+import multiprocessing
 import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -188,6 +190,80 @@ def meet(place):
                    "            assert not self.first, 'the first one failed'\n            while True: pass\n"))
         self.refuses("game.py, line", "the first one failed", arguments=("--updates", "1", "--threads", "1", "--fresh"))
 
+    def closing(self, leave, environments, codes=(0, 1), step=0):
+        """
+        Plays games whose close() calls leave(): to the end of a training (code 0), then until one of them fails while the
+        others play a step of that many seconds, whose answer is not read (code 1).
+        """
+        self.write("training.json", {"schema": "ppokit.train/1",
+                                     "ppo": dict(TRAINING["ppo"], rollout_steps=42 * environments, environments=environments)})
+        close = ("    def close(self):\n        pass", "    def close(self):\n        leave()")
+        fails = ("            self.dice = random.Random(seed)\n",
+                 "            self.dice = random.Random(seed)\n            self.first = seed == 4\n")
+        plays = ("        self.steps += 1\n", "        self.steps += 1\n        if self.steps == 3:\n"
+                 f"            assert not self.first, 'the first one failed'\n            time.sleep({step})\n")
+        for code in codes:
+            self.game(LINE + "\n\nimport json\nimport os\nimport time\n" + leave,
+                      *((close, fails, plays) if code else (close,)))
+            for file in [*self.project.glob("closing.*"), *self.project.glob("closed.*")]:
+                file.unlink()
+            self.run_it("train", "--updates", "1", "--threads", "1", "--fresh", code=code)
+            yield code
+
+    def test_the_games_of_a_training_may_write_one_file_when_they_close(self):
+        """Each game adds its line to those of the others: if they closed at the same time, some would be lost."""
+        for code in self.closing("""
+def leave():
+    lines = json.load(open('closed.json')) if os.path.exists('closed.json') else []
+    time.sleep(0.01)
+    with open('closed.json', 'w') as file:
+        json.dump(lines + [os.getpid()], file)
+""", environments=4):
+            with self.subTest(code=code):
+                self.assertEqual(len(set(json.loads((self.project / "closed.json").read_text()))), 4)
+
+    def test_a_game_that_takes_time_to_close_does_not_hold_the_others(self):
+        """Each game waits, in its close, for the others to close too: one after the other, they would never meet."""
+        for code in self.closing("""
+def leave():
+    open(f'closing.{os.getpid()}', 'w').close()
+    while sum(name.startswith('closing.') for name in os.listdir('.')) < 3:
+        time.sleep(0.01)
+    open(f'closed.{os.getpid()}', 'w').close()
+""", environments=3, step=0.5):
+            with self.subTest(code=code):
+                self.assertEqual(len(list(self.project.glob("closed.*"))), 3)
+
+    def test_a_game_keeps_its_time_to_close_while_the_others_end(self):
+        """Each one closes after the one before it, as if they shared a processor: the last ends long after its two seconds."""
+        for _ in self.closing("""
+def leave():
+    number = 0
+    while True:
+        try:
+            open(f'closing.{number}', 'x').close()
+            break
+        except FileExistsError:
+            number += 1
+    while number > 0 and not os.path.exists(f'closed.{number - 1}'):
+        time.sleep(0.01)
+    time.sleep(0.9)
+    open(f'closed.{number}', 'w').close()
+""", environments=4, codes=(0,)):
+            self.assertEqual(len(list(self.project.glob("closed.*"))), 4)
+
+    def test_the_games_that_never_close_are_ended_together(self):
+        """One after the other, with two seconds each, they would hold the training for 16 seconds."""
+        for _ in self.closing("""
+def leave():
+    open(f'closing.{os.getpid()}', 'w').close()
+    while True:
+        time.sleep(1)
+""", environments=8, codes=(0,)):
+            closing = [file.stat().st_mtime for file in self.project.glob("closing.*")]
+            self.assertEqual(len(closing), 8)
+            self.assertLess(time.time() - min(closing), 10)
+
     def test_an_evaluation_is_repeatable_and_its_episodes_differ(self):
         self.run_it("train", "--updates", "1")
         reports = []
@@ -315,6 +391,28 @@ def meet(place):
         os.kill(game, 9)
         self.fail("the game still runs")
 
+    def test_a_game_that_dies_is_told_while_its_helper_still_runs(self):
+        """A program that the game started by a fork has what the game had open: it must not keep the training waiting."""
+        if "fork" not in multiprocessing.get_all_start_methods():
+            self.skipTest("no program is started by a fork here")
+        self.game(LINE + """
+
+def assist():
+    open(f'helper.{os.getpid()}', 'w').close()
+    for output in (1, 2):  # those of the training, which this test reads until their end
+        os.close(output)
+    time.sleep(600)
+""", ("import random\n", "import multiprocessing\nimport os\nimport random\nimport signal\nimport time\n"),
+                  ("        self.pace = pace\n", "        self.pace = pace\n"
+                   "        multiprocessing.get_context('fork').Process(target=assist, daemon=True).start()\n"),
+                  ("        self.steps += 1\n", "        self.steps += 1\n        if self.steps == 5:\n"
+                   "            os.kill(os.getpid(), signal.SIGKILL)\n"))
+        try:
+            self.refuses("the Python program of game.py ended unexpectedly")
+        finally:
+            for helper in self.project.glob("helper.*"):
+                os.kill(int(helper.suffix[1:]), signal.SIGKILL)
+
     def test_a_continuous_action_covers_the_range_of_the_game(self):
         self.write("task.json", dict(TASK, actions={"move": {"head": "gaussian", "names": ["push"], "bounds": [-1, 1],
                                                              "map": "clip"}}))
@@ -416,6 +514,14 @@ def meet(place):
         self.game(LINE, ('"pace": self.pace}', '"speed": self.pace}'))
         self.run_it("train", "--updates", "1", "--fresh")
         self.refuses('metric "pace"', "speed, won", command="eval", arguments=())
+
+    def test_a_game_of_the_former_gym_is_told_what_to_return(self):
+        """Its reset gives the observation alone, and its step one flag for the two ends."""
+        self.game(LINE, ("return numpy.array([self.place, self.pace]), {}", "return numpy.array([self.place, self.pace])"))
+        self.refuses("reset() must return 2 values (observation, info): it returned 1")
+        self.game(LINE, ("won or lost,\n                self.steps == 50, {", "won or lost or self.steps == 50, {"))
+        self.refuses("step() must return 5 values (observation, reward, terminated, truncated, info): it returned 4")
+        self.assertIn("it returned 4", self.run_it("check", code=1))
 
     def test_a_game_that_ends_the_program_ends_the_training_cleanly(self):
         for ending in ("raise SystemExit(0)", "import os; os._exit(0)"):
@@ -623,6 +729,37 @@ class PythonTeams(PythonGames):
         self.game(team, ("if not gone[name] and not over[name]]\n",
                          "if not gone[name] and not over[name]]\n        if self.steps == 4:\n            self.agents.insert(0, 'one')\n"))
         self.refuses(*refusal)
+
+    def test_an_agent_that_the_game_forgets_is_told(self):
+        """Without a reward or an observation, or with those of another name, it would learn from zeros."""
+        rewards, views = "{name: 1.0 for name in playing}", "        return self.views(), "
+        for given in ("{'one': 1.0}", "{'agent_1': 1.0, 'agent_2': 1.0}", "{name: 1.0 for name in self.agents}"):
+            self.game(TEAM, (rewards, given))
+            forgotten = "two" if given == "{'one': 1.0}" else "one"
+            self.refuses(f'step() gave no reward to the agent "{forgotten}"')
+        self.assertIn('no reward to the agent "one"', self.run_it("check", code=1))
+        self.game(TEAM, (views, "        views = self.views()\n        del views['two']\n        return views, "))
+        self.refuses('reset() showed nothing to the agent "two"')
+        self.game(TEAM, ("        return (self.views(), ", "        views = self.views()\n        if self.steps == 4:\n"
+                         "            del views['two']\n        return (views, "))
+        self.refuses('step() showed nothing to the agent "two"')
+        # A dictionary with a default value answers for every agent.
+        self.game(TEAM, (rewards, "__import__('collections').defaultdict(float)"))
+        self.run_it("train", "--updates", "1", "--fresh")
+
+    def test_an_agent_may_have_no_reward_of_its_own_when_there_are_several(self):
+        """The points are then those of info["rewards"], and the reward of the game is not read."""
+        task = json.loads((self.project / "task.json").read_text(encoding="utf-8"))
+        self.write("task.json", dict(task, rewards={"Goal": {}, "Effort": {}}))
+        self.game(TEAM, ("{name: 1.0 for name in playing}", "{}"),
+                  ('{"alone": len(self.agents) < 2}', '{"alone": len(self.agents) < 2, "rewards": {"Goal": 1.0}}'))
+        self.run_it("train", "--updates", "1")
+
+    def test_a_team_of_the_former_api_is_told_what_to_return(self):
+        self.game(TEAM, ("return self.views(), {name: {} for name in self.agents}", "return self.views()"))
+        self.refuses("reset() must return 2 values (observations, infos): it returned 1")
+        self.game(TEAM, ("1.0 for name in playing}, gone, over,", "1.0 for name in playing}, over,"))
+        self.refuses("step() must return 5 values (observations, rewards, terminations, truncations, infos): it returned 4")
 
     def test_an_agent_still_listed_after_it_ended_has_not_joined(self):
         """Some games leave the names of those that ended in their list: nothing changes for them."""

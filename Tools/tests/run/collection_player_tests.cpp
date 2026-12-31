@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
- * @file Tools/tests/run/collection_player_tests.cpp
+ * @file
  * @brief A span of environments played by the program of another computer: what it answers late is dropped, and an answer that is
  *        damaged, of others, or that never comes means that the computer is lost. The training itself: tests/collection.py.
  */
@@ -39,9 +39,10 @@ public:
 
     std::optional<Bytes> Receive(std::chrono::milliseconds) override
     {
-        if (answers_.empty())
+        if (answers_.empty() || std::chrono::steady_clock::now() < whole_)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (!answers_.empty()) ++arrived_;
             return std::nullopt;
         }
         Bytes message = std::move(answers_.front());
@@ -51,9 +52,15 @@ public:
         return message;
     }
 
+    /** @brief What comes takes `time` from now: its bytes arrive one after the other. */
+    void ArriveIn(std::chrono::milliseconds time) { whole_ = std::chrono::steady_clock::now() + time; }
+    std::uint64_t ArrivedBytes() const noexcept override { return arrived_; }
+
 private:
     Answer answer_;
     std::deque<Bytes> answers_;
+    std::chrono::steady_clock::time_point whole_{};
+    std::uint64_t arrived_ = 0;
 };
 
 /** @brief A rollout in which nobody ends an episode and every reward is 0.5. */
@@ -198,6 +205,37 @@ void DropsWhatIsLate(Game const& game)
     Check(player.Collect(game.order, game.nobodyStops).size() == 4, "and the next one is played");
 }
 
+/** @brief A message that takes longer than the silence allowed: its bytes keep coming. */
+void WaitsForASlowNetwork(Game const& game)
+{
+    auto const program = std::make_shared<ScriptedPlayer>(game.Well([&](tools::CollectionMessageHead head, Bytes const&) { return game.Rollouts(head.number); }));
+    tools::RemotePlayer player(game.setup, program, 2, {}, Silence);
+    player.Prepare(game.start);
+    program->ArriveIn(3 * Silence);
+    std::size_t played = 0;
+    std::string const lost = FailureOf([&] { played = player.Collect(game.order, game.nobodyStops).size(); });
+    Check(played == 4, "a slow network is not a program that hangs: " + lost);
+}
+
+/** @brief A game may take minutes to load there: a stop does not wait for it, but it leaves out nobody who answers. */
+void HearsAStop(Game const& game)
+{
+    auto const stops = [] { return true; };
+    auto const program = std::make_shared<ScriptedPlayer>(game.Well([&](tools::CollectionMessageHead head, Bytes const&) { return game.Rollouts(head.number); }));
+    tools::RemotePlayer quick(game.setup, program, 2, {}, std::chrono::seconds(60), stops);
+    program->ArriveIn(Silence);
+    Check(FailureOf([&] { quick.Prepare(game.start); }).empty(), "a computer that answers is not left out by a stop");
+    program->ArriveIn(3 * Silence);
+    std::size_t played = 0;
+    Check(FailureOf([&] { played = quick.Collect(game.order, game.nobodyStops).size(); }).empty() && played == 4, "the update in progress is finished");
+
+    auto const nothing = std::make_shared<ScriptedPlayer>([](tools::CollectionMessageHead, Bytes const&) { return std::vector<Bytes>(); });
+    tools::RemotePlayer loading(game.setup, nothing, 2, {}, std::chrono::seconds(2), stops);
+    auto const begun = std::chrono::steady_clock::now();
+    std::string const lost = FailureOf([&] { loading.Prepare(game.start); });
+    Check(Contains(lost, "stop") && std::chrono::steady_clock::now() - begun < std::chrono::seconds(8), "a stop does not wait for a game that loads there: " + lost);
+}
+
 void LosesWhoAnswersBadly(Game const& game)
 {
     Check(Contains(game.LossWith([](tools::CollectionMessageHead, Bytes const&) -> std::vector<Bytes> { throw std::length_error("too long"); }), "too long"),
@@ -274,6 +312,8 @@ int main()
         PlaysASpan(game);
         KeepsUnsafeBlocksToOneThread(game.setup);
         DropsWhatIsLate(game);
+        WaitsForASlowNetwork(game);
+        HearsAStop(game);
         LosesWhoAnswersBadly(game);
         KnowsWhatIsNotSound(game);
     }
