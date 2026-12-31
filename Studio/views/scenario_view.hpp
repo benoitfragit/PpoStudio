@@ -79,6 +79,8 @@ public:
      * @return True for a supported value while editing is enabled.
      */
     bool CanEditExternal(std::string const& pointer) const noexcept;
+    /** @brief Whether task.json declares this value of the curriculum file with decimals (editor::TakesDecimals). */
+    bool TakesDecimals(std::string const& pointer) const;
     /**
      * @brief Saves the scenario (validated by the environment) and the curriculum.
      * @details A curriculum of the common format is first written apart and checked as a

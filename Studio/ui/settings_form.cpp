@@ -195,6 +195,7 @@ bool FormDrawer::DrawWidget(SettingsJson const& value, Pointer const& pointer, f
         return false;
     }
     std::string const path = pointer.to_string();
+    bool const decimals = value.is_number_float() || access_->TakesDecimals(path);
     ImGui::PushID(path.c_str());
     ImGui::SetNextItemWidth(width);
     if (value.is_boolean())
@@ -205,7 +206,7 @@ bool FormDrawer::DrawWidget(SettingsJson const& value, Pointer const& pointer, f
             access_->Set(path, edited);
         }
     }
-    else if (value.is_number_unsigned())
+    else if (value.is_number_unsigned() && !decimals)
     {
         std::uint64_t edited = value.get<std::uint64_t>();
         if (ImGui::InputScalar("##value", ImGuiDataType_U64, &edited))
@@ -213,7 +214,7 @@ bool FormDrawer::DrawWidget(SettingsJson const& value, Pointer const& pointer, f
             access_->Set(path, edited);
         }
     }
-    else if (value.is_number_integer())
+    else if (value.is_number_integer() && !decimals)
     {
         std::int64_t edited = value.get<std::int64_t>();
         if (ImGui::InputScalar("##value", ImGuiDataType_S64, &edited))

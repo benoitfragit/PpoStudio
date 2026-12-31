@@ -202,6 +202,7 @@ class CurriculumAccess final : public SettingsFormAccess
 public:
     explicit CurriculumAccess(ScenarioView& view) noexcept : view_(view) {}
     bool CanEdit(std::string const& pointer) const override { return view_.CanEditExternal(pointer); }
+    bool TakesDecimals(std::string const& pointer) const override { return view_.TakesDecimals(pointer); }
     void Set(std::string const& pointer, Json value) override { view_.SetExternalScalar(pointer, std::move(value)); }
 
 private:
@@ -426,6 +427,11 @@ bool ScenarioView::CanEditExternal(std::string const& pointer) const noexcept
     catch (...) { return false; }
 }
 
+bool ScenarioView::TakesDecimals(std::string const& pointer) const
+{
+    return task_ && editor::IsCommonCurriculum(externalCurriculum_) && editor::TakesDecimals(*task_, pointer);
+}
+
 bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
 {
     if (!CanEditExternal(pointer)) return false;
@@ -433,7 +439,8 @@ bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
     {
         if (editor::IsCommonCurriculum(externalCurriculum_))
         {
-            if (std::string problem = editor::CurriculumEditProblem(externalCurriculum_, pointer, value); !problem.empty())
+            std::string problem = editor::CurriculumEditProblem(externalCurriculum_, pointer, value, task_ ? &*task_ : nullptr);
+            if (!problem.empty())
             {
                 status_ = std::move(problem);
                 statusIsError_ = true;

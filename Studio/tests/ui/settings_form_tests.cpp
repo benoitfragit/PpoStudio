@@ -41,6 +41,7 @@ public:
     {
     }
     bool CanEdit(std::string const& pointer) const override { return editable_.count(pointer) != 0; }
+    bool TakesDecimals(std::string const&) const override { return decimals; }
     void Set(std::string const& pointer, SettingsJson value) override
     {
         edits.emplace_back(pointer, value);
@@ -48,6 +49,7 @@ public:
     }
 
     std::vector<std::pair<std::string, SettingsJson>> edits;
+    bool decimals = false;
 
 private:
     SettingsJson& document_;
@@ -191,6 +193,27 @@ void AClickReachesTheOwner()
         "the form then shows the new value, and the other record is untouched: " + text);
 }
 
+/** @brief A file that says 1 for 1.0: its owner alone knows that 1.5 may be typed there. */
+void AWholeNumberMayTakeDecimals()
+{
+    for (bool const decimals : {false, true})
+    {
+        SettingsJson document = SettingsJson::parse(R"({"width": 1})");
+        RecordingAccess access(document, {"/width"});
+        access.decimals = decimals;
+        FormHost host{&document, &access, {}};
+        Frame(host);
+        for (float x = 12.F; x < ImGui::GetIO().DisplaySize.x && ImGui::GetActiveID() == 0; x += 24.F) Click(host, ImVec2(x, 20.F));
+        Check(ImGui::GetActiveID() != 0, "the click enters the only field");
+        ImGui::GetIO().AddInputCharactersUTF8("1.5");
+        Frame(host);
+        ImGui::ClearActiveID();
+        Frame(host);
+        Check(document.at("width") == SettingsJson(decimals ? 1.5 : 1.0),
+            std::string(decimals ? "decimals are taken" : "a whole number stays whole") + ", got: " + document.dump());
+    }
+}
+
 void RootsOfEveryShape()
 {
     SettingsJson const plain = "a state written as text";
@@ -299,6 +322,7 @@ int Run()
     ReadOnlyFormSaysEverything();
     WidgetsOnlyWhereAllowed();
     AClickReachesTheOwner();
+    AWholeNumberMayTakeDecimals();
     RootsOfEveryShape();
     EditableSettingsAreGrouped();
 

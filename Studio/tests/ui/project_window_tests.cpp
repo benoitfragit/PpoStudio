@@ -2216,6 +2216,7 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
     {
         nlohmann::ordered_json byHand = expected;
         byHand["stages"][0]["payload"]["start_distance"] = nlohmann::ordered_json::parse("[0.6, 0.2]");
+        byHand["stages"][1]["payload"]["start_distance"] = nlohmann::ordered_json::parse("[1, 1]");
         WriteOrderedJson(file, byHand);
         std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(4));
         std::this_thread::sleep_for(std::chrono::milliseconds(1100));
@@ -2224,6 +2225,8 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
         Check(view.SetExternalScalar("/stages/1/promotion/window", std::uint64_t{50}) && window.SaveAll()
                 && view.Status() == "Curriculum saved.",
             "the rule of a stage is saved beside a value written by hand: " + view.Status());
+        Check(view.SetExternalScalar("/stages/1/payload/start_distance/1", 1.2),
+            "a number that the task declares with decimals takes them, also written \"1\" by hand: " + view.Status());
         Check(view.SetExternalScalar("/stages/0/payload/start_distance/0", 0.7) && !window.SaveAll()
                 && view.Status() == "Not saved: Stage 'near' sets Start distance from 0.7 to 0.2: the first number cannot be above the second.",
             "that value is checked once the page changes it: " + view.Status());

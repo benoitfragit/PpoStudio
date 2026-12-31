@@ -52,15 +52,24 @@ bool IsCommonCurriculum(SettingsJson const& document) noexcept;
 bool CurriculumValueEditable(SettingsJson const& document, std::string const& pointer) noexcept;
 
 /**
+ * @brief Whether a value a stage sets belongs to a parameter that task.json declares as "float": it takes decimals, also
+ *        where the file says 1 for 1.0.
+ * @param pointer JSON pointer of the value, or of one end of a range.
+ */
+bool TakesDecimals(schema::TaskSchema const& task, std::string const& pointer);
+
+/**
  * @brief Why a value cannot take the place of the one at `pointer`, in plain words.
  * @param document The curriculum document.
  * @param pointer A pointer for which CurriculumValueEditable returns true.
  * @param value The new value.
+ * @param task The task of the project when it reads: see TakesDecimals.
  * @return Empty when the value can be taken: a number for a number (a whole one for a whole
  *         one), a switch for a switch, a share of episodes from 1 to 100 %, at least one
  *         episode or update.
  */
-std::string CurriculumEditProblem(SettingsJson const& document, std::string const& pointer, SettingsJson const& value);
+std::string CurriculumEditProblem(SettingsJson const& document, std::string const& pointer, SettingsJson const& value,
+    schema::TaskSchema const* task = nullptr);
 
 /**
  * @brief The value a field of a promotion rule saves for what was typed in it.
