@@ -217,7 +217,7 @@ void ScenarioView::DrawStageRuleOptions(std::size_t index)
         if (metric.empty())
             HelpMark("Set conditions under Evaluation > Suite settings > Pass if. A suite with no conditions passes on its first run.");
         else if (editor::IsRateMetric(metric))
-            HelpMark("Enter the minimum rate above, from 0 to 1. For 80%, enter 0.8.");
+            HelpMark("Enter the minimum rate above, from 0 to 1. For 80 %, enter 0.8.");
         else
             HelpMark("Enter the minimum value above. For an upper limit, choose Suite passes and set it under Evaluation > Suite settings > Pass if.");
     }

@@ -109,15 +109,38 @@ std::string ValueText(double value)
     return text;
 }
 
-/** @brief Display only. The evaluator stores and compares rates as fractions. */
+/** @brief Display only: the evaluator stores and compares rates as fractions. A target reads as its file gives it. */
 std::string MetricText(std::string const& metric, double value, std::vector<schema::EpisodeMetric> const& metrics)
 {
     if (!std::isfinite(value)) return "n/a";
-    if (editor::IsRateMetric(metric)) return ValueText(value * 100.) + "%";
+    if (editor::IsRateMetric(metric)) return ValueText(value * 100.) + " %";
     if (metric == "mean_length") return ValueText(value) + " steps";
     for (auto const& item : metrics)
         if (!item.unit.empty() && item.name + ".mean" == metric) return ValueText(value) + " " + item.unit;
     return ValueText(value);
+}
+
+/** @brief What was measured: a rate in whole percents, as on the other pages, with decimals only to tell it from its target. */
+std::string ScoreText(std::string const& metric, double value, std::vector<schema::EpisodeMetric> const& metrics,
+    double target = std::numeric_limits<double>::quiet_NaN())
+{
+    if (!std::isfinite(value) || !editor::IsRateMetric(metric)) return MetricText(metric, value, metrics);
+    // 1 above the target, -1 below, 0 when they read the same.
+    auto const side = [target](double percent) {
+        double const gap = percent - target * 100.;
+        return std::abs(gap) < 1e-6 ? 0 : (gap > 0. ? 1 : -1);
+    };
+    constexpr int MostDecimals = 4;
+    int decimals = 0;
+    double shown = std::round(value * 100.);
+    for (double scale = 10.; std::isfinite(target) && side(shown) != side(value * 100.) && decimals < MostDecimals; scale *= 10.)
+    {
+        shown = std::round(value * 100. * scale) / scale;
+        ++decimals;
+    }
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.*f %%", decimals, shown);
+    return text;
 }
 
 std::string MetricLabel(std::string const& name, std::vector<schema::EpisodeMetric> const& metrics)
@@ -714,7 +737,7 @@ void EvaluationView::DrawTrainingSummary(std::vector<runtime::EvaluationRecord c
         ImGui::TableNextColumn();
     }
     ImGui::PushTextWrapPos(0.F);
-    TitleText(MetricText(metric, value, metrics).c_str(), 1.8F);
+    TitleText((gate ? ScoreText(metric, value, metrics, gate->threshold) : ScoreText(metric, value, metrics)).c_str(), 1.8F);
     ImGui::PopTextWrapPos();
     if (gate)
     {
@@ -735,7 +758,7 @@ void EvaluationView::DrawTrainingSummary(std::vector<runtime::EvaluationRecord c
         {
             ImPlot::SetupAxes("update", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             bool const rate = editor::IsRateMetric(metric);
-            if (rate) ImPlot::SetupAxisFormat(ImAxis_Y1, "%.4g%%");
+            if (rate) ImPlot::SetupAxisFormat(ImAxis_Y1, "%.4g %%");
             if (gate && std::isfinite(gate->threshold))
             {
                 double const threshold = gate->threshold * (rate ? 100. : 1.);
@@ -810,7 +833,7 @@ void EvaluationView::DrawCampaignRow(runtime::EvaluationRecord const& campaign, 
     {
         ImGui::PushStyleColor(ImGuiCol_Text, gate.passed ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : HealthColor(editor::Health::Watch));
         ImGui::TextWrapped("%s  %s  (%s %s)", gate.metric.c_str(),
-            MetricText(gate.metric, gate.value, document_.Metrics()).c_str(), gate.comparison.c_str(),
+            ScoreText(gate.metric, gate.value, document_.Metrics(), gate.threshold).c_str(), gate.comparison.c_str(),
             MetricText(gate.metric, gate.threshold, document_.Metrics()).c_str());
         ImGui::PopStyleColor();
         ExplainTerminationRate(gate.metric);
@@ -972,7 +995,7 @@ void EvaluationView::DrawConditions(FillInSentence& sentence, char const* id, st
         sentence.Number("##threshold", gate.threshold, "%.4g", 5.F);
         if (editor::IsRateMetric(gate.metric))
         {
-            ItemTooltip("Enter a fraction between 0 and 1, for example 0.8 for 80%.");
+            ItemTooltip("Enter a fraction between 0 and 1, for example 0.8 for 80 %.");
             sentence.Text(("(" + MetricText(gate.metric, gate.threshold, document_.Metrics()) + ")").c_str());
         }
         if (sentence.Button("x"))
@@ -1252,7 +1275,7 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
         std::string const target = name + "  " + (gate.gate.comparison == eval::Comparison::GreaterOrEqual ? ">= " : "<= ")
             + MetricText(name, gate.gate.threshold, metrics);
         ImGui::PushStyleColor(ImGuiCol_Text, former ? MutedText : HealthColor(gate.passed ? editor::Health::Good : editor::Health::Watch));
-        TitleText(MetricText(name, gate.value, metrics).c_str(), result.report.gates.size() == 1 ? 1.65F : 1.F);
+        TitleText(ScoreText(name, gate.value, metrics, gate.gate.threshold).c_str(), result.report.gates.size() == 1 ? 1.65F : 1.F);
         ImGui::PopStyleColor();
         ContinueLine(ImGui::CalcTextSize(target.c_str()).x);
         ImGui::TextWrapped("%s", target.c_str());
@@ -1366,7 +1389,7 @@ void EvaluationView::DrawBest(editor::EditableSuite const& rules)
             || std::any_of(rules.ranking.begin(), rules.ranking.end(), [&](editor::EditableRank const& rank) { return rank.metric == metric; });
     };
     std::string values = "update " + std::to_string(best_->update);
-    std::string all = "termination rate " + MetricText("success_rate", best_->report.successRate, document_.Metrics());
+    std::string all = "termination rate " + ScoreText("success_rate", best_->report.successRate, document_.Metrics());
     if (judged("success_rate"))
     {
         values += " \xC2\xB7 " + all;
@@ -1379,7 +1402,7 @@ void EvaluationView::DrawBest(editor::EditableSuite const& rules)
     all += "\n" + meanReturn;
     for (eval::NamedValue const& aggregate : best_->report.aggregates)
     {
-        std::string const value = aggregate.name + " " + MetricText(aggregate.name, aggregate.value, document_.Metrics());
+        std::string const value = aggregate.name + " " + ScoreText(aggregate.name, aggregate.value, document_.Metrics());
         if (judged(aggregate.name))
         {
             values += " \xC2\xB7 " + value;

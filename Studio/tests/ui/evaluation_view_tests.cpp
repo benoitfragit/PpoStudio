@@ -315,9 +315,22 @@ void TrainingResults(fs::path const& root)
     auto journal = LongJournal(suite.name);
     auto* context = ImPlot::CreateContext();
     auto const initial = Frame(view, &journal);
-    Check(Has(initial, "Training history") && Has(initial, "95%") && Has(initial, ">= 92%")
+    Check(Has(initial, "Training history") && Has(initial, "95 %") && Has(initial, ">= 92 %")
             && !Has(initial, "Pass if") && !Has(initial, "<= 300 m"),
         "results open first and use the recorded conditions even after the suite changed: " + initial);
+    // Whole percents, as on the other pages: decimals are for a score that would read as its target.
+    double& score = journal.evaluations.back().gates.front().value;
+    double const recorded = score;
+    std::pair<double, char const*> const scores[] = {
+        {0.15625, "16 %"}, {0.03125, "3 %"}, {0.92, "92 %"}, {0.917, "91.7 %"}, {0.923, "92.3 %"}, {0.9196, "91.96 %"}};
+    for (auto const& [share, shown] : scores)
+    {
+        score = share;
+        auto const page = Frame(view, &journal);
+        Check(Has(page, ("stopped.rate  " + std::string(shown) + "  (>= 92 %)").c_str()),
+            "a rate of " + std::to_string(share) + " reads " + shown + ": " + page);
+    }
+    score = recorded;
     for (auto& campaign : journal.evaluations)
         campaign.metrics = {{"stopped.rate", campaign.gates.front().value}, {"mean_length", 32.}};
     Frame(view, &journal);
@@ -325,7 +338,7 @@ void TrainingResults(fs::path const& root)
     Click(view, &journal, view.LastHotspots().firstMeasurement);
     auto const other = Frame(view, &journal);
     Check(Has(other, "32 steps") && Has(other, "Training history") && !Has(other, "Target")
-            && Has(other, "During training: passed") && Has(other, ">= 92%") && !view.Dirty(),
+            && Has(other, "During training: passed") && Has(other, ">= 92 %") && !view.Dirty(),
         "a measured metric outside the pass conditions has a curve without inheriting a threshold: " + other);
     for (auto& campaign : journal.evaluations) campaign.metrics.clear();
     auto& latest = journal.evaluations.back();
@@ -502,7 +515,7 @@ int Run()
                 && Has(edited, "stopped.rate \xE2\x86\x91 \xC2\xB7 stop_m.mean \xE2\x86\x93") && Has(edited, "Change")
                 && !Has(edited, "Add a criterion"),
             "frequency, end condition and BEST criteria are sentences; the criteria editor is behind Change: " + edited);
-        Check(Has(edited, "92%") && suite.gates.front().threshold == 0.92,
+        Check(Has(edited, "92 %") && suite.gates.front().threshold == 0.92,
             "the rate has a percent preview without changing the saved fraction");
         view.SetRankingShown(true);
         Check(Has(Frame(view, nullptr), "Add a criterion"), "Change opens the editor of the BEST criteria");
@@ -582,7 +595,7 @@ int Run()
         missedReport["passed"] = false;
         auto const missed = show(missedReport);
         Check(Has(missed, "1 failed out of 2") && Has(missed, "Episode 2") && Has(missed, "stopped")
-                && Has(missed, "50%") && Has(missed, ">= 92%")
+                && Has(missed, "50 %") && Has(missed, ">= 92 %")
                 && !Has(missed, "[ Watch ]"), "a task without a viewer lists the missed condition");
         auto scores = standalone;
         scores["gates"][0]["metric"] = "mean_return";
@@ -768,8 +781,8 @@ int Run()
             Check(Has(latest, "update 80") && Has(latest, "update 40") && !Has(latest, "update 30")
                     && latest.find("update 80") < latest.find("update 40") && Has(latest, "Show all 8 campaigns"),
                 "the five latest campaigns are listed, latest first, the others behind a link: " + latest);
-            Check(Has(latest, "failed: stopped.rate below 92% (+1 more)") && Has(latest, "passed") && Has(latest, "not yet")
-                    && Has(latest, ">= 92%") && Has(latest, "stop_m.mean") && Has(latest, "<= 450 m"),
+            Check(Has(latest, "failed: stopped.rate below 92 % (+1 more)") && Has(latest, "passed") && Has(latest, "not yet")
+                    && Has(latest, ">= 92 %") && Has(latest, "stop_m.mean") && Has(latest, "<= 450 m"),
                 "the history separates verdict and goal and shows all recorded targets with their units: " + latest);
             view.SetAllCampaignsShown(true);
             auto const all = Frame(view, &campaigns);
