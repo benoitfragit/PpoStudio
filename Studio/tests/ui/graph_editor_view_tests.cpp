@@ -1613,6 +1613,22 @@ void SavesFromAField(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(!view.Dirty() && ReadFile(graphPath) != saved && imgui.FrameText(view).find("Saved network.json") != std::string::npos,
         "asked again, the rest is saved: " + imgui.FrameText(view));
 
+    // The button takes the field as Ctrl+S does.
+    Check(EnterNumberField(imgui, view, "dense_1", "Width"), "the cursor is in the width once more");
+    imgui.Type(view, "64");
+    Click(imgui, view, view.LastHotspots().save);
+    Check(!view.Dirty() && ReadFile(graphPath).find("64") != std::string::npos, "Save takes the width being typed: " + ReadFile(graphPath));
+    imgui.Chord(view, ImGuiKey_Z);
+    std::string const kept = ReadFile(graphPath);
+    Check(view.Dirty() && EnterNumberField(imgui, view, "dense_1", "Width"), "another change waits, and the cursor is in the width");
+    imgui.Type(view, "0");
+    Click(imgui, view, view.LastHotspots().save);
+    std::string const answer = imgui.FrameText(view);
+    Check(ReadFile(graphPath) == kept && view.Dirty() && answer.find("Width: at least 1") != std::string::npos,
+        "a width refused by a click on Save: nothing is saved and the page says why: " + answer);
+    Click(imgui, view, view.LastHotspots().save);
+    Check(!view.Dirty() && ReadFile(graphPath) != kept, "clicked again, the rest is saved: " + imgui.FrameText(view));
+
     // Nothing to save: the file is not written again.
     auto const written = std::filesystem::last_write_time(graphPath) - std::chrono::hours(1);
     std::filesystem::last_write_time(graphPath, written);

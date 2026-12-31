@@ -695,7 +695,9 @@ void GraphEditorView::DrawSaveButton()
     bool const enabled = !ReadOnly() && !files_.graph.empty() && dirty_;
     ImVec2 const corner = ImGui::GetCursorScreenPos();
     ImGui::BeginDisabled(!enabled);
-    bool const pressed = ImGui::Button("##save", ImVec2(width, 0.F));
+    // The click also leaves the field being typed in: what it refuses is said, and nothing is saved.
+    bool const pressed = ImGui::Button("##save", ImVec2(width, 0.F)) && refusedAt_ < saveActivatedAt_;
+    if (ImGui::IsItemActivated()) saveActivatedAt_ = ImGui::GetFrameCount();
     ImGui::EndDisabled();
     hotspots_.save = ItemCenter();
     ItemTooltip(!dirty_ ? "Save the network and its layout (Ctrl+S). Nothing to save."
@@ -2676,11 +2678,14 @@ void GraphEditorView::HandleShortcuts()
         std::error_code error;
         if (dirty_ || !std::filesystem::exists(files_.graph, error)) SaveFromPage();
     }
+    // A menu of the top bar closes before this page is drawn: this Escape was for it.
+    bool const menuWasOpen = menuOpen_;
+    menuOpen_ = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     if (ImGui::GetIO().WantTextInput)
     {
         return; // Ctrl+Z and Escape in a text field edit the text, not the graph.
     }
-    bool const menuOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    bool const menuOpen = menuOpen_ || menuWasOpen;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !pages_.empty() && !wiring_ && !menuOpen)
     {
         PanelBack();

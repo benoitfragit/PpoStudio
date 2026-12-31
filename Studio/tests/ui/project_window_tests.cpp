@@ -5019,6 +5019,12 @@ void EscapeCancelsAndEnterAnswers(std::filesystem::path const& into)
         Check(menuOpen(), "the list is open");
         Press(window, ImGuiKey_Escape);
         Check(!menuOpen() && network.SettingsNode() == block && !network.Dirty(), "Escape closes the list and chooses nothing");
+        ImVec2 const launch = FindItem(window, "Launch settings...");
+        Check(launch.x > 0.F, "the launch settings are a button of the top bar");
+        Click(window, launch);
+        Check(menuOpen(), "the launch settings are open");
+        Press(window, ImGuiKey_Escape);
+        Check(!menuOpen() && network.SettingsNode() == block, "Escape closes the launch settings, not the settings of the block");
         Press(window, ImGuiKey_Escape);
         Check(network.SettingsNode().empty(), "the next Escape closes the settings");
     }

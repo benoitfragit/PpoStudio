@@ -627,6 +627,10 @@ private:
     bool refusal_ = false;
     /** @brief The frame of the last refusal. */
     int refusedAt_ = -1;
+    /** @brief The frame of the last press on Save. */
+    int saveActivatedAt_ = 0;
+    /** @brief A menu was open at the last frame. */
+    bool menuOpen_ = false;
     /** @brief Why the network cannot be changed; empty when it can. */
     std::string readOnlyReason_;
     bool editingAllowed_ = true;
