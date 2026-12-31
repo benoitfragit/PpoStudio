@@ -1788,6 +1788,42 @@ void MovesTheCanvasWithShift(HeadlessImGui& imgui, schema::TaskSchema const& tas
     Check(NodeCount(view) == 0, "a drag without Shift still selects the blocks it covers");
 }
 
+/** @brief A point inside the button `label` above the canvas, found by moving the mouse over it. */
+ImVec2 ButtonAboveTheCanvas(HeadlessImGui& imgui, studio::GraphEditorView& view, char const* label)
+{
+    ImGuiContext const& context = *ImGui::GetCurrentContext();
+    ImGuiID const wanted = ImHashStr(label, 0, ImGui::FindWindowByName("PPOKit studio")->ID);
+    for (float y = 4.F; y < view.CanvasOrigin().y; y += 8.F)
+    {
+        for (float x = 4.F; x < ImGui::GetIO().DisplaySize.x; x += 10.F)
+        {
+            ImGui::GetIO().AddMousePosEvent(x, y);
+            imgui.Frame(view);
+            if (context.HoveredId == wanted) return ImVec2(x, y);
+        }
+    }
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief The zoom buttons keep the middle of the canvas in place, as the wheel keeps the point under the pointer. */
+void ZoomsAboutTheMiddle(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    ImVec2 const canvas(ImGui::GetIO().DisplaySize.x - ImGui::GetStyle().WindowPadding.x - view.CanvasOrigin().x, 0.F);
+    float const middle = view.CanvasOrigin().x + canvas.x * 0.5F;
+    float const before = view.NodeCenter("dense_2").x - middle;
+    float const zoom = view.Zoom();
+    ImVec2 const button = ButtonAboveTheCanvas(imgui, view, "zoom-in");
+    Check(button.x > 0.F, "the zoom button is found");
+    Click(imgui, view, button);
+    Settle(imgui, view);
+    float const after = view.NodeCenter("dense_2").x - middle;
+    Check(view.Zoom() > zoom && std::abs(after - before * view.Zoom() / zoom) < 6.F,
+        "the zoom button zooms about the middle of the canvas: a block at " + std::to_string(before) + " goes to "
+            + std::to_string(after));
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1853,6 +1889,7 @@ int main()
         DeletesABlockJustDropped(imgui, blue);
         TakesTheTextOfAFieldLeft(imgui, blue);
         MovesTheCanvasWithShift(imgui, blue);
+        ZoomsAboutTheMiddle(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

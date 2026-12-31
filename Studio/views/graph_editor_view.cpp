@@ -734,23 +734,25 @@ void GraphEditorView::DrawSaveButton()
 
 void GraphEditorView::DrawZoomControls()
 {
+    // What is looked at stays in view: the wheel zooms about the pointer, a button about the middle.
+    ImVec2 const middle(canvasSize_.x * 0.5F, canvasSize_.y * 0.5F);
     if (IconButton("zoom-out", StudioIcon::ZoomOut, "Zoom out (mouse wheel down over the canvas)."))
     {
-        ZoomCanvas(1.F / ZoomStep, ImVec2(0.F, 0.F));
+        ZoomCanvas(1.F / ZoomStep, middle);
     }
     ImGui::SameLine();
     char zoomLabel[16];
     std::snprintf(zoomLabel, sizeof zoomLabel, "%.0f %%", 100.F * Zoom());
     if (ImGui::Button(zoomLabel, ImVec2(ImGui::GetFontSize() * 4.F, 0.F)))
     {
-        ZoomCanvas(1.F / Zoom(), ImVec2(0.F, 0.F));
+        ZoomCanvas(1.F / Zoom(), middle);
     }
     ItemTooltip("Back to 100 %.");
     ImGui::SameLine();
     if (IconButton("zoom-in", StudioIcon::ZoomIn,
             "Zoom in (mouse wheel up over the canvas). Shift and a drag, or the middle button, move the canvas."))
     {
-        ZoomCanvas(ZoomStep, ImVec2(0.F, 0.F));
+        ZoomCanvas(ZoomStep, middle);
     }
     ImGui::SameLine();
     if (IconButton("fit", StudioIcon::Fit, "Show the whole network."))
