@@ -195,6 +195,7 @@ void BestOfAFormerSuiteIsSaidAtTheStart(fs::path const& root);
 void RefusedFreshRunKeepsTheFormerRun(fs::path const& root);
 void CampaignEndsTraining(fs::path const& root);
 void Evaluations(fs::path const& root);
+void EvaluateEveryNeedsASuiteDuringTraining(fs::path const& root);
 void ConcurrentWriters(fs::path const& root);
 void RunState(fs::path const& root);
 void FreshAfterSuiteEdits(fs::path const& root);

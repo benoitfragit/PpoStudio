@@ -2317,6 +2317,11 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     bool const unlimited = options.untilCurriculum && !absoluteLimit && !options.updates;
     std::uint64_t const target = unlimited ? std::numeric_limits<std::uint64_t>::max()
         : (absoluteLimit ? *absoluteLimit : startUpdate + additional);
+    // More updates than the run makes ask for no evaluation: a sweep trains so, whatever the suites of the project.
+    if (options.evaluateEvery != 0 && options.evaluateEvery <= target
+        && std::none_of(setup.suites.begin(), setup.suites.end(), [](eval::EvaluationSuite const& suite) { return suite.everyUpdates != 0; }))
+        throw UsageError("--evaluate-every requires a suite that runs during training: give one of "
+            + setup.project.Evaluations().string() + " \"during_training\": {\"every_updates\": N}");
     std::uint64_t const saveEvery = options.saveEvery.value_or(setup.profile ? setup.profile->checkpointEvery : defaultSaveInterval);
     // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM). Waiting for the computers can be stopped too.
     std::optional<tools::StopSignals> stopSignals;

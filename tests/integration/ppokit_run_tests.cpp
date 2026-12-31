@@ -188,6 +188,7 @@ int main()
         InfrastructureFailuresStopTheSearch(root);
         SearchesHoldTheirFolder(root);
         Evaluations(root);
+        EvaluateEveryNeedsASuiteDuringTraining(root);
         CurriculumEndsTraining(root);
         CurriculumIsOptional(root);
         BestFollowsTheCurriculumStage(root);

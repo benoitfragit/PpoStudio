@@ -421,6 +421,40 @@ void Evaluations(fs::path const& root)
     fs::remove(project / "eval" / "rival.json");
 }
 
+/**
+ * @brief --evaluate-every sets the rhythm of the suites that run during training: it is refused when the project has
+ *        none, before anything of the former run moves. More updates than the run makes ask for no evaluation: that is
+ *        accepted, and a sweep relies on it.
+ */
+void EvaluateEveryNeedsASuiteDuringTraining(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "evaluate-every", 100.0);
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const checkpoints = project / "checkpoints";
+    WriteSuite(project, "final", ">= 0", 1);
+    Json const during = ReadJson(project / "eval" / "final.json");
+    Json suite = during;
+    suite.erase("during_training");
+    WriteJson(project / "eval" / "final.json", suite);
+
+    Outcome const without = Run("train --fresh --updates 2 --evaluate-every 3" + at);
+    Check(without.code == 0 && !Contains(without.output, "--evaluate-every"),
+        "a number the training never reaches asks for nothing: " + without.output);
+    std::map<std::string, std::string> const before = Fingerprint(checkpoints);
+    for (std::string const arguments : {"--fresh --updates 2", "--resume --until-update 4", "--resume --until-update 2"})
+    {
+        Outcome const refused = Run("train --evaluate-every 2 " + arguments + at);
+        Check(refused.code == 2 && Contains(refused.output, "--evaluate-every requires a suite that runs during training: give one of ")
+                && Contains(refused.output, "\"during_training\": {\"every_updates\": N}") && Fingerprint(checkpoints) == before,
+            "no evaluation can follow that rhythm, train " + arguments + ": " + refused.output);
+    }
+    WriteJson(project / "eval" / "final.json", during);
+    Outcome const followed = Run("train --resume --updates 3 --evaluate-every 2" + at);
+    ppokit::runtime::RunLog const log = ppokit::runtime::LoadRunLog(project / "checkpoints" / "metrics.jsonl");
+    Check(followed.code == 0 && log.evaluations.size() == 2 && log.evaluations[0].update == 4 && log.evaluations[1].update == 5,
+        "a suite that runs during training follows it: " + followed.output);
+}
+
 namespace {
 
 /** @brief The environment states saved with the run, by update: their texts (episodes trained). */
