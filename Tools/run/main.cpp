@@ -394,66 +394,155 @@ constexpr CommandName Commands[] = {{"train", TrainCommand}, {"eval", EvalComman
 #endif
 };
 
-struct OptionScope final
+/** @brief A flag: the option alone says it. */
+template <auto Field, bool Value = true>
+void Flag(Options& options)
 {
+    options.*Field = Value;
+}
+
+/** @brief A text or a path, taken as it is typed, even when it looks like an option. */
+template <auto Field>
+void Text(Options& options, std::string const&, std::string const& value)
+{
+    options.*Field = value;
+}
+
+template <auto Field>
+void Count(Options& options, std::string const& option, std::string const& value)
+{
+    options.*Field = ReadCount(option, value);
+}
+
+template <auto Field>
+void Number(Options& options, std::string const& option, std::string const& value)
+{
+    options.*Field = ReadDouble(option, value);
+}
+
+/** @brief A file of self-play: given once, and an option in its place is a file that was forgotten. */
+template <fs::path Options::*Field>
+void OneFile(Options& options, std::string const& option, std::string const& value)
+{
+    if (!(options.*Field).empty() || value.empty() || value.rfind("--", 0) == 0) throw UsageError("supply one file for " + option);
+    options.*Field = value;
+}
+
+template <std::string Options::*Field>
+void SlotLabels(Options& options, std::string const& option, std::string const& value)
+{
+    if (!(options.*Field).empty() || value.empty()) throw UsageError(option + " needs one comma-separated list of slot labels.");
+    options.*Field = value;
+}
+
+void TeamInterval(Options& options, std::string const& option, std::string const& value)
+{
+    auto const count = ReadCount(option, value);
+    if (count > std::numeric_limits<std::uint32_t>::max() || options.teamEvery)
+        throw UsageError("Provide --team-diagnostics-every once, with a positive 32-bit interval.");
+    options.teamEvery = static_cast<std::uint32_t>(count);
+}
+
+void ProbeInterval(Options& options, std::string const& option, std::string const& value)
+{
+    auto const parsed = std::from_chars(value.data(), value.data() + value.size(), options.probeEvery);
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.probeEvery == 0)
+        throw UsageError(option + " requires a positive 32-bit integer: '" + value + "'");
+}
+
+void MaxSeconds(Options& options, std::string const& option, std::string const& value)
+{
+    options.maxSeconds = static_cast<double>(ReadCount(option, value));
+}
+
+void Threads(Options& options, std::string const& option, std::string const& value)
+{
+    options.threads = value == "auto" ? 0 : static_cast<std::size_t>(ReadCount(option, value));
+}
+
+void Model(Options& options, std::string const& option, std::string const& value)
+{
+    if (value.empty()) throw UsageError(option + " requires a role");
+    options.model = value;
+}
+
+void ReportFile(Options& options, std::string const& option, std::string const& value)
+{
+    if (value.empty()) throw UsageError(option + " requires a path");
+    options.reportFile = fs::u8path(value);
+}
+
+/** @brief One option of the command line: a flag, or an option that takes the argument after it. */
+struct OptionRow final
+{
+    using SetFlag = void (*)(Options& options);
+    using ReadValue = void (*)(Options& options, std::string const& option, std::string const& value);
+
+    constexpr OptionRow(std::string_view option, unsigned readers, SetFlag flag) : name(option), commands(readers), set(flag) {}
+    constexpr OptionRow(std::string_view option, unsigned readers, ReadValue value) : name(option), commands(readers), read(value) {}
+
     std::string_view name;
     /** @brief The commands that read the option; the others refuse it. */
     unsigned commands;
+    /** @brief What a flag does; null for an option with a value, which has `read`. */
+    SetFlag set = nullptr;
+    ReadValue read = nullptr;
 };
 
-/** @brief Every option of ParseOptions and the commands it applies to. */
-constexpr OptionScope OptionScopes[] = {
+/** @brief Every option of ParseOptions. One name has two rows when it does not mean the same for two commands. */
+constexpr OptionRow OptionRows[] = {
     {"--project", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | TransferCommand | BenchCommand
-            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand},
-    {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand},
-    {"--updates", TrainCommand | BenchCommand},
-    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand},
-    {"--computers", TrainCommand | EvalCommand | BenchCommand},
-    {"--until-update", TrainCommand},
-    {"--save-every", TrainCommand},
-    {"--fresh", TrainCommand},
-    {"--resume", TrainCommand},
-    {"--until-passed", TrainCommand},
-    {"--evaluate-every", TrainCommand},
-    {"--max-seconds", TrainCommand},
-    {"--probe-every", TrainCommand},
-    {"--team-diagnostics-every", TrainCommand},
-    {"--team-roles", TrainCommand},
-    {"--team-identities", TrainCommand},
-    {"--competition", TrainCommand},
-    {"--opponent", EvalCommand},
-    {"--history-every", TrainCommand},
-    {"--history-keep", TrainCommand},
-    {"--reward-weights", TrainCommand | DemonstrateCommand | ImproveCommand},
-    {"--curriculum", TrainCommand},
-    {"--no-curriculum", TrainCommand},
-    {"--until-curriculum", TrainCommand},
-    {"--restart-curriculum", TrainCommand},
-    {"--one-curriculum-stage", TrainCommand},
-    {"--curriculum-last-stage", TrainCommand},
-    {"--curriculum-threshold", TrainCommand},
-    {"--curriculum-hostile-zones", TrainCommand},
-    {"--curriculum-no-hostile-zones", TrainCommand},
-    {"--curriculum-objective-layout", TrainCommand},
-    {"--curriculum-stage", TrainCommand | EvalCommand | PlayCommand},
-    {"--best", EvalCommand | PlayCommand | DemonstrateCommand | ImproveCommand},
-    {"--model", EvalCommand | PlayCommand | DemonstrateCommand},
-    {"--policy", EvalCommand | PlayCommand | DemonstrateCommand | ImproveCommand},
-    {"--teacher", EvalCommand | PlayCommand},
-    {"--seed", DemonstrateCommand},
-    {"--name", DemonstrateCommand},
-    {"--environment-state", EvalCommand | PlayCommand},
-    {"--suite", EvalCommand | PlayCommand | TimelineCommand},
-    {"--episodes", PlayCommand | TimelineCommand | DemonstrateCommand},
-    {"--realtime", PlayCommand},
-    {"--step-seconds", PlayCommand},
-    {"--replay", EvalCommand},
-    {"--report-file", EvalCommand},
-    {"--xray", EvalCommand | TimelineCommand},
-    {"--from", TransferCommand},
-    {"--algorithm", ImproveCommand},
-    {"--settings", ImproveCommand},
-    {"--json", BenchCommand | EstimateCommand},
+            | DemonstrateCommand | ImproveCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand, Text<&Options::project>},
+    {"--control", TrainCommand | EvalCommand | PlayCommand | TimelineCommand | DemonstrateCommand | ImproveCommand, Text<&Options::controlEndpoint>},
+    {"--updates", TrainCommand | BenchCommand, Count<&Options::updates>},
+    {"--threads", TrainCommand | EvalCommand | BenchCommand | ServeEpisodesCommand | ServeCollectionCommand | EstimateCommand, Threads},
+    {"--computers", TrainCommand | EvalCommand | BenchCommand, Flag<&Options::computers>},
+    {"--until-update", TrainCommand, Count<&Options::untilUpdate>},
+    {"--save-every", TrainCommand, Count<&Options::saveEvery>},
+    {"--fresh", TrainCommand, Flag<&Options::fresh>},
+    {"--resume", TrainCommand, Flag<&Options::requireResume>},
+    {"--until-passed", TrainCommand, Text<&Options::untilPassed>},
+    {"--evaluate-every", TrainCommand, Count<&Options::evaluateEvery>},
+    {"--max-seconds", TrainCommand, MaxSeconds},
+    {"--probe-every", TrainCommand, ProbeInterval},
+    {"--team-diagnostics-every", TrainCommand, TeamInterval},
+    {"--team-roles", TrainCommand, SlotLabels<&Options::teamRoles>},
+    {"--team-identities", TrainCommand, SlotLabels<&Options::teamIdentities>},
+    {"--competition", TrainCommand, OneFile<&Options::competition>},
+    {"--opponent", EvalCommand, OneFile<&Options::opponent>},
+    {"--history-every", TrainCommand, Count<&Options::historyEvery>},
+    {"--history-keep", TrainCommand, Count<&Options::historyKeep>},
+    {"--reward-weights", TrainCommand | DemonstrateCommand | ImproveCommand, Text<&Options::rewardWeights>},
+    {"--curriculum", TrainCommand, Text<&Options::curriculum>},
+    {"--no-curriculum", TrainCommand, Flag<&Options::noCurriculum>},
+    {"--until-curriculum", TrainCommand, Flag<&Options::untilCurriculum>},
+    {"--restart-curriculum", TrainCommand, Flag<&Options::restartCurriculum>},
+    {"--one-curriculum-stage", TrainCommand, Flag<&Options::oneCurriculumStage>},
+    {"--curriculum-last-stage", TrainCommand, Text<&Options::curriculumLastStage>},
+    {"--curriculum-threshold", TrainCommand, Number<&Options::curriculumThreshold>},
+    {"--curriculum-hostile-zones", TrainCommand, Flag<&Options::curriculumHostileZones>},
+    {"--curriculum-no-hostile-zones", TrainCommand, Flag<&Options::curriculumHostileZones, false>},
+    {"--curriculum-objective-layout", TrainCommand, Text<&Options::curriculumObjectiveLayout>},
+    {"--curriculum-stage", TrainCommand | EvalCommand | PlayCommand, Text<&Options::curriculumStage>},
+    {"--best", EvalCommand | PlayCommand | DemonstrateCommand | ImproveCommand, Flag<&Options::best>},
+    {"--model", EvalCommand | PlayCommand | DemonstrateCommand, Model},
+    {"--policy", EvalCommand | PlayCommand | DemonstrateCommand | ImproveCommand, Text<&Options::policy>},
+    {"--teacher", EvalCommand | PlayCommand, Flag<&Options::teacher>},
+    {"--seed", DemonstrateCommand, Count<&Options::demonstrationSeed>},
+    {"--name", DemonstrateCommand, Text<&Options::demonstrationName>},
+    {"--environment-state", EvalCommand | PlayCommand, Text<&Options::evaluationState>},
+    {"--suite", EvalCommand | PlayCommand | TimelineCommand, Text<&Options::suite>},
+    {"--episodes", PlayCommand | TimelineCommand | DemonstrateCommand, Count<&Options::episodes>},
+    {"--realtime", PlayCommand, Flag<&Options::realtime>},
+    {"--step-seconds", PlayCommand, Number<&Options::stepSeconds>},
+    {"--replay", EvalCommand, Flag<&Options::replay>},
+    {"--report-file", EvalCommand, ReportFile},
+    {"--xray", EvalCommand | TimelineCommand, Flag<&Options::xray>},
+    {"--from", TransferCommand, Text<&Options::from>},
+    {"--algorithm", ImproveCommand, Text<&Options::improveAlgorithm>},
+    {"--settings", ImproveCommand, Text<&Options::improveSettings>},
+    {"--json", BenchCommand, Text<&Options::json>},
+    {"--json", EstimateCommand, Flag<&Options::answerJson>},
 };
 
 /** @brief "play", "play and eval" or "train, eval and play": the commands of a set, for a message. */
@@ -472,19 +561,24 @@ std::string CommandNames(unsigned commands)
 }
 
 /**
- * @brief Refuses an option the command does not read (OptionScopes); an unknown one is left to the caller.
- * @throws UsageError naming the commands the option applies to.
+ * @brief The row of an option for `command`, or null for an option that no command has.
+ * @throws UsageError for an option of other commands, which it names.
  */
-void RequireOptionApplies(std::string_view option, unsigned command)
+OptionRow const* FindOption(std::string_view option, unsigned command)
 {
-    auto const scope = std::find_if(std::begin(OptionScopes), std::end(OptionScopes),
-        [&](OptionScope const& known) { return known.name == option; });
-    if (scope == std::end(OptionScopes) || (scope->commands & command) != 0) return;
+    unsigned readers = 0;
+    for (OptionRow const& row : OptionRows)
+    {
+        if (row.name != option) continue;
+        if ((row.commands & command) != 0) return &row;
+        readers |= row.commands;
+    }
+    if (readers == 0) return nullptr;
     // play and eval may name the stage they play; the other curriculum options drive a training.
-    if (scope->commands == TrainCommand && option.find("curriculum") != std::string_view::npos)
+    if (readers == TrainCommand && option.find("curriculum") != std::string_view::npos)
         throw UsageError("curriculum options apply only to train, except --curriculum-stage NAME for play and eval: "
             + std::string(option));
-    throw UsageError(std::string(option) + " applies only to " + CommandNames(scope->commands));
+    throw UsageError(std::string(option) + " applies only to " + CommandNames(readers));
 }
 
 /** @brief The first option given that chooses a stage, or changes or ends a curriculum: it needs one that runs. Empty without. */
@@ -559,228 +653,15 @@ Options ParseOptions(int argc, char** argv)
     for (int index = 2; index < argc; ++index)
     {
         std::string const argument = argv[index];
-        bool const hasValue = index + 1 < argc;
-        RequireOptionApplies(argument, command->command);
-        if (argument == "--fresh")
+        OptionRow const* const option = FindOption(argument, command->command);
+        if (option && option->set)
         {
-            options.fresh = true;
+            option->set(options);
+            continue;
         }
-        else if (argument == "--resume")
-        {
-            options.requireResume = true;
-        }
-        else if (argument == "--realtime")
-        {
-            options.realtime = true;
-        }
-        else if (argument == "--best")
-        {
-            options.best = true;
-        }
-        else if (argument == "--teacher")
-        {
-            options.teacher = true;
-        }
-        else if (argument == "--computers")
-        {
-            options.computers = true;
-        }
-        else if (argument == "--json" && command->command == EstimateCommand)
-        {
-            options.answerJson = true;
-        }
-        else if (argument == "--replay")
-        {
-            options.replay = true;
-        }
-        else if (argument == "--until-curriculum")
-        {
-            options.untilCurriculum = true;
-        }
-        else if (argument == "--one-curriculum-stage")
-        {
-            options.oneCurriculumStage = true;
-        }
-        else if (argument == "--no-curriculum")
-        {
-            options.noCurriculum = true;
-        }
-        else if (argument == "--restart-curriculum")
-        {
-            options.restartCurriculum = true;
-        }
-        else if (argument == "--curriculum-hostile-zones")
-        {
-            options.curriculumHostileZones = true;
-        }
-        else if (argument == "--curriculum-no-hostile-zones")
-        {
-            options.curriculumHostileZones = false;
-        }
-        else if (argument == "--xray")
-        {
-            options.xray = true;
-        }
-        // Every flag without a value is above: a flag below takes the next argument.
-        else if (!hasValue)
-        {
-            throw UsageError("unknown argument or missing value: '" + argument + "'");
-        }
-        else if (argument == "--project")
-        {
-            options.project = argv[++index];
-        }
-        else if (argument == "--updates")
-        {
-            options.updates = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--until-update")
-        {
-            options.untilUpdate = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--save-every")
-        {
-            options.saveEvery = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--episodes")
-        {
-            options.episodes = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--seed")
-        {
-            options.demonstrationSeed = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--name")
-        {
-            options.demonstrationName = argv[++index];
-        }
-        else if (argument == "--competition" || argument == "--opponent")
-        {
-            auto& path = argument == "--competition" ? options.competition : options.opponent;
-            if (!path.empty() || !*argv[index + 1] || std::string_view(argv[index + 1]).rfind("--", 0) == 0)
-                throw UsageError("supply one file for " + argument);
-            path = argv[++index];
-        }
-        else if (argument == "--history-every")
-        {
-            options.historyEvery = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--history-keep")
-        {
-            options.historyKeep = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--step-seconds")
-        {
-            options.stepSeconds = ReadDouble(argument, argv[++index]);
-        }
-        else if (argument == "--until-passed")
-        {
-            options.untilPassed = argv[++index];
-        }
-        else if (argument == "--suite")
-        {
-            options.suite = argv[++index];
-        }
-        else if (argument == "--control")
-        {
-            options.controlEndpoint = argv[++index];
-        }
-        else if (argument == "--environment-state")
-        {
-            options.evaluationState = argv[++index];
-        }
-        else if (argument == "--report-file")
-        {
-            options.reportFile = fs::u8path(argv[++index]);
-            if (options.reportFile.empty()) throw UsageError("--report-file requires a path");
-        }
-        else if (argument == "--model")
-        {
-            options.model = argv[++index];
-            if (options.model.empty()) throw UsageError("--model requires a role");
-        }
-        else if (argument == "--policy")
-        {
-            options.policy = argv[++index];
-        }
-        else if (argument == "--team-diagnostics-every")
-        {
-            auto const count = ReadCount(argument, argv[++index]);
-            if (count > std::numeric_limits<std::uint32_t>::max() || options.teamEvery)
-                throw UsageError("Provide --team-diagnostics-every once, with a positive 32-bit interval.");
-            options.teamEvery = static_cast<std::uint32_t>(count);
-        }
-        else if (argument == "--team-roles" || argument == "--team-identities")
-        {
-            auto& labels = argument == "--team-roles" ? options.teamRoles : options.teamIdentities;
-            if (!labels.empty() || !argv[index + 1][0])
-                throw UsageError(argument + " needs one comma-separated list of slot labels.");
-            labels = argv[++index];
-        }
-        else if (argument == "--probe-every")
-        {
-            std::string const value = argv[++index];
-            auto const parsed = std::from_chars(value.data(), value.data() + value.size(), options.probeEvery);
-            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || options.probeEvery == 0)
-                throw UsageError("--probe-every requires a positive 32-bit integer: '" + value + "'");
-        }
-        else if (argument == "--evaluate-every")
-        {
-            options.evaluateEvery = ReadCount(argument, argv[++index]);
-        }
-        else if (argument == "--max-seconds")
-        {
-            options.maxSeconds = static_cast<double>(ReadCount(argument, argv[++index]));
-        }
-        else if (argument == "--curriculum")
-        {
-            options.curriculum = argv[++index];
-        }
-        else if (argument == "--curriculum-stage")
-        {
-            options.curriculumStage = argv[++index];
-        }
-        else if (argument == "--curriculum-last-stage")
-        {
-            options.curriculumLastStage = argv[++index];
-        }
-        else if (argument == "--curriculum-threshold")
-        {
-            options.curriculumThreshold = ReadDouble(argument, argv[++index]);
-        }
-        else if (argument == "--curriculum-objective-layout")
-        {
-            options.curriculumObjectiveLayout = argv[++index];
-        }
-        else if (argument == "--from")
-        {
-            options.from = argv[++index];
-        }
-        else if (argument == "--algorithm")
-        {
-            options.improveAlgorithm = argv[++index];
-        }
-        else if (argument == "--settings")
-        {
-            options.improveSettings = argv[++index];
-        }
-        else if (argument == "--threads")
-        {
-            std::string const value = argv[++index];
-            options.threads = value == "auto" ? 0 : static_cast<std::size_t>(ReadCount(argument, value));
-        }
-        else if (argument == "--json")
-        {
-            options.json = argv[++index];
-        }
-        else if (argument == "--reward-weights")
-        {
-            options.rewardWeights = argv[++index];
-        }
-        else
-        {
-            throw UsageError("unknown argument '" + argument + "'");
-        }
+        if (index + 1 == argc) throw UsageError("unknown argument or missing value: '" + argument + "'");
+        if (!option) throw UsageError("unknown argument '" + argument + "'");
+        option->read(options, argument, argv[++index]);
     }
     RequireCoherentOptions(options);
     if (options.model == "BEST") options.best = true;
