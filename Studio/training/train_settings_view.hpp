@@ -154,6 +154,10 @@ private:
     bool StartedBlank() const noexcept { return onDisk_.empty() || onDisk_.begin()->second.empty(); }
     editor::FileTexts onDisk_;
     editor::TrainSettingsDocument document_;
+    /** @brief The field being typed in or dragged, once it changed its value; 0 without any. */
+    unsigned changing_ = 0;
+    /** @brief Whether the value just changed goes on with the last change, so that both are undone at once. */
+    bool SameGesture();
     /** @brief The section "Find good settings", when the owner asked for it. */
     std::optional<TunePanel> tune_;
     std::optional<SeedTrialPanel> trial_;

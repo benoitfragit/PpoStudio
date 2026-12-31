@@ -146,7 +146,7 @@ char const* GestureHint(core::PpoParameterSpec const& spec) noexcept
     {
         return "Type a whole number, or use the - / + buttons.";
     }
-    return "Drag to adjust, or double-click to type a value.";
+    return "Drag to adjust, or click to type a value.";
 }
 
 } // namespace
@@ -425,6 +425,7 @@ void TrainSettingsView::Revert()
 
 void TrainSettingsView::HandleShortcuts()
 {
+    if (!ImGui::IsAnyItemActive()) changing_ = 0;
     if (!editingAllowed_ || ImGui::GetIO().WantTextInput)
     {
         return; // Ctrl+Z in a text field edits the text, not the document.
@@ -498,7 +499,7 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     double value = document_.Values()[parameter];
     if (DrawValue(spec, value))
     {
-        document_.Set(parameter, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
+        document_.Set(parameter, value, SameGesture());
         if (focused)
         {
             focused_.reset(); // changed: the mark has done its work
@@ -568,9 +569,8 @@ bool DrawFactorField(double& value, float width, char const* format)
     return changed;
 }
 
-} // namespace
-
-bool TrainSettingsView::DrawValue(core::PpoParameterSpec const& spec, double& value)
+/** @brief The field of a setting, and its buttons if it has any; true when the value changed. */
+bool DrawValueField(core::PpoParameterSpec const& spec, double& value)
 {
     float const width = ImGui::GetFontSize() * ValueWidthInEms;
     if (spec.choices != nullptr)
@@ -609,6 +609,24 @@ bool TrainSettingsView::DrawValue(core::PpoParameterSpec const& spec, double& va
     float const speed = static_cast<float>((spec.maximum - spec.minimum) / DragPixelsPerRange);
     return ImGui::DragScalar("##value", ImGuiDataType_Double, &value, speed, &spec.minimum, &spec.maximum, "%.4g",
         ImGuiSliderFlags_AlwaysClamp);
+}
+
+} // namespace
+
+bool TrainSettingsView::SameGesture()
+{
+    // The field that changed something and was not left since. A click on a button ends with none active.
+    ImGuiID const field = ImGui::IsItemActive() ? ImGui::GetItemID() : 0;
+    return std::exchange(changing_, field) == field && field != 0;
+}
+
+bool TrainSettingsView::DrawValue(core::PpoParameterSpec const& spec, double& value)
+{
+    // One item with its buttons: what is typed until the field is left is one change, undone at once.
+    ImGui::BeginGroup();
+    bool const changed = DrawValueField(spec, value);
+    ImGui::EndGroup();
+    return changed;
 }
 
 void TrainSettingsView::DrawProbes()
@@ -738,7 +756,7 @@ void TrainSettingsView::DrawOwnRow(editor::AlgorithmEntry const& algorithm, std:
     double value = document_.OwnValue(index);
     if (DrawValue(spec, value))
     {
-        document_.SetOwn(index, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
+        document_.SetOwn(index, value, SameGesture());
         if (focused) focusedOwn_.reset();
     }
     bool const changed = document_.OwnIsSet(index) && document_.OwnValue(index) != spec.defaultValue;

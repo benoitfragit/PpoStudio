@@ -152,6 +152,84 @@ void NumbersTyped()
     Check(Typed(0.0003, "-") == 0.0003, "a sign alone too");
 }
 
+/** @brief The first number of the page from `top` down: the pointer becomes a text cursor over it. */
+ImVec2 NumberFrom(ppokit::studio::TrainSettingsView& view, float top)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = top; y < io.DisplaySize.y; y += 8.F)
+    {
+        for (float x = 8.F; x < io.DisplaySize.x; x += 24.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view);
+            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) return ImVec2(x, y);
+        }
+    }
+    Check(false, "the page has a number to type");
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief Ctrl+Z gives back the value a field had before it was typed in, and one field or one button at a time. */
+void OneChangePerGesture(std::filesystem::path const& folder)
+{
+    std::filesystem::path const path = folder / "gestures.json";
+    WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 } })");
+    ppokit::studio::TrainSettingsView view(path);
+    ImGuiIO& io = ImGui::GetIO();
+    auto const value = [&view](PpoParameter parameter) { return view.Document().Values()[parameter]; };
+    double const rate = value(PpoParameter::ActorLearningRate);
+    double const steps = value(PpoParameter::RolloutSteps);
+    ImVec2 const first = NumberFrom(view, 4.F);
+    ImVec2 const second = NumberFrom(view, first.y + 32.F);
+    auto const type = [&](ImVec2 field, char const* text) {
+        Click(view, field);
+        for (char const* key = text; *key != '\0'; ++key)
+        {
+            io.AddInputCharacter(static_cast<unsigned int>(*key));
+            Frame(view);
+        }
+    };
+    // Straight from one field to the next, then Enter.
+    type(first, "0.0007");
+    type(second, "4096");
+    for (bool const down : {true, false})
+    {
+        io.AddKeyEvent(ImGuiKey_Enter, down);
+        Frame(view);
+    }
+    Frame(view);
+    Check(value(PpoParameter::ActorLearningRate) == 0.0007 && value(PpoParameter::RolloutSteps) == 4096.0, "both fields are typed in: "
+            + std::to_string(value(PpoParameter::ActorLearningRate)) + ", " + std::to_string(value(PpoParameter::RolloutSteps)));
+    view.Document().Undo();
+    Check(value(PpoParameter::ActorLearningRate) == 0.0007 && value(PpoParameter::RolloutSteps) == steps,
+        "Ctrl+Z gives back the value of the last field alone: " + std::to_string(value(PpoParameter::ActorLearningRate)) + ", "
+            + std::to_string(value(PpoParameter::RolloutSteps)));
+    view.Document().Undo();
+    Check(value(PpoParameter::ActorLearningRate) == rate && !view.Document().CanUndo(),
+        "then of the first, as it was before the first key: " + std::to_string(value(PpoParameter::ActorLearningRate)));
+    // "/2", the first button after the field: each click is a change. It is lower than the field by its padding.
+    ImVec2 half(first.x, first.y + 6.F);
+    do
+    {
+        half.x += 4.F;
+        io.AddMousePosEvent(half.x, half.y);
+        Frame(view);
+    } while (half.x < io.DisplaySize.x && (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput || ImGui::GetCurrentContext()->HoveredId == 0));
+    type(first, "0.0008");
+    Click(view, half);
+    Click(view, half);
+    Check(value(PpoParameter::ActorLearningRate) == 0.0002, "typed, then halved twice: "
+            + std::to_string(value(PpoParameter::ActorLearningRate)));
+    for (double const expected : {0.0004, 0.0008, rate})
+    {
+        view.Document().Undo();
+        Check(value(PpoParameter::ActorLearningRate) == expected, "Ctrl+Z takes back one click, then what was typed: "
+                + std::to_string(value(PpoParameter::ActorLearningRate)) + " instead of " + std::to_string(expected));
+    }
+    ImGui::SetWindowFocus(nullptr);
+    Frame(view);
+}
+
 /** @brief Ctrl+S saves the number being typed: the cursor may still be in its field. */
 void SavedWhileTyping(std::filesystem::path const& folder)
 {
@@ -159,18 +237,7 @@ void SavedWhileTyping(std::filesystem::path const& folder)
     WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 } })");
     ppokit::studio::TrainSettingsView view(path);
     ImGuiIO& io = ImGui::GetIO();
-    // The first number of the page: the pointer becomes a text cursor over it.
-    ImVec2 field(-1.F, -1.F);
-    for (float y = 4.F; y < io.DisplaySize.y && field.x < 0.F; y += 8.F)
-    {
-        for (float x = 8.F; x < io.DisplaySize.x && field.x < 0.F; x += 24.F)
-        {
-            io.AddMousePosEvent(x, y);
-            Frame(view);
-            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) field = ImVec2(x, y);
-        }
-    }
-    Check(field.x >= 0.F, "the page has a number to type");
+    ImVec2 const field = NumberFrom(view, 4.F);
     auto const chord = [&](ImGuiKey key) {
         for (bool const down : {true, false})
         {
@@ -279,6 +346,7 @@ int Run()
     NumbersTyped();
     OneNamePerSetting();
     SavedWhileTyping(folder);
+    OneChangePerGesture(folder);
     StaysInPlaceWhenLocked(folder);
     {
         ppokit::studio::TrainSettingsView view(path);
