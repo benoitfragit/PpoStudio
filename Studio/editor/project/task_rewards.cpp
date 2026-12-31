@@ -9,6 +9,7 @@
 #include "task_update.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/artifacts/text_file.hpp"
 #include "ppokit/editor/task_edit.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/schema/task_codegen.hpp"
@@ -17,8 +18,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 
 #if !defined(_WIN32)
@@ -75,16 +74,6 @@ fs::path NextFile(schema::Project const& project)
     return project.Checkpoints() / "reward_weights.next.json";
 }
 
-std::string ReadText(fs::path const& file)
-{
-    std::ifstream input(file, std::ios::binary);
-    if (!input)
-    {
-        throw std::runtime_error("cannot read " + file.u8string());
-    }
-    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-}
-
 void WriteText(fs::path const& file, std::string const& text)
 {
     auto options = artifacts::AtomicWriteOptions::Binary();
@@ -97,7 +86,7 @@ OrderedJson ReadWaiting(schema::Project const& project)
 {
     std::error_code error;
     if (!fs::is_regular_file(WaitingFile(project), error)) return OrderedJson::array();
-    OrderedJson waiting = OrderedJson::parse(ReadText(WaitingFile(project)), nullptr, false);
+    OrderedJson waiting = OrderedJson::parse(artifacts::ReadTextFile(WaitingFile(project)), nullptr, false);
     return waiting.is_array() ? waiting : OrderedJson::array();
 }
 
@@ -165,7 +154,7 @@ void detail::WriteTaskChange(schema::Project const& project, std::string const& 
     TaskLock const lock(file);
 #endif
     auto const check = [&] {
-        if (ReadText(file) != before)
+        if (artifacts::ReadTextFile(file) != before)
             throw std::runtime_error("The task changed on disk. Cancel and reopen the entry to edit the latest version.");
     };
     check();
@@ -174,7 +163,7 @@ void detail::WriteTaskChange(schema::Project const& project, std::string const& 
     std::optional<std::string> previous;
     if (queueWeight && fs::exists(project.LatestCheckpoint()))
     {
-        if (fs::exists(waitingFile)) previous = ReadText(waitingFile);
+        if (fs::exists(waitingFile)) previous = artifacts::ReadTextFile(waitingFile);
         OrderedJson waiting = previous ? OrderedJson::parse(*previous, nullptr, false) : OrderedJson::array();
         if (!waiting.is_array()) waiting = OrderedJson::array();
         if (std::find(waiting.begin(), waiting.end(), OrderedJson(pendingWeight)) == waiting.end())
@@ -205,7 +194,7 @@ void SaveRewardWeight(schema::Project const& project, std::string const& channel
     std::string const* expectedTask)
 {
     fs::path const file = project.Task();
-    std::string const current = expectedTask ? *expectedTask : ReadText(file);
+    std::string const current = expectedTask ? *expectedTask : artifacts::ReadTextFile(file);
     std::string const changed = WithRewardWeight(current, file.filename().u8string(), channel, weight);
     detail::WriteTaskChange(project, current, changed, channel);
 }
@@ -236,7 +225,7 @@ std::optional<fs::path> WriteRewardWeightsForTraining(schema::Project const& pro
     if (fresh)
     {
         // A reward without "weight" keeps the one of the library.
-        OrderedJson const document = OrderedJson::parse(ReadText(project.Task()), nullptr, false);
+        OrderedJson const document = OrderedJson::parse(artifacts::ReadTextFile(project.Task()), nullptr, false);
         for (schema::RewardChannel const& channel : task.rewards)
         {
             OrderedJson const* const declared = document.is_object() && document.contains("rewards")

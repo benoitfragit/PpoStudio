@@ -8,11 +8,11 @@
 
 #include "task_update.hpp"
 
+#include "ppokit/artifacts/text_file.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <system_error>
 
@@ -54,16 +54,6 @@ bool HasKind(OrderedJson const& group, ActionKind const& kind)
     }
     return kind.head != schema::ActionHead::Categorical
         || (group.contains("categories") && group.at("categories") == kind.categories);
-}
-
-std::string ReadText(std::filesystem::path const& file)
-{
-    std::ifstream input(file, std::ios::binary);
-    if (!input)
-    {
-        throw std::runtime_error("cannot read " + file.string());
-    }
-    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
 } // namespace
@@ -134,7 +124,7 @@ void SaveActionKind(schema::Project const& project, std::string const& group, Ac
     std::string const* expectedTask)
 {
     std::filesystem::path const file = project.Task();
-    std::string const current = expectedTask ? *expectedTask : ReadText(file);
+    std::string const current = expectedTask ? *expectedTask : artifacts::ReadTextFile(file);
     std::string const changed = WithActionKind(current, file.filename().string(), group, kind);
     if (changed != current) detail::WriteTaskChange(project, current, changed);
 }
@@ -182,7 +172,7 @@ std::string SaveActionMap(schema::Project const& project, std::vector<std::strin
     std::string const* expectedTask)
 {
     std::filesystem::path const file = project.Task();
-    std::string const current = expectedTask ? *expectedTask : ReadText(file);
+    std::string const current = expectedTask ? *expectedTask : artifacts::ReadTextFile(file);
     std::string const changed = WithActionMap(current, file.filename().string(), groups, map);
     if (changed != current) detail::WriteTaskChange(project, current, changed);
     return current;
@@ -190,7 +180,7 @@ std::string SaveActionMap(schema::Project const& project, std::vector<std::strin
 
 bool UndoTaskChange(schema::Project const& project, std::string const& before, std::string const& after)
 {
-    if (ReadText(project.Task()) != after) return false;
+    if (artifacts::ReadTextFile(project.Task()) != after) return false;
     detail::WriteTaskChange(project, after, before);
     return true;
 }

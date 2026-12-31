@@ -9,6 +9,7 @@
 
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/artifacts/text_file.hpp"
 #include "ppokit/core/ppo_parameters.hpp"
 #include "ppokit/editor/number_text.hpp"
 #include "ppokit/editor/ppo_help.hpp"
@@ -22,8 +23,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
-#include <iterator>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -574,16 +573,6 @@ TuneDocument ReadDocument(Json const& root)
     return document;
 }
 
-std::string ReadText(std::filesystem::path const& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-    {
-        throw std::runtime_error("cannot read " + path.string());
-    }
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
 /** @brief Writes a text; the serialization step of an atomic write. */
 struct TextWriter final
 {
@@ -904,7 +893,7 @@ std::string FileDigest(std::filesystem::path const& file, Erase const& erase)
 {
     std::error_code missing;
     if (!std::filesystem::is_regular_file(file, missing)) return {};
-    std::string const text = ReadText(file);
+    std::string const text = artifacts::ReadTextFile(file);
     nlohmann::json value = nlohmann::json::parse(text, nullptr, false);
     if (value.is_discarded()) return artifacts::Sha256Hex(text);
     erase(value);
@@ -926,7 +915,7 @@ std::filesystem::path SuiteFile(schema::Project const& project, std::string cons
     }
     for (std::filesystem::path const& file : files)
     {
-        nlohmann::json const suite = nlohmann::json::parse(ReadText(file), nullptr, false);
+        nlohmann::json const suite = nlohmann::json::parse(artifacts::ReadTextFile(file), nullptr, false);
         if (suite.is_object() && suite.value("suite", std::string()) == name) return file;
     }
     return {};
@@ -1259,7 +1248,7 @@ TuneDocument ReadTuneDocument(std::filesystem::path const& checkpoints)
     }
     try
     {
-        return ParseTuneDocument(ReadText(summary));
+        return ParseTuneDocument(artifacts::ReadTextFile(summary));
     }
     catch (std::exception const& error)
     {
@@ -1515,7 +1504,7 @@ TuneApplied ApplyTuneWinner(schema::Project const& project, std::vector<std::fil
     TuneDocument const document = ReadTuneDocument(project.Checkpoints());
     TuneEntry const& winner = RequireWinner(document, TuneSummaryPath(project.Checkpoints()));
     std::string const name = training.filename().string();
-    std::string const text = ReadText(training);
+    std::string const text = artifacts::ReadTextFile(training);
     Values const current = schema::ParseTrainingPlan(text, name).ppo;
     // A summary written before the digests: only the values of the winner tie it to training.json.
     if (document.inputs)
