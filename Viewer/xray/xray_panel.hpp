@@ -128,20 +128,19 @@ class XrayOverlay final
 {
 public:
     /**
-     * @param file X-ray file (--xray); empty to look for the one beside the replay
-     *        (view::XrayPathFor), which may not exist: the overlay then stays empty.
-     * @param replay The replay file being played.
-     * @throws std::runtime_error when a file named by --xray, or found beside the replay,
-     *         cannot be read (the reason of view::ReadXray).
+     * @param file X-ray file (--xray); empty to look for the one beside the replay (Switch).
+     * @param replay The replay file being played; empty when there is none.
+     * @throws std::runtime_error when the file named by --xray cannot be read (the reason of
+     *         view::ReadXray).
      */
     XrayOverlay(std::string const& file, std::string const& replay);
 
     /**
      * @brief Goes to another replay (the viewer switched snapshot): shows the X-ray file beside
-     *        it when there is one, nothing otherwise. The panel stays shown or hidden as it was.
+     *        it (view::XrayPathFor) when there is one, nothing otherwise. The panel stays shown or
+     *        hidden as it was. A file that cannot be read does not prevent the replay: the overlay
+     *        is then empty and the console says why.
      * @param replay The replay file now played.
-     * @throws std::runtime_error when the file beside the replay cannot be read (the reason of
-     *         view::ReadXray); the overlay is then empty.
      */
     void Switch(std::string const& replay);
 

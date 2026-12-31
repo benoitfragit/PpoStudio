@@ -219,19 +219,6 @@ void DrawReplayStatus(int height, ppokit::view::ReplayPlayer const& player, ppok
     DrawText(text, 10, height - 24, 16, Color{200, 200, 200, 255});
 }
 
-/** @brief Shows the X-ray beside the replay switched to, when it has one; says why on the console otherwise. */
-void SwitchXray(ppokit::viewer::XrayOverlay& xray, std::string const& replay)
-{
-    try
-    {
-        xray.Switch(replay);
-    }
-    catch (std::exception const& error)
-    {
-        std::cerr << "ppokit-viewer: no X-ray for " << replay << ": " << error.what() << '\n';
-    }
-}
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -286,7 +273,7 @@ int main(int argc, char** argv)
                     if (ppokit::viewer::SwitchReplay(playback, direction, options, library, session))
                     {
                         shown.reset();
-                        SwitchXray(xray, options.replays[playback.current].file);
+                        xray.Switch(options.replays[playback.current].file);
                     }
                     else if (direction != 0 && playback.refused)
                     {

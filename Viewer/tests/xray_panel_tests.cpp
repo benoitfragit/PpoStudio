@@ -345,6 +345,36 @@ void FileWithoutValue()
     Check(told, "panel: a file without value says so");
 }
 
+/** @brief An X-ray that cannot be read does not prevent the replay beside it, unless it was asked by name (--xray). */
+void DamagedFileBesideAReplay()
+{
+    (void)PanelFile(true);
+    std::filesystem::path const cut = Folder() / "cut.xray";
+    std::filesystem::copy_file(Folder() / "valued.xray", cut, std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::resize_file(cut, std::filesystem::file_size(cut) - 1);
+    std::string const whole = (Folder() / "valued.ppkr").string();
+    std::string const damaged = (Folder() / "cut.ppkr").string();
+    auto const opens = [](std::string const& file, std::string const& replay) {
+        try
+        {
+            viewer::XrayOverlay const overlay(file, replay);
+            return true;
+        }
+        catch (std::runtime_error const&)
+        {
+            return false;
+        }
+    };
+    Check(!opens(cut.string(), damaged), "overlay: a damaged file named on the command line is an error");
+    Check(opens({}, damaged), "overlay: a damaged file found beside the replay is not");
+    viewer::XrayOverlay overlay({}, whole);
+    bool const before = overlay.Loaded();
+    overlay.Switch(damaged);
+    bool const during = overlay.Loaded();
+    overlay.Switch(whole);
+    Check(before && !during && overlay.Loaded(), "overlay: only the replay beside the damaged file has no panel");
+}
+
 } // namespace
 
 int main()
@@ -355,6 +385,7 @@ int main()
     CurvesAndCursor();
     StatesWithoutDecision();
     FileWithoutValue();
+    DamagedFileBesideAReplay();
     std::filesystem::remove_all(Folder());
     if (failures != 0)
     {
