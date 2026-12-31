@@ -110,6 +110,8 @@ public:
 
     /** @brief Storage for passes of up to `rows` rows. */
     virtual void Reserve(std::size_t rows) = 0;
+    /** @brief Values kept for each row of a pass that nothing else tells: those that a library of the user asks for. */
+    virtual std::size_t CacheSize() const noexcept { return 0; }
     /** @brief Output of `rows` rows of every input. */
     virtual Signal Forward(Signal const* inputs, std::size_t rows) = 0;
     /** @brief Backward of the last Forward, which ran the same `rows`. */
@@ -1279,11 +1281,11 @@ public:
     /** @brief Rows of the last Forward. */
     std::size_t Rows() const noexcept { return rows_; }
 
-    /** @brief Values of one row in the outputs of all the nodes: how the storage of a pass grows with its rows. */
+    /** @brief Values of one row in the outputs and the caches of all the nodes: how the storage of a pass grows with its rows. */
     std::size_t RowSize() const noexcept
     {
         std::size_t size = 0;
-        for (Entry const& entry : nodes_) size += entry.outputSize;
+        for (Entry const& entry : nodes_) size += entry.outputSize + entry.node->CacheSize();
         return size;
     }
 

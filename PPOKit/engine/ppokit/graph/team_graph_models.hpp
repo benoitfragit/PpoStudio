@@ -572,8 +572,8 @@ private:
     }
 
     /**
-     * @brief Rows of the batches of `network`: a whole minibatch, which then goes forward once, or BatchRows when the
-     *        outputs of its nodes would exceed HeldValues (thousands of rows, or convolutions).
+     * @brief Rows of the batches of `network`: a whole minibatch, which then goes forward once, or BatchRows when what its
+     *        nodes keep would exceed HeldValues (thousands of rows, or convolutions).
      */
     std::size_t HeldRows(Graph const& network) const noexcept
     {

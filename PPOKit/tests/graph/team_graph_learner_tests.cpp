@@ -547,6 +547,23 @@ void SeveralEnvironmentsKeepTheirOwnTeams()
     Check(unevenRefused, "several environments: the team steps of a rollout are shared equally");
 }
 
+/** @brief A learner that only plays reserves the rows of its steps, however large the minibatches of its settings are. */
+void APlayerReservesNoMinibatch()
+{
+    auto const task = schema::LoadTaskSchema(Fixture / "task.json");
+    auto const graphs = schema::LoadBlockGraph(Fixture / "network.json", task);
+    core::PpoSettings settings;
+    settings.minibatch = 512;
+    graph::TeamGraphLearner player(task, graphs, settings, 1);
+    graph::TeamGraphLearner trained(task, graphs, settings, 512);
+    for (auto network : {&graph::TeamGraphModels::Actor, &graph::TeamGraphModels::Critic})
+    {
+        Check((trained.Models().*network)().ReservedRows() == 512, "a training holds a whole minibatch");
+        Check((player.Models().*network)().ReservedRows() == graph::TeamGraphModels::BatchRows,
+            "a policy that only plays does not: a self-play keeps many open");
+    }
+}
+
 /**
  * @brief Acting on the observations just observed runs the actor no second time, and changes nothing: the actions and
  *        the weights are those of a learner made to forget its passes before every call, over ends of episodes,
@@ -1082,6 +1099,7 @@ int main()
         TeamCriticSchemaErrors();
         PaddedTeamCritic();
         SeveralEnvironmentsKeepTheirOwnTeams();
+        APlayerReservesNoMinibatch();
         OnePassServesObserveAndAct();
         RowOfADestroyedAgentIsIgnored();
         CheckpointsUnderAnotherLocale();

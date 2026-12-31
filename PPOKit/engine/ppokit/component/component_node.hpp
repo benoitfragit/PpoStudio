@@ -87,6 +87,7 @@ public:
         output_.assign(rows * outputShape_.Size(), 0.F);
         cache_.assign(rows * rowCacheSize_, 0);
     }
+    std::size_t CacheSize() const noexcept override { return rowCacheSize_ / sizeof(float); }
 
     graph::Signal Forward(graph::Signal const* inputs, std::size_t rows) override
     {

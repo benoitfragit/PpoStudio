@@ -246,6 +246,12 @@ void ThroughAGraph(schema::TaskSchema const& task)
     graph::Signal const gated = actor.OutputOf(actor.Find("gated"));
     Check(gated.values[0] == 0.25F && gated.mask == mask, "a set output follows its input's mask");
 
+    // What a component keeps for each row counts in the memory of a pass.
+    std::size_t values = 0;
+    for (graph::NodeId each = 0; each < actor.NodeCount(); ++each) values += actor.At(each).OutputShape().Size();
+    std::size_t const cache = actor.At(actor.Find("scaled")).CacheSize();
+    Check(cache >= 2 && actor.RowSize() == values + cache, "a row holds the outputs of the blocks and the cache of a component");
+
     // The trainable component's parameter gradient agrees with a finite difference.
     actor.ZeroGradients();
     Loss(actor, inputs);

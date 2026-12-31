@@ -216,7 +216,8 @@ public:
           criticSize_(task.critic->size), actionSize_(task.actionSize), seed_(settings.seed), schedule_(settings),
           models_(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
               schema::MakeInputSlices(graphs.actor, "actor", task), schema::MakeCriticInputSlices(graphs.critic, task),
-              settings, observationSize_, criticSize_, actionSize_, schema::MakeActionHeads(task)),
+              ModelSettings(settings, capacity_ * teamSteps), observationSize_, criticSize_, actionSize_,
+              schema::MakeActionHeads(task)),
           random_(settings.seed),
           trainer_(models_, random_, rows_, teamSteps / environments_, TeamSettingsOf(settings), models_.Heads()),
           critics_(*graphs.teamCritic, *task.critic, capacity_),
@@ -601,6 +602,16 @@ private:
                 + " environments");
         }
         return environments;
+    }
+
+    /**
+     * @brief The settings of the models: they reserve a whole minibatch, which never holds more than the `rows` of a
+     *        rollout. A learner that only plays has a rollout of one step.
+     */
+    static core::PpoSettings ModelSettings(core::PpoSettings settings, std::size_t rows) noexcept
+    {
+        settings.minibatch = std::min(settings.minibatch, std::max<std::size_t>(rows, 1));
+        return settings;
     }
 
     void RequireSingleEnvironment() const

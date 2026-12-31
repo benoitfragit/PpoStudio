@@ -93,7 +93,10 @@ public:
     /** @brief Exposes parameters to PPOKit's optimizer; implies Differentiable(). */
     Manifest& Trainable() { trainable_ = differentiable_ = true; return *this; }
     Manifest& Stateful() { stateful_ = true; return *this; }
-    /** @brief Uses its seed for random draws; outputs then depend on the seed. */
+    /**
+     * @brief Uses its seed for random draws; outputs then depend on the seed, and on how many times a training calls the
+     *        component, which another version of PPOKit may change.
+     */
     Manifest& NonDeterministic() { deterministic_ = false; return *this; }
     Manifest& ThreadSafe() { threadSafe_ = true; return *this; }
     Manifest& Batch() { batch_ = true; return *this; }
