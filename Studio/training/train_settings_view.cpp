@@ -184,6 +184,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         Analyse();
     }
     HandleShortcuts();
+    bool const save = editingAllowed_ && SaveShortcut();
     if (BeginViewColumn("training"))
     {
         DrawHeader();
@@ -231,6 +232,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         ImGui::EndDisabled();
     }
     EndViewColumn();
+    if (save) Save();
     if (scrollToFocused_ && focusedRowY_)
     {
         // The column does not scroll: the window that holds it does.
@@ -448,10 +450,6 @@ void TrainSettingsView::HandleShortcuts()
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y))
     {
         document_.Redo();
-    }
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
-    {
-        Save();
     }
 }
 

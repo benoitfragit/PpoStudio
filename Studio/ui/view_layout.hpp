@@ -255,6 +255,12 @@ void RangeBar(float from, float to, float width);
 bool NumberField(char const* id, double& value, char const* format);
 
 /**
+ * @brief Whether Ctrl+S was pressed on the page. The field being typed in is left first, so that it takes its value
+ *        when it is drawn: call this before the fields of the page, and save after them.
+ */
+bool SaveShortcut();
+
+/**
  * @brief A sentence with blanks to fill in: words and small fields on one line, wrapped at
  *        the width of the column. Reads better than a form for a rule.
  * @details

@@ -149,6 +149,63 @@ void NumbersTyped()
     Check(Typed(0.0003, "-") == 0.0003, "a sign alone too");
 }
 
+/** @brief Ctrl+S saves the number being typed: the cursor may still be in its field. */
+void SavedWhileTyping(std::filesystem::path const& folder)
+{
+    std::filesystem::path const path = folder / "typed.json";
+    WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 } })");
+    ppokit::studio::TrainSettingsView view(path);
+    ImGuiIO& io = ImGui::GetIO();
+    // The first number of the page: the pointer becomes a text cursor over it.
+    ImVec2 field(-1.F, -1.F);
+    for (float y = 4.F; y < io.DisplaySize.y && field.x < 0.F; y += 8.F)
+    {
+        for (float x = 8.F; x < io.DisplaySize.x && field.x < 0.F; x += 24.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view);
+            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) field = ImVec2(x, y);
+        }
+    }
+    Check(field.x >= 0.F, "the page has a number to type");
+    auto const chord = [&](ImGuiKey key) {
+        for (bool const down : {true, false})
+        {
+            io.AddKeyEvent(ImGuiMod_Ctrl, down);
+            io.AddKeyEvent(key, down);
+            Frame(view);
+        }
+        Frame(view);
+    };
+    auto const type = [&](char const* text) {
+        Click(view, field);
+        io.AddInputCharactersUTF8(text);
+        Frame(view);
+        Frame(view);
+        Check(io.WantTextInput, "the cursor is in the field");
+    };
+    type("0.0005");
+    chord(ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(path).find("0.0005") != std::string::npos,
+        "Ctrl+S writes the number being typed: " + ReadFile(path));
+    // A text that is not a number puts back the one before it, as Enter does.
+    type("0.0.07");
+    chord(ImGuiKey_S);
+    Check(!view.Dirty() && ReadFile(path).find("0.0005") != std::string::npos,
+        "what cannot be read is not saved in its place: " + ReadFile(path));
+    // Ctrl+Z in a field is still for its text.
+    type("0.0007");
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_Z, true);
+    Frame(view);
+    Check(view.Document().CanUndo(), "Ctrl+Z in a field undoes no other setting");
+    io.AddKeyEvent(ImGuiKey_Z, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(view);
+    ImGui::SetWindowFocus(nullptr);
+    Frame(view);
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -172,6 +229,7 @@ int Run()
   "optimizer": { "adam": "rltools" } })");
 
     NumbersTyped();
+    SavedWhileTyping(folder);
     {
         ppokit::studio::TrainSettingsView view(path);
         Frame(view);

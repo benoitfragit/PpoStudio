@@ -229,6 +229,46 @@ ppokit::runtime::RunLog LongJournal(std::string const& suite)
     return log;
 }
 
+/** @brief Ctrl+S saves the suites, also while a field has the cursor: what is typed counts. */
+void SavedFromTheKeyboard(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    Check(view.Save(), "the suite is saved: " + view.Status());
+    Frame(view, nullptr);
+    Click(view, nullptr, view.LastHotspots().settings);
+    ImGuiIO& io = ImGui::GetIO();
+    // The name of the suite: the last field of its settings.
+    ImVec2 field(-1.F, -1.F);
+    for (float y = io.DisplaySize.y - 4.F; y > 0.F && field.x < 0.F; y -= 8.F)
+    {
+        for (float x = 8.F; x < io.DisplaySize.x && field.x < 0.F; x += 24.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view, nullptr);
+            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) field = ImVec2(x, y);
+        }
+    }
+    Click(view, nullptr, field);
+    io.AddKeyEvent(ImGuiKey_End, true);
+    Frame(view, nullptr);
+    io.AddKeyEvent(ImGuiKey_End, false);
+    io.AddInputCharactersUTF8("_night");
+    Frame(view, nullptr);
+    Frame(view, nullptr);
+    Check(io.WantTextInput && view.Dirty(), "the cursor is in the name");
+    for (bool const down : {true, false})
+    {
+        io.AddKeyEvent(ImGuiMod_Ctrl, down);
+        io.AddKeyEvent(ImGuiKey_S, down);
+        Frame(view, nullptr);
+    }
+    auto const saved = Frame(view, nullptr);
+    Check(!view.Dirty() && fs::exists(root / "eval" / "landing_night.json") && !fs::exists(root / "eval" / "landing.json"),
+        "Ctrl+S saves the name being typed: " + view.Status());
+    Check(Has(saved, "Pass if"), "and stays on the settings: " + saved);
+}
+
 /** @brief Exercise a real ImPlot context as well as the ImGui-only frames in Run. */
 void TrainingResults(fs::path const& root)
 {
@@ -756,6 +796,7 @@ int Run()
     RenamedByItsCaseOnly(root / "case");
     OneConditionPerMetric(root / "one_condition");
     TrainingResults(root / "training_results");
+    SavedFromTheKeyboard(root / "keyboard");
     fs::remove_all(root, ignored);
     ImGui::DestroyContext();
     if (failures != 0)

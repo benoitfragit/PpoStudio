@@ -431,6 +431,7 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
 {
     hotspots_ = {};
     bool evaluate = false;
+    bool const save = editingAllowed_ && SaveShortcut();
     if (BeginViewColumn("evaluation"))
     {
         evaluate = DrawHeader(canEvaluate, whyNot);
@@ -469,6 +470,7 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
         }
     }
     EndViewColumn();
+    if (save && document_.Dirty()) Save();
     return evaluate;
 }
 
@@ -492,7 +494,7 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
             whyNot.empty() ? help.c_str() : whyNot.c_str(),
             canEvaluate && !document_.Suites().empty()},
         {"Revert", "Drop the unsaved changes and read the files again.", changed},
-        {"Save", "Write the suites; a suite ppokit-run would refuse is not saved.", changed, true}};
+        {"Save", "Write the suites (Ctrl+S); a suite ppokit-run would refuse is not saved.", changed, true}};
     float width = ImGui::CalcTextSize(note.c_str()).x;
     for (auto const& button : actions) width += ControlWidth(button.label) + ImGui::GetStyle().ItemSpacing.x;
     bool const wrap = !note.empty() && width > ImGui::GetContentRegionAvail().x;
