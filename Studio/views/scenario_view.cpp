@@ -981,7 +981,7 @@ void ScenarioView::DrawCurriculumHeader()
         {{"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && changed},
             {"Save", "Check the values, then write the curriculum file (Ctrl+S). They apply at the next Train.",
                 editingAllowed_ && changed, true}},
-        changed ? "Unsaved changes" : nullptr);
+        changed ? "Unsaved changes" : (SavedInHeader() ? status_.c_str() : nullptr));
     if (action == std::optional<std::size_t>(0))
     {
         RevertExternal();
@@ -1034,9 +1034,15 @@ void ScenarioView::DrawCurriculumProgress(std::optional<editor::CurriculumProgre
     }
 }
 
+bool ScenarioView::SavedInHeader() const noexcept
+{
+    return !statusIsError_ && !status_.empty() && status_ == saveAnswer_
+        && nextTrain_.kind != editor::CurriculumResume::Kind::Changed;
+}
+
 void ScenarioView::DrawCurriculumSaveStatus() const
 {
-    if (!status_.empty())
+    if (!status_.empty() && !SavedInHeader())
     {
         StatusLine(statusIsError_ ? editor::Health::Watch : editor::Health::Good, status_.c_str());
     }

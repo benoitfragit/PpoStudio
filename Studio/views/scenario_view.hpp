@@ -193,7 +193,9 @@ private:
     void DrawStageEntry(nlohmann::ordered_json const& entry, nlohmann::ordered_json::json_pointer const& pointer);
     /** @brief The values of the curriculum file that hold for every stage. */
     void DrawCurriculumRest();
-    /** @brief What the last Save of the curriculum answered. */
+    /** @brief True when the last Save of the curriculum only answered "saved": the header says it, where it moves nothing. */
+    bool SavedInHeader() const noexcept;
+    /** @brief What else the last Save of the curriculum answered: why it was refused, or where the next Train restarts. */
     void DrawCurriculumSaveStatus() const;
     /** @brief Where the training stands in the common curriculum: its stage and the episodes counted, or that it is completed. */
     void DrawCurriculumProgress(std::optional<editor::CurriculumProgress> const& progress) const;

@@ -5000,7 +5000,7 @@ void EscapeCancelsAndEnterAnswers(std::filesystem::path const& into)
     Check(app.QuitConfirmed() && ReadText(folder / "network.json").find("mlp_") != std::string::npos, "Enter saves and leaves, as Save does");
 }
 
-/** @brief The first change of a value moves nothing on the Curriculum page: the field under the cursor stays there. */
+/** @brief The first change of a value and its Save move nothing on the Curriculum page: the field under the cursor stays there. */
 void TypingMovesNothing(std::filesystem::path const& folder)
 {
     CopyReach(folder);
@@ -5015,6 +5015,14 @@ void TypingMovesNothing(std::filesystem::path const& folder)
     ImVec2 const after = FirstTextField(window);
     Check(std::fabs(after.y - before.y) < 1.F && std::fabs(after.x - before.x) < 1.F,
         "the fields stay where they were: " + std::to_string(before.y) + " then " + std::to_string(after.y));
+    Click(window, studio::ViewActionCenter(1));
+    std::string text;
+    Frame(window, &text);
+    Check(!window.Unsaved() && text.find("Curriculum saved.") < text.find("[ Revert ]"),
+        "what Save answers stands in the header, where \"Unsaved changes\" was: " + text);
+    ImVec2 const saved = FirstTextField(window);
+    Check(std::fabs(saved.y - before.y) < 1.F && std::fabs(saved.x - before.x) < 1.F,
+        "nor does Save move them: " + std::to_string(before.y) + " then " + std::to_string(saved.y));
 }
 
 /** @brief A curriculum that is not saved is called a curriculum: in the question asked before leaving, and by its own page alone. */
