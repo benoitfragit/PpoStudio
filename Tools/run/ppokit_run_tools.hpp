@@ -44,13 +44,18 @@ std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& projec
 std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites);
 
 /**
- * @brief Refuses a suite that has the name of a former one: the report, the replay and the BEST
- *        of a suite are named after it, so two would overwrite each other.
- * @param files The files of eval/, in the order they are read.
- * @param suites The suites read so far, that of files[i] at i; the last one is checked.
- * @throws std::runtime_error naming both files.
+ * @brief The suites of eval/, in file-name order, read with the episode metrics of the task.
+ * @throws std::runtime_error for a suite that cannot be read, or for two of one name: the report, the
+ *         replay and the BEST of a suite are named after it, so they would overwrite each other.
  */
-void RequireNewSuiteName(std::vector<std::filesystem::path> const& files, std::vector<eval::EvaluationSuite> const& suites);
+std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project, schema::TaskSchema const& task);
+
+/**
+ * @brief Refuses a project of which two suites declare "best": it keeps one BEST, whose files have
+ *        fixed names (best_store.hpp), so one suite ranks it.
+ * @throws std::runtime_error naming both suites.
+ */
+void RequireOneRanking(schema::Project const& project, std::vector<eval::EvaluationSuite> const& suites);
 
 /** @brief A mistake on the command line of a tool command (exit code 2). */
 class ToolUsageError final : public std::runtime_error

@@ -100,13 +100,44 @@ std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites)
     return ". Available: " + names;
 }
 
-void RequireNewSuiteName(std::vector<std::filesystem::path> const& files, std::vector<eval::EvaluationSuite> const& suites)
+std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project, schema::TaskSchema const& task)
 {
-    for (std::size_t former = 0; former + 1 < suites.size(); ++former)
+    std::vector<std::filesystem::path> files;
+    if (std::filesystem::is_directory(project.Evaluations()))
     {
-        if (suites[former].name != suites.back().name) continue;
-        throw std::runtime_error(files.at(former).string() + " and " + files.at(suites.size() - 1).filename().string()
-            + " both name their suite '" + suites.back().name + "': give each its own \"suite\" name, or remove one");
+        for (std::filesystem::directory_entry const& entry : std::filesystem::directory_iterator(project.Evaluations()))
+        {
+            if (entry.path().extension() == ".json") files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    std::vector<eval::EvaluationSuite> suites;
+    for (std::filesystem::path const& file : files)
+    {
+        eval::EvaluationSuite suite = eval::LoadEvaluationSuite(file, task.metrics);
+        for (std::size_t former = 0; former < suites.size(); ++former)
+        {
+            if (suites[former].name != suite.name) continue;
+            throw std::runtime_error(files[former].string() + " and " + file.filename().string()
+                + " both name their suite '" + suite.name + "': give each its own \"suite\" name, or remove one");
+        }
+        suites.push_back(std::move(suite));
+    }
+    return suites;
+}
+
+void RequireOneRanking(schema::Project const& project, std::vector<eval::EvaluationSuite> const& suites)
+{
+    std::string ranking;
+    for (eval::EvaluationSuite const& suite : suites)
+    {
+        if (suite.best.empty()) continue;
+        if (!ranking.empty())
+        {
+            throw std::runtime_error(project.Evaluations().string() + ": suites '" + ranking + "' and '"
+                + suite.name + "' both declare \"best\": a project keeps one BEST, ranked by one suite");
+        }
+        ranking = suite.name;
     }
 }
 
@@ -155,27 +186,6 @@ std::size_t Count(std::string const& text, std::string const& name, bool zero)
         throw ToolUsageError(name + " requires a " + (zero ? "non-negative" : "positive") + " integer: '" + text + "'");
     }
     return static_cast<std::size_t>(value);
-}
-
-/** @brief The suites of eval/, in file-name order, read with the episode metrics of the task. */
-std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project, schema::TaskSchema const& task)
-{
-    std::vector<fs::path> files;
-    if (fs::is_directory(project.Evaluations()))
-    {
-        for (fs::directory_entry const& entry : fs::directory_iterator(project.Evaluations()))
-        {
-            if (entry.path().extension() == ".json") files.push_back(entry.path());
-        }
-    }
-    std::sort(files.begin(), files.end());
-    std::vector<eval::EvaluationSuite> suites;
-    for (fs::path const& file : files)
-    {
-        suites.push_back(eval::LoadEvaluationSuite(file, task.metrics));
-        RequireNewSuiteName(files, suites);
-    }
-    return suites;
 }
 
 /** @brief Refuse a project that was never trained, with what to do about it. */
@@ -1266,6 +1276,7 @@ void ResolveRanking(fs::path const& project, SweepSpec& spec)
     schema::TaskSchema const task = schema::LoadTaskSchema(source.Task());
     std::vector<eval::EvaluationSuite> const suites = ProjectSuites(source, task);
     if (suites.empty()) throw std::runtime_error("sweep: the project has no evaluation suite in eval/");
+    RequireOneRanking(source, suites);
     eval::EvaluationSuite const suite = RankingSuite(suites, spec.suite);
     if (spec.RanksSpeed())
     {
@@ -1812,6 +1823,7 @@ TuneSubject ReadTuneSubject(schema::Project const& project, TuneOptions const& o
     }
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     std::vector<eval::EvaluationSuite> const suites = ProjectSuites(project, task);
+    RequireOneRanking(project, suites);
     TuneSubject subject;
     subject.ranking = ChooseRanking(RankingSuite(suites, options.suite), options.rankBy, eval::MetricNames(task.metrics));
     std::ifstream trainingFile(project.Training(), std::ios::binary);

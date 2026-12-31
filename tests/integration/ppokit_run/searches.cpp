@@ -838,6 +838,31 @@ void SuitesHaveTheirOwnNames(fs::path const& root, fs::path const& source)
     }
 }
 
+/**
+ * @brief A project keeps one BEST, so one suite ranks it: with two, every command that trains
+ *        refuses the project at once, and a sweep or a search starts none of its trainings.
+ */
+void OneSuiteRanksTheBest(fs::path const& root, fs::path const& source)
+{
+    fs::path const project = root / "two-rankings";
+    fs::copy(source, project, fs::copy_options::recursive);
+    fs::remove_all(project / "checkpoints");
+    WriteSuite(project, "first", ">= 0", 1);
+    WriteSuite(project, "second", ">= 0", 1);
+    fs::path const spec = root / "two-rankings.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 1}, {"seeds", {1}}, {"suite", "first"}});
+    for (std::string const& command : {std::string("train --updates 1"), std::string("eval --suite first"),
+             "sweep --spec \"" + spec.string() + "\"", std::string("tune --budget-updates 1 --seeds 2 --suite first")})
+    {
+        Outcome const outcome = Run(command + " --project \"" + project.string() + "\"");
+        Check(outcome.code == 1
+                && Contains(outcome.output, "suites 'first' and 'second' both declare \"best\": a project keeps one BEST"),
+            "two suites that rank the BEST are refused, " + command + ": " + outcome.output);
+        Check(!fs::exists(project / "checkpoints") && !fs::exists(root / "two-rankings.sweep"),
+            "and nothing is started or written, " + command);
+    }
+}
+
 } // namespace
 
 void SweepAndRewards(fs::path const& root)
@@ -911,6 +936,7 @@ void SweepAndRewards(fs::path const& root)
     SweepWithoutAnyScoreFails(root);
     SweepPlaysKilledRunsAgain(root);
     SuitesHaveTheirOwnNames(root, project);
+    OneSuiteRanksTheBest(root, project);
 }
 
 namespace {

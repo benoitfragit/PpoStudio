@@ -822,39 +822,6 @@ void PrintUsage(std::ostream& stream)
 #endif
 }
 
-/** @brief The suites of the project's eval/ folder, read with the task's episode metrics. */
-std::vector<eval::EvaluationSuite> LoadSuites(schema::Project const& project, schema::TaskSchema const& task)
-{
-    std::vector<fs::path> files;
-    if (fs::is_directory(project.Evaluations()))
-    {
-        for (fs::directory_entry const& entry : fs::directory_iterator(project.Evaluations()))
-        {
-            if (entry.path().extension() == ".json")
-            {
-                files.push_back(entry.path());
-            }
-        }
-    }
-    std::sort(files.begin(), files.end());
-    std::vector<eval::EvaluationSuite> suites;
-    // A project keeps one BEST, whose files have fixed names (best_store.hpp): one suite ranks it.
-    std::string ranking;
-    for (fs::path const& file : files)
-    {
-        suites.push_back(eval::LoadEvaluationSuite(file, task.metrics));
-        tools::RequireNewSuiteName(files, suites);
-        if (suites.back().best.empty()) continue;
-        if (!ranking.empty())
-        {
-            throw std::runtime_error(project.Evaluations().string() + ": suites '" + ranking + "' and '"
-                + suites.back().name + "' both declare \"best\": a project keeps one BEST, ranked by one suite");
-        }
-        ranking = suites.back().name;
-    }
-    return suites;
-}
-
 /** @brief The suite named `name`, or null. */
 eval::EvaluationSuite const* FindSuite(std::vector<eval::EvaluationSuite> const& suites, std::string const& name)
 {
@@ -956,7 +923,8 @@ RunSetup Prepare(Options& options)
     if (setup.project.environmentRunProfile)
         setup.profile = setup.environment->RunProfile(setup.project.root, 0);
     setup.references = schema::LoadPolicyReferences(setup.project.root);
-    setup.suites = LoadSuites(setup.project, setup.task);
+    setup.suites = tools::ProjectSuites(setup.project, setup.task);
+    tools::RequireOneRanking(setup.project, setup.suites);
     for (eval::EvaluationSuite& suite : setup.suites)
     {
         if (options.evaluateEvery != 0 && suite.everyUpdates != 0)
