@@ -436,6 +436,55 @@ void RehearsalsAreLeftOut()
         "ten updates of the stage are too few: " + early.message);
 }
 
+/** @brief What is said of a run whose stages are given, one letter for each update: only the return of `rising` rises. */
+std::string SaidOfStages(std::string const& stages, char rising)
+{
+    auto const log = Journal(stages.size(), [&](std::size_t update, runtime::UpdateRecord& record) {
+        char const stage = stages[update - 1];
+        record.stage = stage;
+        record.rewards.episodeReturnMean = stage == rising ? static_cast<double>(update) : 10.0 * stage;
+    });
+    return editor::RunHealth(log).front().message + " / " + editor::AssistantText(log, {}, nullptr, "").back();
+}
+
+/** @brief The stage that appeared last is judged as long as it comes back, not once another one is being learned. */
+void AStageLeftIsNotJudged()
+{
+    auto const repeated = [](std::string const& stages, int times) {
+        std::string all;
+        for (; times > 0; --times) all += stages;
+        return all;
+    };
+    // The stages of a real run: slow, mid, fast, with a rehearsal at every third update.
+    std::string const learned = "ssssssmmsmms" + repeated("ffsffm", 6) + "ff";
+    Check(SaidOfStages(learned, 'f').find("Rising over the last 10 updates of stage 'f'.") == 0, "\"f\" is being learned");
+    // "f" is then taken off the curriculum: the training starts again at "s", with the same journal.
+    std::string const again = learned + "ssssss" + repeated("mms", 18);
+    for (std::size_t updates = learned.size() + 4; updates <= again.size(); ++updates)
+    {
+        std::string const said = SaidOfStages(again.substr(0, updates), 'f');
+        Check(said.find("of stage 'f'") == std::string::npos, "a stage taken off, after " + std::to_string(updates) + " updates: " + said);
+    }
+    // Another run started at "f" (--curriculum-stage): "m" appears after it, for its rehearsals only.
+    std::string const late = repeated("ffsffm", 16);
+    for (std::size_t updates = 1; updates <= late.size(); ++updates)
+    {
+        std::string const said = SaidOfStages(late.substr(0, updates), 'm');
+        Check(said.find("of stage 'm'") == std::string::npos, "a rehearsal, after " + std::to_string(updates) + " updates: " + said);
+    }
+
+    // One block out of four is enough for the stage being learned: the other blocks rehearse fourteen stages in turn.
+    std::string const former = "abcdefghijklmn";
+    std::string many = former;
+    for (std::size_t block = 0, next = 0; block < 60; ++block)
+        many += std::string(2, block % 4 == 0 ? 'z' : former[next++ % former.size()]);
+    for (std::size_t updates = many.size() - 40; updates <= many.size(); ++updates)
+    {
+        std::string const said = SaidOfStages(many.substr(0, updates), 'z');
+        Check(said.find("Rising over the last 10 updates of stage 'z'.") == 0, "after " + std::to_string(updates) + " updates: " + said);
+    }
+}
+
 /** @brief The summary line: green with nothing to do, the cards to look at, or too early. */
 void Summaries()
 {
@@ -988,6 +1037,7 @@ int main()
     Summaries();
     ReturnsOfAnotherScaleAreNoTrend();
     RehearsalsAreLeftOut();
+    AStageLeftIsNotJudged();
     Questions();
     ExplorationEvidence();
     Durations();
