@@ -176,10 +176,23 @@ void OpenExport(studio::StudioApp& app)
             auto& io = ImGui::GetIO();
             Check(dialog && dialog->Active && dialog->Size.x <= io.DisplaySize.x && dialog->Size.y <= io.DisplaySize.y,
                 std::string("Evaluation opens ") + title + " within the window");
-            io.AddKeyEvent(ImGuiKey_Escape, true);
-            Frame(app);
-            io.AddKeyEvent(ImGuiKey_Escape, false);
-            Frame(app);
+            auto const escape = [&] {
+                io.AddKeyEvent(ImGuiKey_Escape, true);
+                Frame(app);
+                io.AddKeyEvent(ImGuiKey_Escape, false);
+                Frame(app);
+            };
+            if (dialog && std::string(title) == "Export ONNX")
+            {
+                // The first field is the list of the sources, under its name.
+                auto const& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+                Click(app, {dialog->Rect().GetCenter().x, dialog->DC.CursorStartPos.y + ImGui::GetTextLineHeightWithSpacing()
+                                                              + ImGui::GetFrameHeight() * 0.5F});
+                Check(popups.Size == 2, "the list of the sources opens");
+                escape();
+                Check(popups.Size == 1 && dialog->Active, "Escape closes the list and leaves the export open");
+            }
+            escape();
             Check(dialog && !dialog->Active && !app.Project()->Unsaved(), "Escape closes without changing the project");
         };
         checkDialog(ExportFormats(app).exportC99, "Export C99");

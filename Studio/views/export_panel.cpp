@@ -5,6 +5,7 @@
 #include "file_dialogs.hpp"
 #include "launch_settings.hpp"
 #include "open_file.hpp"
+#include "page_keys.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
@@ -247,7 +248,7 @@ bool ExportPanel::Draw(LaunchSettings* settings, fs::path& lastOnnxExport)
             problem_ = "Could not open this folder. Copy the path above.";
     }
     if (editing || !job_.Busy()) NextButton("Cancel");
-    bool const close = ImGui::Button(job_.Saved() ? "Close" : "Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    bool const close = ImGui::Button(job_.Saved() ? "Close" : "Cancel") || CancelPressed();
     if (close) ImGui::CloseCurrentPopup();
     if (!problem_.empty()) StatusLine(editor::Health::Problem, problem_.c_str());
     if (!job_.Log().empty())
