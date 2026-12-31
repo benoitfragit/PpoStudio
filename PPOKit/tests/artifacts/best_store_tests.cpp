@@ -418,6 +418,19 @@ void RunFilesOfTheBest(fs::path const& root, EvaluationSuite const& suite)
         best / "validation.json", best / "validation_5_0123456789abcdef.ppokit"};
     std::sort(expected.begin(), expected.end());
     Check(files == expected, "the run files of the BEST are its manifest, its two files, pending copies and former generations");
+    // They are moved one by one: killed between two moves, a run leaves files that the next one still recognizes, even once
+    // the suite is gone from eval/.
+    std::vector<fs::path> left = ppokit::eval::BestRunFiles(checkpoints, {}, candidate.policy);
+    while (!left.empty())
+    {
+        fs::remove(left.front());
+        left.erase(left.begin());
+        auto recognized = ppokit::eval::BestRunFiles(checkpoints, {}, candidate.policy);
+        std::vector<fs::path> rest = left;
+        std::sort(recognized.begin(), recognized.end());
+        std::sort(rest.begin(), rest.end());
+        Check(recognized == rest, std::to_string(rest.size()) + " files left by an archive that was interrupted are recognized");
+    }
 }
 
 /** @brief Offers `candidate` with a campaign of `stops` stops played at stage `index` of a curriculum. */

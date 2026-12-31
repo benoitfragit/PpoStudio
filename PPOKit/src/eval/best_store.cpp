@@ -495,7 +495,7 @@ std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& che
     std::set<std::pair<std::string, std::filesystem::path>> owners;
     std::set<std::string> named;
     for (auto const& suite : configured) owners.emplace(suite.name, currentExtension);
-    std::vector<std::filesystem::path> files, candidates;
+    std::vector<std::filesystem::path> files, candidates, manifests;
     for (auto const& entry : std::filesystem::directory_iterator(directory))
     {
         if (!entry.is_regular_file()) continue;  // Folders: the stage BESTs below, or native gate champions.
@@ -512,7 +512,7 @@ std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& che
             }
             if (kept || owners.count({stem, currentExtension}) != 0)
             {
-                files.push_back(file);
+                manifests.push_back(file);
                 continue;
             }
         }
@@ -531,6 +531,9 @@ std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& che
         if (named.count(name) != 0 || pendingOfNamed || std::any_of(owners.begin(), owners.end(), matches))
             files.push_back(file);
     }
+    // The files are moved in this order: without the manifest that names them, those left by an interrupted archive would
+    // no longer be recognized, and the next BEST would overwrite them.
+    files.insert(files.end(), manifests.begin(), manifests.end());
     // The BEST of the stages the run has left belong to the run: the folder is archived whole.
     if (std::filesystem::is_directory(directory / StagesFolder)) files.push_back(directory / StagesFolder);
     return files;

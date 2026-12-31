@@ -139,7 +139,7 @@ void RemoveAbandonedBestFiles(std::filesystem::path const& checkpoints) noexcept
  * @param checkpoints Directory containing best/.
  * @param configured Current suites. Manifests also identify suites removed from eval/.
  * @param policyFile Published actor path. Its extension identifies former generations of configured suites.
- * @return Files owned by PPOKit, once each, and the best/stages folder when there is one.
+ * @return Files owned by PPOKit, once each, every manifest after the files it names, and the best/stages folder when there is one.
  *         Native gate directories have their own lifecycle.
  */
 std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& checkpoints,
