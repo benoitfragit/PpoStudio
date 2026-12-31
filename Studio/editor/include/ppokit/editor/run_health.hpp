@@ -132,7 +132,8 @@ std::string GoalShortfall(runtime::RunLog const& log, std::string const& suite =
  * fit."); a run whose checks are green says what to do: train longer while the return was
  * rising, else read the reasons the Learning assistant gives when it gives some, and check
  * the rewards when it gives none (the assistant then only sends back to the evaluations),
- * or train longer when the return varies too much to tell.
+ * or train longer when the return varies too much to tell. When the assistant cannot judge the
+ * last updates, its reason is given (WhyNotJudged).
  * @param cards The cards of RunHealth.
  * @param log The journal the cards were read from.
  * @param assistantHasLeads Whether LearningAssistant found something for this journal.

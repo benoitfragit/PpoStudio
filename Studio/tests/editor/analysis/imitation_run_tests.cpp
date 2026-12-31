@@ -169,6 +169,15 @@ void OneQuestion()
         "bad on both: the agent may not see what its teacher uses: " + blind.verdict);
     Check(editor::LearningQuestions(Journal(3, 0.6, 0.2, 0.21)).front().tooEarly, "no verdict after three updates");
     Check(editor::LearningQuestions(Journal(40, 0.3, 0.2, 0.21, 0.01)).front().tooEarly, "nor while it still comes closer");
+    // The first updates: closer is said of a copy that comes closer only.
+    Check(editor::RunHealth(Journal(14, 0.3, 0.2, 0.21, 0.01)).front().message == "It still comes closer to its teacher.",
+        "a short run that follows its teacher more and more says so");
+    for (std::size_t const updates : {std::size_t{4}, std::size_t{14}})
+    {
+        editor::HealthCard const away = editor::RunHealth(Journal(updates, 0.8, 0.2, 0.21, -0.03)).front();
+        Check(away.tooEarly && away.health == editor::Health::Unknown && away.message == "Needs about 15 updates to show a trend.",
+            "a copy that goes away from its teacher is not said to come closer: " + away.message);
+    }
     auto const lost = editor::RunHealth(Journal(40, std::nan(""), std::nan(""), std::nan("")));
     Check(!lost.empty() && lost.front().health == editor::Health::Problem, "values that are not numbers are a problem");
 

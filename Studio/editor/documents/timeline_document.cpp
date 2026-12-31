@@ -289,14 +289,15 @@ std::string Score(double value)
 /** @brief "(mean return 1.06, up from -0.28 at update 45)", or without the comparison for the first snapshot. */
 std::string ScoreWithPrevious(Timeline const& timeline, std::size_t index)
 {
-    std::string text = "mean return " + Score(timeline.snapshots[index].meanReturn);
-    if (index > 0)
-    {
-        TimelineSnapshot const& previous = timeline.snapshots[index - 1];
-        text += std::string(timeline.snapshots[index].meanReturn >= previous.meanReturn ? ", up from " : ", down from ")
-            + Score(previous.meanReturn) + " at update " + std::to_string(previous.update);
-    }
-    return text;
+    double const score = timeline.snapshots[index].meanReturn;
+    std::string const shown = Score(score);
+    if (index == 0) return "mean return " + shown;
+    TimelineSnapshot const& previous = timeline.snapshots[index - 1];
+    std::string const before = Score(previous.meanReturn);
+    // Compared as shown: what the reader sees is two texts.
+    return "mean return " + shown
+        + (shown == before ? ", the same as" : (score > previous.meanReturn ? ", up from " : ", down from ") + before)
+        + " at update " + std::to_string(previous.update);
 }
 
 std::string DescribeFirstPassing(Timeline const& timeline, std::size_t index)

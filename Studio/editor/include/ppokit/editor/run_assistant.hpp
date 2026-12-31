@@ -13,6 +13,9 @@ struct RunComparison;
 std::vector<std::string> LearningAssistant(runtime::RunLog const& log, std::vector<HealthCard> const& cards,
     std::vector<LearningQuestion> const& questions);
 
+// Why an absence of findings says nothing about this run, and what to do; empty when its last updates were screened.
+std::string WhyNotJudged(runtime::RunLog const& log);
+
 runtime::ProbeRecord const* RecentCriticProbe(runtime::RunLog const& log, std::vector<HealthCard> const& cards);
 
 // The findings in plain words. Without any, the text tells a screened run from one that cannot be judged yet.

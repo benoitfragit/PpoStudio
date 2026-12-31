@@ -19,6 +19,8 @@ namespace ppokit::editor {
 /** @brief Fewest evaluations, and fewest updates between the first and the last, of a plateau. */
 inline constexpr std::size_t PlateauEvaluations = 6;
 inline constexpr std::uint64_t PlateauUpdates = 30;
+/** @brief Share of the target KL under which an update hardly moves the policy: too little for a run that is stuck. */
+inline constexpr double SmallKlShare = 0.05;
 
 /**
  * @brief Evidence that the current stage is stuck, or nothing.

@@ -5,6 +5,7 @@
  * @brief Health cards of a run journal: verdicts, trends, missing data, durations; the
  *        summary line of a run and the questions its PPO statistics answer.
  */
+#include "ppokit/editor/run_assistant.hpp"
 #include "ppokit/editor/run_health.hpp"
 
 #include <cctype>
@@ -42,6 +43,7 @@ runtime::RunLog Journal(std::size_t updates, Metric metric, double targetKl = 0.
     {
         runtime::UpdateRecord record;
         record.update = update;
+        record.rewards.steps = 300;
         record.rewards.episodes = 3;
         metric(update, record);
         log.updates.push_back(record);
@@ -77,6 +79,16 @@ void HealthyRun()
     Check(editor::OverallHealth(cards) == editor::Health::Good, "a healthy run is good overall");
     editor::HealthCard const* const kl = Card(cards, "Policy change");
     Check(kl != nullptr && kl->message.find("target KL (0.02)") != std::string::npos, "the KL verdict names the target");
+
+    // Under a twentieth of its target the actor hardly moves: the Learning assistant may say that this is too little.
+    auto const still = [](double change) {
+        return Journal(30, [&](std::size_t, runtime::UpdateRecord& record) { record.ppo = {{"approx_kl", change}}; });
+    };
+    Check(Card(editor::RunHealth(still(0.0005)), "Policy change")->message == "Below the target KL (0.02).",
+        "a policy that hardly moves is not said to move by a healthy amount");
+    Check(Card(editor::RunHealth(still(0.002)), "Policy change")->message
+            == "Updates move the policy by a healthy amount (below the target KL (0.02)).",
+        "a tenth of the target is a healthy amount");
 }
 
 void ProblemRun()
@@ -853,6 +865,19 @@ void GoalNotReached()
             && alone.sentence == "'pong_validation' at 40 % of 100 %, and the return no longer rises: check that the rewards "
                                  "pay for the goal.",
         "a plateau the assistant has nothing to say about does not send to it: " + alone.sentence);
+    // The assistant cannot judge the last updates: its reason is the one said here, not a cause nobody looked for.
+    runtime::RunLog sparse = flat;
+    sparse.updates[20].rewards.episodes = 0;
+    runtime::RunLog staged = flat;
+    for (std::size_t index = 0; index < staged.updates.size(); ++index) staged.updates[index].stage = index < 20 ? "pair" : "trio";
+    for (runtime::RunLog const& log : {sparse, staged})
+    {
+        std::string const ended = editor::SummariseEndedRun(editor::RunHealth(log), log, false).sentence;
+        std::string const judged = editor::AssistantText(log, {}, nullptr, "").back();
+        std::string const cannot = "Cannot judge this run yet. ";
+        Check(judged.find(cannot) == 0 && ended == "'pong_validation' at 40 % of 100 %. " + judged.substr(cannot.size()),
+            "the end of the run and the Learning assistant give one advice: " + ended + " / " + judged);
+    }
 
     runtime::RunLog passed = Journal(30, healthy);
     passed.evaluations.push_back(Campaign("pong_validation", 30, {"success.rate", ">=", 0.95, 1.0, true}));

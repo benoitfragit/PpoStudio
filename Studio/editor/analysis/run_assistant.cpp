@@ -25,8 +25,6 @@ constexpr double UselessFit = .01;
 constexpr double NarrowedSpread = .5;
 /** @brief Fall of a continuous entropy, summed over the action dimensions, that counts as narrow. */
 constexpr double NarrowedNats = 1;
-/** @brief Share of the target KL under which an update hardly moves the policy. */
-constexpr double SmallKlShare = .05;
 
 std::optional<double> Sample(runtime::NamedValues const& values, std::string const& name)
 {
@@ -405,20 +403,32 @@ std::string WhyNotJudged(runtime::RunLog const& log, std::string const& ofStage)
         return "It needs " + span + " updates" + ofStage + " and this run has " + std::to_string(log.updates.size()) + ": train longer.";
     auto const first = log.updates.end() - Span;
     if (std::any_of(first, log.updates.end(), [](auto const& row) { return row.rewards.episodes == 0; }))
-        return "No episode ended during some of its last " + span + " updates: train longer, or make the episodes "
+        return "No episode ended during some of the last " + span + " updates: train longer, or make the episodes "
                "shorter than an update.";
     if (std::any_of(log.weightChanges.begin(), log.weightChanges.end(),
             [&](auto const& change) { return change.fromUpdate >= first->update; }))
         return "The reward weights changed during the last " + span + " updates: train longer with these weights.";
     if (!Complete(log, !ofStage.empty()))
-        return "Some values of its last " + span + " updates are missing or not finite. Training may have diverged: read "
+        return "Some values of the last " + span + " updates are missing or not finite. Training may have diverged: read "
                "the health verdicts, then try a lower learning rate from an earlier checkpoint.";
     if (std::any_of(first, log.updates.end(), [&](auto const& row) { return row.stage != first->stage; }))
         return "The curriculum stage changed during the last " + span + " updates: train longer.";
     return {};
 }
 
+/** @brief The stage being learned when rehearsals interrupt it, as the sentences name it: " of stage 'fast'". */
+std::string OfStage(std::optional<LearnedStage> const& learned)
+{
+    return learned ? " of stage '" + learned->log.updates.back().stage + "'" : std::string{};
+}
+
 } // namespace
+
+std::string WhyNotJudged(runtime::RunLog const& log)
+{
+    auto const learned = WithoutRehearsals(log);
+    return WhyNotJudged(learned ? learned->log : log, OfStage(learned));
+}
 
 std::vector<std::string> AssistantText(runtime::RunLog const& log, std::vector<std::string> const& findings,
     RunComparison const* reference, std::string const& xray)
@@ -430,12 +440,11 @@ std::vector<std::string> AssistantText(runtime::RunLog const& log, std::vector<s
         return copy;
     }
     std::vector<std::string> lines{"Learning assistant"};
-    auto const learned = WithoutRehearsals(log);
-    std::string const ofStage = learned ? " of stage '" + learned->log.updates.back().stage + "'" : std::string{};
-    if (auto const reason = findings.empty() ? WhyNotJudged(learned ? learned->log : log, ofStage) : std::string{}; !reason.empty())
+    if (auto const reason = findings.empty() ? WhyNotJudged(log) : std::string{}; !reason.empty())
         lines.push_back("Cannot judge this run yet. " + reason);
     else if (findings.empty())
-        lines.push_back("No known problem pattern in the last " + std::to_string(Span) + " updates" + ofStage + ". This does not prove that "
+        lines.push_back("No known problem pattern in the last " + std::to_string(Span) + " updates" + OfStage(WithoutRehearsals(log))
+            + ". This does not prove that "
             "learning goes well: check the evaluation results.");
     else
         lines.emplace_back("Possible reasons why learning is not progressing. A pattern is not a proof: run the test "

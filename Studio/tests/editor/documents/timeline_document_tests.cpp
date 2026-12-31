@@ -387,6 +387,13 @@ void SaysWhereItClicked()
             == "It clicked at update 10: the first snapshot that passes 'validation' (mean return 1.06, up from -0.28 "
                "at update 5).",
         "the first snapshot that passes is where it clicked: " + editor::DescribeClick(passing));
+    for (double const before : {1.0, 1.00001})
+        Check(Has(editor::DescribeClick(Scores("validation", {before, 1.0}, {false, true})),
+                  "(mean return 1, the same as at update 0)"),
+            "two scores that read the same are not up: "
+                + editor::DescribeClick(Scores("validation", {before, 1.0}, {false, true})));
+    Check(Has(editor::DescribeClick(Scores("validation", {2.0, 1.0}, {false, true})), "(mean return 1, down from 2 at update 0)"),
+        "a lower score that passes is down");
 
     editor::Timeline const rising = Scores("validation", {-0.6, -0.3, 1.1, 1.0, 1.8}, {false, false, false, false, false});
     Check(editor::BiggestJump(rising) == std::optional<std::size_t>(2), "the biggest rise is found");

@@ -9,8 +9,10 @@
 #include "ppokit/editor/evaluation_document.hpp"
 
 #include "ppokit/editor/number_text.hpp"
+#include "ppokit/editor/run_assistant.hpp"
 
 #include "learned_stage.hpp"
+#include "learning_plateau.hpp"
 #include "sac_journal.hpp"
 
 #include "ppokit/core/imitation_settings.hpp"
@@ -490,6 +492,12 @@ std::optional<HealthCard> PolicyChangeCard(runtime::RunLog const& log)
     {
         card.health = Health::Watch;
         card.message = "Updates move the policy a little more than " + reference + ".";
+    }
+    else if (*recent < SmallKlShare * target)
+    {
+        // Whether so little is too little depends on the tests: the Learning assistant says it of a run that is stuck.
+        card.health = Health::Good;
+        card.message = "Below " + reference + ".";
     }
     else
     {
@@ -1245,7 +1253,8 @@ HealthCard AgreementCard(runtime::RunLog const& log)
     {
         card.health = Health::Unknown;
         card.tooEarly = true;
-        card.message = "It still comes closer to its teacher.";
+        card.message = card.trend == Trend::Up ? "It still comes closer to its teacher."
+            : "Needs about " + std::to_string(HealthWindow + TrendDistance) + " updates to show a trend.";
     }
     else if (byHeart)
     {
@@ -1665,6 +1674,11 @@ RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunL
     {
         summary.sentence = shortfall + ". The return was still rising: "
             + (curriculumCompleted ? "add a stage to the curriculum, or switch it off, to train longer." : "train longer.");
+    }
+    else if (std::string const reason = assistantHasLeads || curriculumCompleted ? std::string() : WhyNotJudged(log); !reason.empty())
+    {
+        // The assistant says the same: nothing in these updates tells why the return does not rise.
+        summary.sentence = shortfall + ". " + reason;
     }
     else
     {
