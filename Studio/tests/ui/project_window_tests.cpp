@@ -5050,6 +5050,29 @@ void LaunchPanelKeepsItsButton(std::filesystem::path const& folder)
     io.DisplaySize = previousSize;
 }
 
+/** @brief How long a stop may take is typed, as the other numbers of the launch panel: a slider wrote it under its grab. */
+void StopTimeoutIsTyped(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.settings.SetAdvancedShown(true);
+    Frame(host);
+    Click(host, host.buttonCenter);
+    Frame(host);
+    ImVec2 const field = FirstTextField(host);
+    Check(field.x > 0.F, "the seconds have a field");
+    std::pair<char const*, int> const typed[] = {{"45", 45}, {"0", 1}, {"900", 300}};
+    for (auto const& [text, seconds] : typed)
+    {
+        Retype(host, field, text);
+        Press(host, ImGuiKey_Enter);
+        Check(host.settings.stopTimeoutSeconds == seconds,
+            std::string(text) + " s gives " + std::to_string(host.settings.stopTimeoutSeconds));
+    }
+    Click(host, FindItem(host, "Done"));
+    Frame(host);
+}
+
 /** @brief The first change of a value and its Save move nothing on the Curriculum page: the field under the cursor stays there. */
 void TypingMovesNothing(std::filesystem::path const& folder)
 {
@@ -5227,6 +5250,7 @@ int Run()
     EscapeCancelsAndEnterAnswers(root / "escape_and_enter");
     TypingMovesNothing(root / "typing_moves_nothing");
     LaunchPanelKeepsItsButton(folder);
+    StopTimeoutIsTyped(folder);
     NamesTheUnsavedCurriculum(root / "unsaved_curriculum");
     NoCheckBeforeTheBuild(root / "check_before_build");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)

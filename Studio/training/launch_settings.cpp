@@ -272,7 +272,9 @@ void LaunchSettings::DrawStopTimeout()
 {
     Field("Wait when stopping", "Stop asks the training to save its checkpoint and end. A training that has not ended "
                                 "after this many seconds is ended by the Studio.");
-    ImGui::SliderInt("##stop-timeout", &stopTimeoutSeconds, MinimumStopSeconds, MaximumStopSeconds, "%d s");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * ThreadsFieldWidthInEms);
+    ImGui::InputInt("s##stop-timeout", &stopTimeoutSeconds);
+    stopTimeoutSeconds = std::clamp(stopTimeoutSeconds, MinimumStopSeconds, MaximumStopSeconds);
 }
 
 bool LaunchSettings::DrawHistory()
