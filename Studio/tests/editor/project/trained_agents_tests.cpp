@@ -8,6 +8,7 @@
  */
 #include "ppokit/editor/trained_agents.hpp"
 
+#include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/eval/best_store.hpp"
 
 #include <algorithm>
@@ -81,6 +82,9 @@ void NothingBeforeAFirstTraining(std::filesystem::path const& folder)
     Check(KindOf(project, Command::Inference, {"play", "--policy", "elsewhere.ppokit"}, suites) == MissingAgent::Kind::None
             && KindOf(project, Command::Evaluate, {"eval", "--model", "RELEASED"}, suites) == MissingAgent::Kind::None,
         "a custom file or a role of models.json is for the program to check");
+    Check(KindOf(project, Command::Inference, {"play", "--teacher"}, suites) == MissingAgent::Kind::None
+            && KindOf(project, Command::Evaluate, {"eval", "--teacher"}, suites) == MissingAgent::Kind::None,
+        "the teacher of the environment plays without any agent");
 
     // A training saved its policy: both come back.
     Touch(project.Policy());
@@ -236,6 +240,75 @@ void TheBestPlayShows(std::filesystem::path const& folder)
         "BEST asked for a suite that keeps none: the one BEST of the project");
 }
 
+/** @brief A test of one episode passed by the policy in `file`: the BEST of `suite` then. */
+void Promote(schema::Project const& project, std::string const& suite, std::filesystem::path const& file)
+{
+    schema::EpisodeMetric const passed{"passed", "passed", "", schema::MetricKind::Flag};
+    eval::EvaluationSuite const test = eval::ParseEvaluationSuite(R"({"schema": "ppokit.eval/1", "suite": ")" + suite
+            + R"(", "seeds": [1], "episodes": 1, "gates": {"passed.rate": ">= 0.5"}, "best": [{"metric": "passed.rate", "prefer": "higher"}]})",
+        suite + ".json", {passed});
+    eval::EvaluationReport report;
+    report.suite = suite;
+    report.policySha256 = artifacts::Sha256OfFile(file);
+    eval::EpisodeResult episode;
+    episode.seed = 1;
+    episode.length = 1;
+    episode.terminated = true;
+    episode.metrics = {1.0};
+    report.episodes.push_back(episode);
+    eval::Summarize(test, report);
+    eval::BestCandidate candidate;
+    candidate.policy = candidate.training = file;
+    candidate.trainingSha256 = report.policySha256;
+    Check(eval::OfferBest(project.Checkpoints(), test, 1, candidate, report), "the BEST of '" + suite + "' is there");
+}
+
+/** @brief The file a command loads, by the rule of ppokit-run: the Studio checks before a launch the one it will use. */
+void TheFileACommandLoads(std::filesystem::path const& folder)
+{
+    schema::Project const project = NewProject(folder);
+    std::vector<std::string> const suites{"smoke", "validation"};
+    schema::PolicyReference kept;
+    kept.role = "HISTORICAL_BEST";
+    kept.suite = "smoke";
+    kept.file = folder / "models" / "kept.ppokit";
+    schema::PolicyReference released;
+    released.role = "RELEASED";
+    released.file = folder / "models" / "released.ppokit";
+    std::vector<schema::PolicyReference> references{released};
+    auto const file = [&](Command command, std::vector<std::string> const& arguments) {
+        return editor::SelectedAgentFile(project, command, arguments, editor::ReadTrainedAgents(project, suites, references), references);
+    };
+    Touch(project.Policy());
+    Check(file(Command::Inference, {"play"}) == project.Policy() && file(Command::Inference, {"play", "--best"}).empty(),
+        "no BEST: Play takes the policy of the project");
+    Check(file(Command::Inference, {"play", "--model", "LATEST"}) == project.TrainingPolicy()
+            && file(Command::Evaluate, {"eval", "--model", "RELEASED"}) == released.file
+            && file(Command::Evaluate, {"eval", "--model", "ABSENT"}).empty()
+            && file(Command::Inference, {"play", "--policy", "models/mine.ppokit"}) == project.root / "models" / "mine.ppokit",
+        "a choice is taken as it is");
+    Check(file(Command::Inference, {"play", "--teacher"}).empty() && file(Command::Train, {"train"}).empty(),
+        "the teacher and a training load no agent");
+
+    references.push_back(kept);
+    Check(file(Command::Inference, {"play"}) == kept.file && file(Command::Inference, {"play", "--best"}) == kept.file,
+        "a kept model: Play takes it before the policy of the last training");
+    Check(file(Command::Evaluate, {"eval"}) == project.Policy() && file(Command::Evaluate, {"eval", "--best"}) == kept.file,
+        "an evaluation takes it when BEST is asked");
+    Check(file(Command::Inference, {"play", "--suite", "validation"}) == project.Policy()
+            && file(Command::Inference, {"play", "--best", "--suite", "validation"}) == kept.file,
+        "for a suite without BEST, the only one of the project, and only when it is asked");
+
+    std::filesystem::path const trained = folder / "trained.ppokit";
+    Touch(trained);
+    Promote(project, "validation", trained);
+    std::filesystem::path const best = eval::ReadBest(project.Checkpoints(), "validation")->policy;
+    Check(file(Command::Inference, {"play"}) == best && file(Command::Inference, {"play", "--suite", "smoke"}) == kept.file,
+        "a promotion of this project comes before the kept model of another suite: " + file(Command::Inference, {"play"}).string());
+    Check(file(Command::Evaluate, {"eval", "--best"}).empty() && file(Command::Evaluate, {"eval", "--best", "--suite", "validation"}) == best,
+        "each suite evaluated has its own BEST");
+}
+
 void WhatTheDimmedButtonSays()
 {
     Check(std::string(editor::TrainFirstHelp) == "Train first.", "a project not trained: two words");
@@ -258,6 +331,7 @@ int main()
     DeclaredAndVersionedAgents(root / "declared");
     TheBestOfTheProjectForASuiteWithoutOne(root / "shared");
     TheBestPlayShows(root / "played");
+    TheFileACommandLoads(root / "files");
     WhatTheDimmedButtonSays();
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);

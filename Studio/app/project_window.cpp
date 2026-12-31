@@ -788,30 +788,10 @@ void ProjectWindow::VerifyLaunchCompatibility(schema::ProjectCommand command,
     std::vector<std::string> const& arguments) const
 {
     if (!task_ || !std::filesystem::is_regular_file(project_.Network())) return;
-    auto has = [&arguments](std::string const& flag) {
-        return std::find(arguments.begin(), arguments.end(), flag) != arguments.end();
-    };
-    auto value = [&arguments](std::string const& flag) -> std::string {
-        auto const found = std::find(arguments.begin(), arguments.end(), flag);
-        return found != arguments.end() && std::next(found) != arguments.end() ? *std::next(found) : std::string();
-    };
     std::filesystem::path artifact;
-    if (command == schema::ProjectCommand::Train)
-    {
-        if (!has("--fresh")) artifact = project_.LatestCheckpoint();
-    }
-    else if (!value("--policy").empty()) artifact = project_.root / value("--policy");
-    else
-    {
-        std::string const role = value("--model");
-        if (role == "LATEST") artifact = project_.TrainingPolicy();
-        else if (!role.empty() && role != "BEST")
-        {
-            for (auto const& reference : references_)
-                if (reference.role == role) artifact = reference.file;
-        }
-        else if (role != "BEST" && !has("--best")) artifact = project_.Policy();
-    }
+    if (command != schema::ProjectCommand::Train)
+        artifact = editor::SelectedAgentFile(project_, command, arguments, agents_, references_);
+    else if (std::find(arguments.begin(), arguments.end(), "--fresh") == arguments.end()) artifact = project_.LatestCheckpoint();
     if (artifact.empty() || !std::filesystem::is_regular_file(artifact)) return;
     std::ifstream stream(artifact, std::ios::binary);
     std::string line;

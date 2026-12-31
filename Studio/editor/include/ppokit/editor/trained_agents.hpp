@@ -25,6 +25,7 @@
 #include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/project.hpp"
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -126,6 +127,18 @@ MissingAgent MissingAgentOf(schema::Project const& project, schema::ProjectComma
  */
 std::string BestPlayed(schema::Project const& project, std::vector<std::string> const& arguments,
     std::vector<std::string> const& keeping, TrainedAgents const& agents);
+
+/**
+ * @brief The file of the agent Evaluate or Play loads when started with `arguments`, by the same choice: a promotion of
+ *        this project comes before the HISTORICAL_BEST of models.json.
+ * @param arguments The arguments of the launch; MissingAgentOf finds nothing missing for them.
+ * @param agents What the project has (ReadTrainedAgents).
+ * @param references The roles of its models.json.
+ * @return Empty when the command loads no agent (Train, --teacher), one per suite, or one only the program can find.
+ * @throws std::exception when the BEST of the project is damaged: ppokit-run refuses it too.
+ */
+std::filesystem::path SelectedAgentFile(schema::Project const& project, schema::ProjectCommand command,
+    std::vector<std::string> const& arguments, TrainedAgents const& agents, std::vector<schema::PolicyReference> const& references);
 
 /** @brief "Train first.": what a dimmed Evaluate or Play says when the project was never trained. */
 inline constexpr char TrainFirstHelp[] = "Train first.";

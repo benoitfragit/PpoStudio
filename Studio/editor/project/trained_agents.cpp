@@ -49,10 +49,14 @@ struct AgentSelection final
     std::string suite;
 };
 
-/** @brief Reads the selection of `command`; nothing for a declaration ppokit-run would refuse. */
+/**
+ * @brief Reads the selection of `command`; nothing for a declaration ppokit-run would refuse, nor for the teacher of the
+ *        environment, which plays without an agent.
+ */
 std::optional<AgentSelection> SelectionOf(schema::Project const& project, schema::ProjectCommand command,
     std::vector<std::string> const& arguments)
 {
+    if (Holds(arguments, "--teacher")) return std::nullopt;
     AgentSelection selection;
     selection.best = Holds(arguments, "--best");
     selection.role = ValueOf(arguments, "--model");
@@ -135,7 +139,7 @@ MissingAgent MissingAgentOf(schema::Project const& project, schema::ProjectComma
     std::optional<AgentSelection> const selection = SelectionOf(project, command, arguments);
     if (!selection)
     {
-        // A declaration ppokit-run would refuse: it says so itself.
+        // The teacher needs none; a declaration ppokit-run would refuse, it says so itself.
         return {};
     }
     bool const best = selection->best;
@@ -204,6 +208,39 @@ std::string BestPlayed(schema::Project const& project, std::vector<std::string> 
         return agents.best.empty() ? std::string() : agents.best.front();
     }
     return Holds(agents.best, selection->suite) ? selection->suite : std::string();
+}
+
+std::filesystem::path SelectedAgentFile(schema::Project const& project, schema::ProjectCommand command,
+    std::vector<std::string> const& arguments, TrainedAgents const& agents, std::vector<schema::PolicyReference> const& references)
+{
+    std::optional<AgentSelection> const selection = SelectionOf(project, command, arguments);
+    if (!selection || command == schema::ProjectCommand::Train) return {};
+    if (!selection->file.empty()) return project.root / std::filesystem::u8path(selection->file);
+    if (selection->role == "LATEST") return project.TrainingPolicy();
+    if (!selection->role.empty())
+    {
+        auto const role = std::find_if(references.begin(), references.end(),
+            [&](schema::PolicyReference const& reference) { return reference.role == selection->role; });
+        return role == references.end() ? std::filesystem::path() : role->file;
+    }
+    // The suites whose BEST may be the one: the suite named, else the first that has one. Play takes it without being asked.
+    std::vector<std::string> suites;
+    if (selection->best || command == schema::ProjectCommand::Inference) suites = agents.best;
+    if (!selection->suite.empty())
+    {
+        std::string const owner = selection->best ? ChooseBest(selection->suite, false, suites).suite : selection->suite;
+        suites = Holds(suites, owner) ? std::vector<std::string>{owner} : std::vector<std::string>();
+    }
+    else if (command == schema::ProjectCommand::Evaluate && suites.size() > 1) return {}; // Each suite is played by its own.
+    for (std::string const& suite : suites)
+    {
+        if (std::optional<eval::BestRecord> const best = eval::ReadBest(project.Checkpoints(), suite)) return best->policy;
+    }
+    for (schema::PolicyReference const& reference : references)
+    {
+        if (reference.role == HistoricalBestRole && Holds(suites, reference.suite)) return reference.file;
+    }
+    return selection->best ? std::filesystem::path() : project.Policy();
 }
 
 std::string QuotedNames(std::vector<std::string> const& names, char const* joint)
