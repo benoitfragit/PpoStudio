@@ -37,8 +37,8 @@ enum Action : std::size_t
 /** @brief Tabs of the header. */
 constexpr std::size_t ResultsTab = 0;
 constexpr std::size_t SettingsTab = 1;
-/** @brief Narrower than this, in font sizes, "Export" waits behind "..." while the settings are shown. */
-constexpr float ExportBesideSaveInEms = 48.F;
+/** @brief Narrower than this, in font sizes, the note of the header stands beside the suites. */
+constexpr float NoteInHeaderInEms = 48.F;
 
 /** @brief A name as suites are named: lowercase, '_' for what an identifier does not take. */
 std::string AsIdentifier(std::string text)
@@ -49,10 +49,10 @@ std::string AsIdentifier(std::string text)
     return text;
 }
 
-/** @brief Whether the header has room for its note, and for Export beside Save. Asked at the start of a line. */
+/** @brief Whether the header has room for its note. Asked at the start of a line. */
 bool WidePage()
 {
-    return ImGui::GetContentRegionAvail().x >= ExportBesideSaveInEms * ImGui::GetFontSize();
+    return ImGui::GetContentRegionAvail().x >= NoteInHeaderInEms * ImGui::GetFontSize();
 }
 
 } // namespace
@@ -220,7 +220,6 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
     std::string const evaluateHelp = !whyNot.empty() ? whyNot
         : "Play this suite " + (opponent_.empty() ? "with the trained agent" : "against " + opponent_) + ". Unsaved changes are saved first.";
     std::string const saveHelp = problem.empty() ? "Write the suites (Ctrl+S)." : problem;
-    bool const wide = WidePage();
     Place const editing = changed ? Place::Header : Place::Hidden;
     Place const onSuite = suites ? Place::Menu : Place::Hidden;
     std::string const note = !editingAllowed_ ? ReadOnlyWhileRunning : !changed && !statusIsError_ ? status_ : std::string();
@@ -229,11 +228,11 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
             {"Save", saveHelp.c_str(), problem.empty(), true, editing},
             // Filled when the result shown is of an agent the project no longer has.
             {"Evaluate now", evaluateHelp.c_str(), canEvaluate, !changed && !settingsShown_ && results_.OfFormerAgent(), Place::Header, StudioIcon::Verdict},
-            ExportViewAction(wide || !settingsShown_ ? Place::Header : Place::Menu), ImportViewAction(),
+            ExportViewAction(), ImportViewAction(),
             {"Duplicate the suite", "A copy of this suite, under a free name.", editingAllowed_, false, onSuite},
             {"Remove the suite", "Its file is deleted at the next Save.", editingAllowed_, false, onSuite},
             {"Read the results again", "Reads the files of the last evaluations once more.", true, false, onSuite}},
-        wide && !note.empty() ? note.c_str() : nullptr);
+        WidePage() && !note.empty() ? note.c_str() : nullptr);
     hotspots_.results = PageTabCenter(ResultsTab);
     hotspots_.settings = PageTabCenter(SettingsTab);
     hotspots_.revert = ViewActionCenter(ActionRevert);

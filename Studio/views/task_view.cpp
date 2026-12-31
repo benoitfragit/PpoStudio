@@ -229,14 +229,8 @@ void TaskEntryName(std::string const& name, std::string const& help)
 
 void DrawTaskAdd(TaskModel const& model, TaskSection section, std::optional<editor::TaskEdit>& edit)
 {
-    constexpr char Label[] = "Add";
-    ImVec2 const content = ImGui::GetCursorScreenPos();
-    CardTitleEnd(ImVec2(IconLabelButtonWidth(Label), ImGui::GetFrameHeight()));
-    std::string const entry = EntryName(section);
-    std::string const help = (section == TaskSection::Reward ? "Add a " : "Add an ") + entry;
-    if (IconLabelButton(Label, StudioIcon::New, model.blocked ? model.blocked : help.c_str(), model.blocked == nullptr))
-        edit = editor::EditTaskEntry(*model.task, section);
-    ImGui::SetCursorScreenPos(content);
+    std::string const help = std::string(section == TaskSection::Reward ? "Add a " : "Add an ") + EntryName(section);
+    if (CardAddButton(model.blocked ? model.blocked : help.c_str(), model.blocked == nullptr)) edit = editor::EditTaskEntry(*model.task, section);
 }
 
 void SetupTaskControls()

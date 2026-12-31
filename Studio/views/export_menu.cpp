@@ -17,9 +17,9 @@ constexpr char MenuId[] = "export-format";
 
 } // namespace
 
-ViewAction ExportViewAction(ViewAction::Place place)
+ViewAction ExportViewAction()
 {
-    return {"Export", "Saves a trained agent for another program: C99 or ONNX.", true, false, place, StudioIcon::Export};
+    return {"Export", "Saves a trained agent for another program: C99 or ONNX.", true, false, ViewAction::Place::Header, StudioIcon::Export};
 }
 
 ViewAction ImportViewAction()

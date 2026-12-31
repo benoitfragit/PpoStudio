@@ -44,6 +44,14 @@ void EndCard();
  */
 void CardTitleEnd(ImVec2 size);
 
+/**
+ * @brief The "Add" button at the right end of the title of a card that holds a list. The next items go under the title.
+ * @param help What it adds, or why it cannot: its tooltip.
+ * @param enabled False draws it dimmed.
+ * @return True when clicked while it is enabled.
+ */
+bool CardAddButton(char const* help, bool enabled);
+
 /** @brief One number that says how things are. */
 struct Figure final
 {

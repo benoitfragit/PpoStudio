@@ -152,9 +152,7 @@ bool TaskRows::DrawValues(Row& row, bool focus)
     if (section_ == TaskSection::Reward)
     {
         ImGui::SetNextItemWidth(-1.F);
-        PushMonoFont();
         NumberField("##weight", row.weight, "%g");
-        PopMonoFont();
         return NumberEntered();
     }
     if (section_ == TaskSection::Action)

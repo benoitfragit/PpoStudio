@@ -206,9 +206,7 @@ bool SuiteSettings::DrawCondition(editor::EditableGate& condition, bool first)
     if (ImGui::Combo("##comparison", &comparison, Comparisons, 2)) condition.atLeast = comparison == 0;
     ImGui::SameLine();
     ImGui::SetNextItemWidth(em * ThresholdInEms);
-    PushMonoFont();
     NumberField("##threshold", condition.threshold, "%.4g");
-    PopMonoFont();
     bool const rate = editor::IsRateMetric(condition.metric);
     if (rate) ItemTooltip("A fraction between 0 and 1: 0.8 for 80 %.");
     ImGui::SameLine();

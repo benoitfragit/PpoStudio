@@ -14,6 +14,7 @@
 #include <implot.h>
 #include <implot_internal.h>
 
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -75,6 +76,7 @@ struct Seen final
     float end = 0.F;
     /** @brief The right side of the frame of the plot. */
     float frameEnd = 0.F;
+    float frameHeight = 0.F;
     ImVec2 corner;
     ImVec2 size;
     std::string text;
@@ -91,6 +93,7 @@ Seen Draw(std::function<void()> const& curves, studio::CurvePlot const& plot = {
         seen.last = ImPlot::GetPlotLimits().X.Max;
         seen.end = ImPlot::PlotToPixels(seen.last, 0.0).x;
         seen.frameEnd = ImPlot::GetCurrentPlot()->FrameRect.Max.x;
+        seen.frameHeight = ImPlot::GetCurrentPlot()->FrameRect.GetHeight();
         seen.corner = ImPlot::GetPlotPos();
         seen.size = ImPlot::GetPlotSize();
         if (read > 0.0) pointer = ImVec2(ImPlot::PlotToPixels(read, 0.0).x, seen.corner.y + 0.5F * seen.size.y);
@@ -123,6 +126,15 @@ void TheLastLabelIsWhole()
                     + ": it ends at " + std::to_string(seen.end + half) + " of " + std::to_string(seen.frameEnd));
         }
     }
+}
+
+/** @brief The frame ends on a whole pixel, whatever the height asked for: its last line would else be cut. */
+void TheFrameIsWhole()
+{
+    float const height = 6.5F * ImGui::GetFontSize();
+    Check(height != std::floor(height), "the height asked for ends between two pixels");
+    float const frame = Draw([] { studio::PlotAccent(Rising("return", 10)); }, {6.5F, false, false, false}).frameHeight;
+    Check(frame == std::floor(height), "the frame is " + std::to_string(frame) + " pixels high for " + std::to_string(height));
 }
 
 void ThePointerReadsTheCurves()
@@ -189,6 +201,7 @@ int Run()
     studio::ApplyStudioTheme();
 
     TheLastLabelIsWhole();
+    TheFrameIsWhole();
     ThePointerReadsTheCurves();
     ALevelIsNamedInThePlot();
     TheCurvesHaveTheColoursOfTheStudio();

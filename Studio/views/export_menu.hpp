@@ -17,7 +17,7 @@
 namespace ppokit::studio {
 
 /** @brief "Export", for a header: FormatMenu then asks which format. */
-ViewAction ExportViewAction(ViewAction::Place place = ViewAction::Place::Header);
+ViewAction ExportViewAction();
 
 /** @brief "Import ONNX", behind the "..." of a header. */
 ViewAction ImportViewAction();

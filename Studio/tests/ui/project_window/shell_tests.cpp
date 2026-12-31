@@ -931,11 +931,11 @@ void TypingMovesNothing(std::filesystem::path const& folder)
         "the fields stay where they were: " + std::to_string(before.y) + " then " + std::to_string(after.y));
     std::string text;
     Frame(window, &text);
-    Check(InOrder(text, {"Task Curriculum", "Unsaved changes", "[ Revert ]", "[ Save ]", "Not started yet."}),
+    Check(InOrder(text, {"Observations Actions Rewards Curriculum", "Unsaved changes", "[ Revert ]", "[ Save ]", "Not started yet."}),
         "Revert and Save come in the header with the first change: " + text);
     Click(window, studio::ViewActionCenter(1));
     Frame(window, &text);
-    Check(!window.Unsaved() && InOrder(text, {"Task Curriculum", "Curriculum saved.", "Not started yet."})
+    Check(!window.Unsaved() && InOrder(text, {"Observations Actions Rewards Curriculum", "Curriculum saved.", "Not started yet."})
             && text.find("[ Save ]") == std::string::npos,
         "what Save answers stands in the header, where \"Unsaved changes\" was: " + text);
     ImVec2 const saved = FirstTextField(window);

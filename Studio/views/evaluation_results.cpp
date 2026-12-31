@@ -41,7 +41,7 @@ constexpr std::size_t EpisodesInSight = 12;
 /** @brief Widest list of the episodes and of the metrics, in font sizes: the eye does not cross an empty line. */
 constexpr float ListWidthInEms = 44.F;
 /** @brief Height of the curve and width of the choice of its metric, in font sizes. */
-constexpr float CurveHeightInEms = 6.5F;
+constexpr float TrainingCurveInEms = 6.5F;
 constexpr float MetricChoiceInEms = 15.F;
 /** @brief Share of the range of a curve left free on each side: its target is not on the frame. */
 constexpr ImVec2 CurveMargin{0.01F, 0.12F};
@@ -110,7 +110,6 @@ editor::Series TrainingHistory(std::vector<runtime::EvaluationRecord const*> con
 {
     if (!ImPlot::GetCurrentContext() || campaigns.size() < 2) return {};
     auto const& latest = *campaigns.front();
-    double const scale = editor::IsRateMetric(metric.name) ? 100. : 1.;
     editor::Series history;
     std::size_t measured = 0;
     // Keep the summary cheap on long runs. The full journal remains available in the table.
@@ -133,7 +132,6 @@ editor::Series TrainingHistory(std::vector<runtime::EvaluationRecord const*> con
                 if (item.first == metric.name) { value = item.second; break; }
         }
         history.updates.push_back(update);
-        value *= scale;
         if (std::isfinite(value)) ++measured;
         else value = std::numeric_limits<double>::quiet_NaN();
         history.values.push_back(value);
@@ -582,30 +580,22 @@ void EvaluationResults::DrawCurve(std::string const& name, double value, runtime
         EndFigures();
         return;
     }
-    constexpr ImPlotFlags Flags = ImPlotFlags_NoLegend | ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect | ImPlotFlags_NoMouseText;
     ImPlot::PushStyleVar(ImPlotStyleVar_FitPadding, CurveMargin);
-    if (!ImPlot::BeginPlot("##training-history", ImVec2(-1.F, ImGui::GetFontSize() * CurveHeightInEms), Flags))
+    if (BeginCurvePlot("##training-history", {TrainingCurveInEms, false, false, editor::IsRateMetric(name)}))
     {
-        ImPlot::PopStyleVar();
-        return;
+        if (gate && std::isfinite(gate->threshold))
+        {
+            double const bounds[] = {history.updates.front(), history.updates.back()};
+            double const levels[] = {gate->threshold, gate->threshold};
+            ImPlot::SetNextLineStyle(HealthColor(PassHealth(gate->passed)));
+            ImPlot::PlotLine("Target", bounds, levels, 2);
+        }
+        ImPlot::SetNextLineStyle(PrimaryAccent);
+        PlotCurve("Observed", history, ImPlotLineFlags_None, ImPlotMarker_Circle);
+        EndCurvePlot();
     }
-    ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-    bool const rate = editor::IsRateMetric(name);
-    if (rate) ImPlot::SetupAxisFormat(ImAxis_Y1, "%.4g %%");
-    if (gate && std::isfinite(gate->threshold))
-    {
-        double const threshold = gate->threshold * (rate ? 100. : 1.);
-        double const bounds[] = {history.updates.front(), history.updates.back()};
-        double const levels[] = {threshold, threshold};
-        ImPlot::SetNextLineStyle(HealthColor(PassHealth(gate->passed)));
-        ImPlot::PlotLine("Target", bounds, levels, 2);
-    }
-    ImPlot::SetNextLineStyle(PrimaryAccent);
-    PlotCurve("Observed", history, ImPlotLineFlags_None, ImPlotMarker_Circle);
-    ImPlot::EndPlot();
     ImPlot::PopStyleVar();
     hotspots_.curve = ItemCenter();
-    ItemTooltip("One point per evaluation, update after update, with the same conditions and as many episodes. The stage of a curriculum can change along the way.");
 }
 
 void EvaluationResults::DrawCampaigns(Campaigns const& campaigns)

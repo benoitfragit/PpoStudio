@@ -217,13 +217,14 @@ void ScenarioView::DrawEnvironmentSetting(EditableSetting const& setting, Settin
     SettingExplanation(nullptr);
     DrawEditableSetting(scenario_, setting.pointer, access);
     if (shown.unit) SettingUnit(shown.unit);
-    // "changed" compares with the file: Reset puts back the value it holds.
+    // Changed is compared with the file: the icon puts back the value it holds.
     bool const known = savedScenario_.contains(pointer);
     bool const changed = !known || scenario_.at(pointer) != savedScenario_.at(pointer);
     ImGui::BeginDisabled(!editingAllowed_);
-    bool const reset = SettingState(changed ? SettingMark::Changed : SettingMark::None);
+    std::string const inTheFile = changed && known ? editor::CompactValue(savedScenario_.at(pointer)) : std::string();
+    bool const back = SettingState(changed && known ? SettingMark::Changed : SettingMark::None, inTheFile.empty() ? nullptr : inTheFile.c_str());
     ImGui::EndDisabled();
-    if (reset && known)
+    if (back)
     {
         scenario_.at(pointer) = savedScenario_.at(pointer);
         dirty_ = scenario_ != savedScenario_;

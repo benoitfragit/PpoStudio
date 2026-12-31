@@ -110,9 +110,7 @@ template<class Number>
 std::string NumberInput(char const* id, std::string& text, Number& value, std::size_t minimum = 0, bool* edited = nullptr)
 {
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * NumberInEms);
-    PushMonoFont();
     TextField(id, text, "", minimum ? ImGuiInputTextFlags_CharsDecimal : ImGuiInputTextFlags_CharsScientific, edited);
-    PopMonoFont();
     Number parsed{};
     auto const end = text.data() + text.size();
     auto const result = std::from_chars(text.data(), end, parsed);

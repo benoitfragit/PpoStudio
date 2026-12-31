@@ -267,7 +267,8 @@ bool BeginCurvePlot(char const* id, CurvePlot const& plot)
         | (plot.named ? ImPlotFlags_None : ImPlotFlags_NoLegend);
     float const em = ImGui::GetFontSize();
     ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(SidePaddingInEms * em, ImPlot::GetStyle().PlotPadding.y));
-    if (!ImPlot::BeginPlot(id, ImVec2(-RightSideInPixels, plot.heightInEms * em), flags))
+    // Whole pixels: the last line of the frame would else be cut.
+    if (!ImPlot::BeginPlot(id, ImVec2(-RightSideInPixels, std::floor(plot.heightInEms * em)), flags))
     {
         ImPlot::PopStyleVar();
         return false;

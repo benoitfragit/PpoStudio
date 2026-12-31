@@ -48,6 +48,14 @@ bool BeginViewColumn(char const* id);
 /** @brief Closes the column opened by BeginViewColumn. */
 void EndViewColumn();
 
+/**
+ * @brief Opens the area of a page, which scrolls. Its scroll bar keeps its place when there is nothing to scroll: what is
+ *        on the right does not move from page to page, nor when something is unfolded. Closed by ImGui::EndChild.
+ * @param id ImGui identifier of the area.
+ * @param size Its size, as ImGui::BeginChild takes it.
+ */
+void BeginPageArea(char const* id, ImVec2 const& size);
+
 /** @brief Draws the title and separator. An optional muted subtitle shares the title
  *         line when it fits and wraps below it otherwise. */
 void SectionHeader(char const* title, char const* subtitle = nullptr);
@@ -90,8 +98,9 @@ void ContinueLine(float width, float gap = -1.F);
 
 /**
  * @brief One line of text cut with "..." when it is wider than `width` pixels: it is then whole in its tooltip.
+ * @param help What the tooltip says of it, cut or not, or nullptr.
  */
-void TrimmedText(char const* text, float width, ImVec4 color);
+void TrimmedText(char const* text, float width, ImVec4 color, char const* help = nullptr);
 
 /** @brief Width a button takes for `label`, in pixels. */
 float ButtonWidth(char const* label);

@@ -143,8 +143,8 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(entry.label.c_str());
-    ItemTooltip(("'" + entry.name + "' in task.json. What it brings is counted before any limit on the total reward.").c_str());
+    TrimmedText(entry.label.c_str(), ImGui::GetContentRegionAvail().x, ImGui::GetStyleColorVec4(ImGuiCol_Text),
+        ("'" + entry.name + "' in task.json. What it brings is counted before any limit on the total reward.").c_str());
     ImGui::TableNextColumn();
     if (channel < breakdown_.size())
     {
@@ -171,12 +171,10 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
         // About 1 % of the weight per pixel, so that small and large weights both drag well.
         float const speed = static_cast<float>(std::max(std::abs(weights_.Current(channel)), 0.1) * 0.01);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
-        PushMonoFont();
         if (ImGui::DragScalar("##draft", ImGuiDataType_Double, &draft, speed, nullptr, nullptr, "%.4g"))
         {
             weights_.SetDraft(channel, draft);
         }
-        PopMonoFont();
         char help[160];
         std::snprintf(help, sizeof(help), "Drag, or click to type. Sent only when you press Apply.\n"
                                           "In force: %g (at start: %g)", weights_.Current(channel), entry.weight);

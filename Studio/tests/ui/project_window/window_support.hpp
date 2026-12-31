@@ -37,6 +37,7 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <set>
 #include <sstream>
 #include <iostream>
 #include <stdexcept>
@@ -321,6 +322,41 @@ inline ImVec2 FindItem(View& view, char const* label, ImGuiID scope = 0)
     io.AddMousePosEvent(-1.F, -1.F);
     Frame(view);
     return found;
+}
+
+/** @brief The text of the frame drawn with the pointer at rest on `point`: its tooltip, which waits a little, comes with it. */
+template<typename View>
+std::string TooltipAt(View& view, ImVec2 point)
+{
+    constexpr int PatientFrames = 40;
+    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+    for (int frame = 0; frame < PatientFrames; ++frame) Frame(view);
+    std::string text;
+    Frame(view, &text);
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    Frame(view);
+    return text;
+}
+
+/** @brief A point inside the first item whose tooltip says `help`, or a negative one if there is none. */
+template<typename View>
+ImVec2 FindByTooltip(View& view, std::string const& help)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    std::set<ImGuiID> tried{0};
+    for (float y = 3.F; y < io.DisplaySize.y; y += 6.F)
+    {
+        for (float x = 5.F; x < io.DisplaySize.x; x += 14.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view);
+            ImVec2 const point(x, y);
+            if (tried.insert(ImGui::GetCurrentContext()->HoveredId).second && TooltipAt(view, point).find(help) != std::string::npos) return point;
+        }
+    }
+    io.AddMousePosEvent(-1.F, -1.F);
+    Frame(view);
+    return ImVec2(-1.F, -1.F);
 }
 
 /**

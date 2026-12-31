@@ -514,7 +514,7 @@ void WhatASaveAnswers()
     Check(CurriculumSavedText(next, {1}) == "Saved. Train restarts at stage 2 (trio).",
         "the stage the next Train trains, in one short line: " + CurriculumSavedText(next, {1}));
     Check(CurriculumSavedText(next, {0, 1})
-            == "Saved. Train restarts at stage 2 (trio). To train stage 1 again: Launch settings > Start > From scratch.",
+            == "Saved. Train restarts at stage 2 (trio). To train stage 1 again: Launch settings > Start from scratch.",
         "a change to a stage already passed says how to train it again: " + CurriculumSavedText(next, {0, 1}));
     Check(ppokit::editor::CurriculumRestartText(next) == "Train restarts at stage 2 (trio).", "the same without the save");
     Check(ppokit::editor::CurriculumRestartedText(next) == "The curriculum changed: stage 2 (trio) starts again with the trained agent.",

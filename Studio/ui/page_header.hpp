@@ -90,8 +90,8 @@ std::optional<std::size_t> TakePageTab();
 ImVec2 PageTabCenter(std::size_t index);
 
 /**
- * @brief Header of a page: its title (or the tabs of SetPageTabs) and its actions on the right
- *        of the title (under it when the window is narrow).
+ * @brief Header of a page, on one line: its title (or the tabs of SetPageTabs) and its actions on the right. The last
+ *        actions that do not fit go to the menu, never the filled one.
  * @param title Name of the page.
  * @param purpose What the page is for: the tooltip of the "?" beside the title, or nullptr.
  * @param actions At most three in the header, in reading order; any number in the menu.

@@ -30,8 +30,6 @@ constexpr char UseLabel[] = "Use a curriculum";
 constexpr char UseHelp[] = "Train follows the stages, from easy to hard.\n"
                            "Without it, Train uses the environment as it is; the stages and the progress are kept.";
 constexpr char UseLocked[] = "Stop the running program to change this.";
-/** @brief Padding above and under the tick of the switch, in font sizes: its box is as high as the words beside it. */
-constexpr float SwitchPaddingInEms = 0.08F;
 /** @brief Narrowest status beside the switch, in font sizes: under it, the switch has its own line. */
 constexpr float NarrowestStatusInEms = 14.F;
 /** @brief Width of the stages beside the one chosen, and the narrowest card of a stage, in font sizes. */
@@ -44,20 +42,16 @@ constexpr std::size_t LinesAbove = 4;
 /** @brief Width of the switch and of its words. */
 float SwitchWidth()
 {
-    ImGuiStyle const& style = ImGui::GetStyle();
-    return ImGui::GetFontSize() * (1.F + 2.F * SwitchPaddingInEms) + style.ItemInnerSpacing.x + ImGui::CalcTextSize(UseLabel).x;
+    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(UseLabel).x;
 }
 
 /** @brief The switch of the curriculum. @return True when it was clicked. */
 bool DrawSwitch(bool enabled)
 {
     bool on = true;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-        ImVec2(ImGui::GetStyle().FramePadding.x, ImGui::GetFontSize() * SwitchPaddingInEms));
     ImGui::BeginDisabled(!enabled);
     bool const clicked = ImGui::Checkbox(UseLabel, &on);
     ImGui::EndDisabled();
-    ImGui::PopStyleVar();
     ItemTooltip(enabled ? UseHelp : UseLocked);
     return clicked;
 }
@@ -211,12 +205,11 @@ bool ScenarioView::DrawCurriculumStatus(CurriculumStanding const& standing) cons
         detail.clear();
     }
     BeginCard("status");
-    ImVec2 const start = ImGui::GetCursorScreenPos();
     float const width = ImGui::GetContentRegionAvail().x;
     float const besideSwitch = width - SwitchWidth() - ImGui::GetStyle().ItemSpacing.x;
     bool const beside = besideSwitch >= ImGui::GetFontSize() * NarrowestStatusInEms;
     StatusInLine(health, sentence, detail, beside ? besideSwitch : width);
-    if (beside) ImGui::SetCursorScreenPos(ImVec2(start.x + width - SwitchWidth(), start.y - ImGui::GetFontSize() * SwitchPaddingInEms));
+    if (beside) CardTitleEnd(ImVec2(SwitchWidth(), ImGui::GetFrameHeight()));
     bool const off = DrawSwitch(editingAllowed_);
     EndCard();
     return off;
@@ -238,26 +231,16 @@ void ScenarioView::DrawStages(CurriculumStanding const& standing)
     EndPart();
     if (beside) ImGui::SameLine(0.F, gap);
     BeginPart("stage-part", 0.F);
-    // A click in the list, or "+ Add", can have changed the stage chosen and their number.
+    // A click in the list, or on "Add", can have changed the stage chosen and their number.
     DrawStageCard(std::min(selectedStage_.value_or(chosen), CurriculumStageCount() - 1));
     EndPart();
 }
 
 void ScenarioView::DrawStageListCard(CurriculumStanding const& standing, std::size_t chosen, std::size_t linesInSight)
 {
-    constexpr char Add[] = "+ Add";
     BeginCard("stages", "Stages");
-    if (StagesCanChange())
-    {
-        ImVec2 const content = ImGui::GetCursorScreenPos();
-        CardTitleEnd(ImGui::CalcTextSize(Add));
-        ImGui::BeginDisabled(!editingAllowed_);
-        bool const add = ImGui::TextLink(Add);
-        ImGui::EndDisabled();
-        ItemTooltip(editingAllowed_ ? "Add a stage after the one shown." : ReadOnlyWhileRunning);
-        ImGui::SetCursorScreenPos(content);
-        if (add) ChangeStage(editor::StageEdit::Add, chosen);
-    }
+    if (StagesCanChange() && CardAddButton(editingAllowed_ ? "Add a stage after the one shown" : ReadOnlyWhileRunning, editingAllowed_))
+        ChangeStage(editor::StageEdit::Add, chosen);
     // The marks are those of the stages of the file: they hold as long as the draft has the same ones.
     bool const known = (standing.passed > 0 || standing.current) && filePlan_ && NamesOf(*filePlan_) == CurriculumStageNames();
     std::vector<StageRow> rows;

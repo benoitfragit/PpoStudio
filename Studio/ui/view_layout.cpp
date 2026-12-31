@@ -54,6 +54,17 @@ void EndViewColumn()
     ImGui::EndChild();
 }
 
+void BeginPageArea(char const* id, ImVec2 const& size)
+{
+    bool& scrolls = *ImGui::GetStateStorage()->GetBoolRef(ImGui::GetID(id));
+    constexpr ImGuiCol Bar[] = {ImGuiCol_ScrollbarBg, ImGuiCol_ScrollbarGrab, ImGuiCol_ScrollbarGrabHovered, ImGuiCol_ScrollbarGrabActive};
+    int const unseen = scrolls ? 0 : IM_ARRAYSIZE(Bar);
+    for (int index = 0; index < unseen; ++index) ImGui::PushStyleColor(Bar[index], ImVec4());
+    ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysVerticalScrollbar);
+    ImGui::PopStyleColor(unseen);
+    scrolls = ImGui::GetScrollMaxY() > 0.F;
+}
+
 void SectionHeader(char const* title, char const* subtitle)
 {
     ImGui::Spacing();
@@ -80,7 +91,7 @@ void ContinueLine(float width, float gap)
     if (ImGui::GetItemRectMax().x + space + width <= right) ImGui::SameLine(0.F, space);
 }
 
-void TrimmedText(char const* text, float width, ImVec4 color)
+void TrimmedText(char const* text, float width, ImVec4 color, char const* help)
 {
     ImVec2 const size = ImGui::CalcTextSize(text);
     bool const cut = size.x > width;
@@ -95,7 +106,8 @@ void TrimmedText(char const* text, float width, ImVec4 color)
     if (cut) ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), corner, ImVec2(end, corner.y + size.y), end, text, nullptr, &size);
     else ImGui::RenderText(corner, text, nullptr, false);
     ImGui::PopStyleColor();
-    if (cut) ItemTooltip(text);
+    if (cut && help != nullptr) ItemTooltip((std::string(text) + "\n" + help).c_str());
+    else ItemTooltip(cut ? text : help);
 }
 
 float ButtonWidth(char const* label)

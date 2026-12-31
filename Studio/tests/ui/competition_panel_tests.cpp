@@ -100,7 +100,7 @@ int Run()
     Check(refused, "such a training does not start");
     unsaved.SetShown(true);
     text = Text(unsaved, project);
-    Check(Has(text, "Snapshot every") && Has(text, "Policies kept") && Has(text, "Script share (0 to 1)")
+    Check(Has(text, "Snapshot every") && Has(text, "Policies kept") && Has(text, "Script share")
             && Has(text, "Script name") && Has(text, "Save self-play settings") && Has(text, "Reload settings"),
         "unfolded, it has each setting and what saves them: " + text);
 

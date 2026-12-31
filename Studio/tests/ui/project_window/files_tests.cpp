@@ -133,7 +133,7 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
         WaitForProgram(refused);
         Check(refused.StatusIsError() && refused.Status() == "Train failed: the task changed: start from scratch.",
             "the status says the way out: " + refused.Status());
-        ImVec2 const fresh = FindItem(refused, "From scratch");
+        ImVec2 const fresh = FindItem(refused, "Start from scratch");
         Check(fresh.x >= 0.F, "and offers it");
         Click(refused, fresh);
         Check(refused.Launching().start == studio::LaunchSettings::Start::Fresh
@@ -141,7 +141,7 @@ void FailuresInPlainWords(std::filesystem::path const& root, std::vector<std::fi
             "one click asks for it: " + refused.Status());
         std::string text;
         Frame(refused, &text);
-        Check(text.find("[ From scratch ]") == std::string::npos, "the offer goes with its message: " + text);
+        Check(text.find("[ Start from scratch ]") == std::string::npos, "the offer goes with its message: " + text);
         Check(refused.Launch(Command::Train), "the next Train starts: " + refused.Status());
         WaitForProgram(refused);
         Check(ConsoleHas(refused, "--fresh") && !refused.StatusIsError(), "from scratch: " + refused.Status());

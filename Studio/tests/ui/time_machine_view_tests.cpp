@@ -257,9 +257,10 @@ void SelfPlayOptions(fs::path const& root)
     Check(Has(open, "Snapshot every") && Has(open, "Policies kept") && Has(open, "Script share")
             && Has(open, "Script name") && !Has(open, "Save self-play settings") && !Has(open, "Duel"),
         "unfolded, the settings are there for all games, with nothing to save: " + open);
+    ImGuiID const window = ImHashStr("launch");
     // Numbers are typed here as on the pages.
     auto const typePolicies = [&](char const* number) {
-        ImGuiID const table = ImHashStr("self-play-settings", 0, ImHashStr("launch"));
+        ImGuiID const table = ImHashStr("self-play-settings", 0, window);
         ImGui::ActivateItemByID(ImHashStr("##number", 0, ImHashStr("Policies kept", 0, table)));
         CompetitionFrame(project, existingPlan, true);
         ImGui::GetIO().AddInputCharactersUTF8(number);
@@ -274,7 +275,7 @@ void SelfPlayOptions(fs::path const& root)
     std::string const typed = typePolicies("480");
     Check(Has(typed, "64") && Has(typed, "not saved") && Has(typed, "Save self-play settings"),
         "the number of policies is typed, within its bounds, then it can be saved: " + typed);
-    ImGui::ActivateItemByID(ImHashStr("Reload settings", 0, ImHashStr("launch")));
+    ImGui::ActivateItemByID(ImHashStr("Reload settings", 0, window));
     CompetitionFrame(project, existingPlan, true);
     Check(!Has(CompetitionFrame(project, existingPlan, true), "not saved"), "Reload takes it back");
     Arguments removed{"train", "--resume"};
@@ -296,7 +297,7 @@ void SelfPlayOptions(fs::path const& root)
     Check(arguments == project.program.train->arguments, "checking self-play explicitly adds the selected plan");
     WriteText(project.root / "matches.json", runtime::CompetitionText({}) + "\n");
     typePolicies("12");
-    Check(Has(activate("Save self-play settings"), "Settings changed on disk"),
+    Check(Has(activate("Save self-play settings", window), "Settings changed on disk"),
         "a file edited externally cannot be overwritten without reloading");
     if (fs::path const home = editor::DefaultProjectsFolder().parent_path(); !home.empty())
     {

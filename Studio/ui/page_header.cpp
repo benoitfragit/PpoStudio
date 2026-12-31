@@ -35,7 +35,7 @@ std::optional<std::size_t> pageTabClicked;
 std::vector<ImVec2> pageTabCenters;
 
 /** @brief Width of the actions of a header, with its note, its menu and the spacing between them. */
-float ActionsWidth(std::initializer_list<ViewAction> actions, char const* note)
+float ActionsWidth(std::vector<ViewAction> const& actions, char const* note)
 {
     float const spacing = ImGui::GetStyle().ItemSpacing.x;
     float width = note != nullptr ? ImGui::CalcTextSize(note).x + spacing : 0.F;
@@ -49,8 +49,21 @@ float ActionsWidth(std::initializer_list<ViewAction> actions, char const* note)
     return std::max(0.F, width - spacing);
 }
 
+/** @brief The actions as they fit in `room` pixels: the last buttons go to the menu, but the filled one, which is the one to press. */
+std::vector<ViewAction> FittingActions(std::vector<ViewAction> actions, char const* note, float room)
+{
+    while (ActionsWidth(actions, note) > room)
+    {
+        auto const last = std::find_if(actions.rbegin(), actions.rend(),
+            [](ViewAction const& action) { return action.place == ViewAction::Place::Header && !action.emphasized; });
+        if (last == actions.rend()) break;
+        last->place = ViewAction::Place::Menu;
+    }
+    return actions;
+}
+
 /** @brief The "..." button and the actions behind it. @return The one chosen, if any. */
-std::optional<std::size_t> DrawMenu(std::initializer_list<ViewAction> actions)
+std::optional<std::size_t> DrawMenu(std::vector<ViewAction> const& actions)
 {
     if (IconButton("page-more", StudioIcon::More, "More")) ImGui::OpenPopup(MenuId);
     ImVec2 const center = ItemCenter();
@@ -199,12 +212,14 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
     float const titleWidth = ImGui::GetItemRectSize().x;
     std::optional<std::size_t> clicked;
     lastActionCenters.assign(actions.size(), ImVec2(0.F, 0.F));
-    float const width = ActionsWidth(actions, note);
+    float const room = available - titleWidth - ImGui::GetStyle().ItemSpacing.x;
+    std::vector<ViewAction> shown = FittingActions(actions, note, room);
+    float const width = ActionsWidth(shown, note);
     if (width > 0.F)
     {
-        // Beside the title when both fit, under it on a narrow window.
-        bool const beside = titleWidth + ImGui::GetStyle().ItemSpacing.x + width <= available;
-        if (beside) ImGui::SetCursorScreenPos(ImVec2(start.x + available - width, start.y));
+        // Beside the title; under it on a window too narrow for the least of them.
+        if (width <= room) ImGui::SetCursorScreenPos(ImVec2(start.x + available - width, start.y));
+        else shown = FittingActions(actions, note, available);
         bool first = true;
         auto const next = [&first] { if (!std::exchange(first, false)) ImGui::SameLine(); };
         if (note != nullptr)
@@ -214,7 +229,7 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
             FaintLine(note);
         }
         std::size_t index = 0;
-        for (ViewAction const& action : actions)
+        for (ViewAction const& action : shown)
         {
             if (action.place == ViewAction::Place::Header)
             {
@@ -224,10 +239,10 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
             }
             ++index;
         }
-        if (std::any_of(actions.begin(), actions.end(), [](ViewAction const& action) { return action.place == ViewAction::Place::Menu; }))
+        if (std::any_of(shown.begin(), shown.end(), [](ViewAction const& action) { return action.place == ViewAction::Place::Menu; }))
         {
             next();
-            if (auto const chosen = DrawMenu(actions)) clicked = chosen;
+            if (auto const chosen = DrawMenu(shown)) clicked = chosen;
         }
     }
     ImGui::Spacing();

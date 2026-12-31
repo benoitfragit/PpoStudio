@@ -417,7 +417,7 @@ void LaunchSettings::DrawStart(schema::Project const& project)
     // Without an option, the last training is continued when there is one.
     Start const own = asked == editor::TrainStart::Resume || (asked == editor::TrainStart::Default && trained) ? Start::Resume : Start::Fresh;
     Start const shown = start == Start::Project ? own : start;
-    SettingLabel("Start", "Continue goes on with the last agent. From scratch starts a new one and archives the former run.");
+    SettingLabel("Start", "Continue goes on with the last agent. Start from scratch makes a new one and archives the former run.");
     if (ImGui::BeginCombo("##start", StartText(shown)))
     {
         for (Start const choice : {Start::Resume, Start::Fresh})

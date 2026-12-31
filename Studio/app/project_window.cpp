@@ -2030,16 +2030,14 @@ std::vector<OverviewPart> ProjectWindow::PartsOfProject() const
     std::vector<OverviewPart> parts;
     bool const built = !TrainsWithRunner() || project_.environmentLibrary.empty()
         || !schema::FindLibrary(project_, project_.environmentLibrary, programs_).empty();
-    if (!project_.environmentLibrary.empty())
+    std::string const library = std::filesystem::path(project_.environmentLibrary).stem().string();
+    if (!built) parts.push_back({"Environment", library + ", not built yet", true});
+    else if (task_)
     {
-        std::string const library = std::filesystem::path(project_.environmentLibrary).stem().string();
-        parts.push_back({"Environment", library + (built ? "" : ", not built yet"), !built});
-    }
-    if (task_)
-    {
-        parts.push_back({"Task", "sees " + editor::CountText(task_->observation.size, "value") + ", controls "
+        parts.push_back({"Environment", "sees " + editor::CountText(task_->observation.size, "value") + ", controls "
                 + editor::CountText(task_->actionSize, "output") + ", " + editor::CountText(task_->rewards.size(), "reward"), false});
     }
+    else if (!library.empty()) parts.push_back({"Environment", library, false});
     if (network_)
     {
         editor::GraphDocument const& network = network_->Document();
@@ -2203,13 +2201,12 @@ void ProjectWindow::Draw()
     ImGui::GetWindowDrawList()->AddLine(ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMin().y),
         ImGui::GetItemRectMax(), ImGui::GetColorU32(Hairline));
     ImGui::SameLine(0.F, 0.F);
-    ImGuiWindowFlags const flags = ImGuiWindowFlags_NoBackground;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(line * SectionPaddingInLines.x, line * SectionPaddingInLines.y));
     // The page leaves its place to the player.
     bool const shared = viewer_.Running() && PlayerFits();
     float const player = shared ? ImGui::GetIO().DisplaySize.x - PlayerPlace().x : 0.F;
     LeaveRightSide(player);
-    ImGui::BeginChild("section", ImVec2(-player, height), ImGuiChildFlags_AlwaysUseWindowPadding, flags);
+    BeginPageArea("section", ImVec2(-player, height));
     ImGui::PopStyleVar();
     DrawSection();
     TaskKeyboard(IsTaskPage(section_));
@@ -2261,7 +2258,7 @@ void ProjectWindow::DrawTopBar()
     bool const held = Paused() && !statusIsError_ && status_.rfind(Verb(*running_), 0) == 0;
     bar.message = held ? std::string() : status_;
     bar.problem = statusIsError_;
-    if (statusIsError_ && statusOffersFresh_) bar.remedy = "From scratch";
+    if (statusIsError_ && statusOffersFresh_) bar.remedy = "Start from scratch";
     bar.state = RunStateText();
     if (std::optional<editor::LoadedModel> const& model = loadedModel_.Model())
     {
@@ -2989,7 +2986,7 @@ void ProjectWindow::DrawSectionIssues()
                 bool const records = issue.fix == editor::ReadinessFix::RecordTeacher;
                 ImGui::BeginDisabled(ConfigurationLocked() || (records && evaluationNotBuilt_));
                 if (ImGui::SmallButton(records ? "Record the teacher"
-                            : issue.fix == editor::ReadinessFix::StartFresh ? "From scratch" : "Fix")) Repair(issue.fix);
+                            : issue.fix == editor::ReadinessFix::StartFresh ? "Start from scratch" : "Fix")) Repair(issue.fix);
                 ImGui::EndDisabled();
                 if (records && evaluationNotBuilt_) ItemTooltip(NotBuiltTooltip);
             }
@@ -3109,8 +3106,7 @@ void ProjectWindow::DrawOverview()
     {
         // The parts carry the names of their pages (PartsOfProject).
         std::string const& name = overview_.parts[*click.part].name;
-        if (name == "Environment") Open(Section::Environment);
-        else if (name == "Task") Open(Section::Task);
+        if (name == "Environment") Open(task_ ? Section::Task : Section::Environment);
         else if (name == "Network") Open(Section::Network);
         else if (name == "Curriculum") Open(Section::Curriculum);
         else Open(Section::Evaluation);

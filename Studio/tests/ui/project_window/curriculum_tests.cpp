@@ -19,20 +19,6 @@ bool Marked(std::string const& page)
     return false;
 }
 
-/** @brief The text of the frame drawn with the pointer at rest on `point`: its tooltip, which waits a little, comes with it. */
-template<typename View>
-std::string TooltipAt(View& view, ImVec2 point)
-{
-    constexpr int PatientFrames = 40;
-    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
-    for (int frame = 0; frame < PatientFrames; ++frame) Frame(view);
-    std::string text;
-    Frame(view, &text);
-    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
-    Frame(view);
-    return text;
-}
-
 /** @brief Whether a dialog, a menu or a list is open. */
 bool PopupOpen()
 {
@@ -44,7 +30,7 @@ template<typename Host>
 void NothingEditedWhileRunning(Host& running)
 {
     std::vector<std::string> const stages = running.view.CurriculumStageNames();
-    for (char const* id : {"+ Add", "##stage-rename", "##stage-duplicate", "##stage-later", "##stage-remove"})
+    for (char const* id : {"Add", "##stage-rename", "##stage-duplicate", "##stage-later", "##stage-remove"})
     {
         ImVec2 const action = FindItem(running, id);
         Check(action.x >= 0.F, std::string("while a program runs the action keeps its place: ") + id);
@@ -69,7 +55,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
     schema::SaveProject(project);
 
     std::string page = CurriculumPage(folder);
-    Check(InOrder(page, {"Stages", "+ Add", "1 near", "2 far", "near Stage 1"}) && !Marked(page),
+    Check(InOrder(page, {"Stages", "[ Add ]", "1 near", "2 far", "near Stage 1"}) && !Marked(page),
         "the stages are listed in training order; before a training none is marked: " + page);
     Check(page.find("Moves on when { 80 } % of { 50 } episodes succeed.") != std::string::npos
             && page.find("| Start distance | from { 0.2 } to { 0.5 } |") != std::string::npos
@@ -495,7 +481,7 @@ void TrainAfterCurriculumChange(std::filesystem::path const& into)
     window.Launching().start = studio::LaunchSettings::Start::Fresh;
     Check(window.Scenario().SetExternalScalar("/stages/1/promotion/updates", std::uint64_t{3}) && window.SaveAll()
             && window.Scenario().Status() == "Curriculum saved.",
-        "with \"From scratch\" in the launch settings the save says nothing of a stage to start again: "
+        "with \"Start from scratch\" in the launch settings the save says nothing of a stage to start again: "
             + window.Scenario().Status());
     Frame(window, &text);
     Check(ViewText(text).find("Train restarts") == std::string::npos, "nor does the page: " + ViewText(text));
@@ -831,7 +817,7 @@ void BuildCurriculumInStudio(std::filesystem::path const& folder)
     auto& view = window.Scenario();
     std::string text;
     Frame(window, &text);
-    for (auto part : {"+ Add", "Promotion and evaluation", "Choose parameters", "Rehearsals"})
+    for (auto part : {"[ Add ]", "Promotion and evaluation", "Choose parameters", "Rehearsals"})
         Check(text.find(part) != std::string::npos, std::string("stage editor offers ") + part);
     // Each action of the stage is an icon at the end of its title, named by its tooltip.
     for (auto const& [id, help] : std::map<std::string, std::string>{{"##stage-rename", "Rename"}, {"##stage-duplicate", "Duplicate"},

@@ -504,7 +504,7 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     });
     Check(window.Network()->Dirty() && !window.Launch(schema::ProjectCommand::Train) && window.StatusIsError(),
         "a training cannot go on with another network: " + window.Status());
-    ImVec2 const fresh = FindItem(window, "From scratch");
+    ImVec2 const fresh = FindItem(window, "Start from scratch");
     Check(fresh.x > 0.F, "the refusal offers to start from scratch");
     Click(window, fresh);
     train();
@@ -651,7 +651,7 @@ void LinksOfTheMetrics(std::filesystem::path const& folder)
     (void)TaskTab(window, "Rewards");
     Click(window, FindItem(window, "Open evaluation"));
     Check(window.Shown() == Section::Evaluation, "the metrics lead to the evaluation");
-    Click(window, FindItem(window, "Suite settings"));
+    Click(window, studio::PageTabCenter(1));
     Click(window, FindInTables(window, "Metrics"));
     Check(window.Shown() == Section::Rewards && Shown(window).find("It is judged on") != std::string::npos,
         "and the evaluation to the metrics: " + Shown(window));

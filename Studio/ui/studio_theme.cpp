@@ -268,7 +268,7 @@ void ApplyStudioTheme()
     colors[ImGuiCol_TextDisabled] = MutedText;
     colors[ImGuiCol_WindowBg] = BackgroundSurface;
     colors[ImGuiCol_ChildBg] = PanelSurface;
-    colors[ImGuiCol_PopupBg] = ImVec4(PanelSurface.x, PanelSurface.y, PanelSurface.z, 0.98F);
+    colors[ImGuiCol_PopupBg] = PanelSurface;
     colors[ImGuiCol_Border] = FrameOutline;
     colors[ImGuiCol_BorderShadow] = transparent;
     colors[ImGuiCol_FrameBg] = BackgroundSurface;

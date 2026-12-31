@@ -916,7 +916,7 @@ private:
     std::string continuedAlgorithm_;
     /** @brief The next Train follows the common curriculum. */
     bool curriculumRuns_ = false;
-    /** @brief "From scratch" was asked because of the algorithm: undone when the former one is chosen again. */
+    /** @brief "Start from scratch" was asked because of the algorithm: undone when the former one is chosen again. */
     bool freshForAlgorithm_ = false;
     /** @brief The algorithm of the training checkpoint, and the file it was read from. */
     std::string checkpointAlgorithm_;

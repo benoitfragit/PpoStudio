@@ -189,7 +189,60 @@ void HeaderActionsFitANarrowWindow()
         under = ImGui::GetItemRectMin().y;
     }, width);
     Check(right <= width, "on a narrow window the actions stay inside the window");
-    Check(under > top + ImGui::GetTextLineHeight(), "on a narrow window the actions go under the title");
+    Check(under > top + ImGui::GetTextLineHeight(), "under a title that leaves them no room");
+}
+
+/** @brief A header has one line: the last actions that do not fit go to its menu, the one to press never does. */
+void HeaderKeepsOneLine()
+{
+    std::optional<std::size_t> clicked;
+    float line = 0.F;
+    auto const draw = [&]() {
+        float const top = ImGui::GetCursorScreenPos().y;
+        auto const chosen = studio::ViewHeader("Evaluation", nullptr,
+            {{"Revert", nullptr}, {"Save", nullptr, true, true}, {"Evaluate now", nullptr}, {"Export", nullptr}});
+        if (chosen) clicked = chosen;
+        line = ImGui::GetCursorScreenPos().y - top;
+    };
+    std::string text = Frame(draw);
+    float const wide = line;
+    Check(Has(text, "[ Revert ] [ Save ] [ Evaluate now ] [ Export ]"), "with room for all, the header has them all: " + text);
+    std::size_t const names = text.size();
+    for (float const width : {340.F, 260.F, 180.F})
+    {
+        std::string const narrow = Frame(draw, width);
+        bool inside = true;
+        for (std::size_t action = 0; action < 4; ++action) inside = inside && studio::ViewActionCenter(action).x < width;
+        Check(narrow.size() < names && line == wide && inside, "at " + std::to_string(width) + " the header still has one line: " + narrow);
+        Check(Has(narrow, "[ Save ]") && !Has(narrow, "Export"), "the last one leaves first, the one to press stays: " + narrow);
+    }
+    Click(draw, studio::ViewActionCenter(3), 180.F);
+    text = Frame(draw, 180.F);
+    Check(!clicked && Has(text, "Export"), "the menu has it: " + text);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    Frame(draw, 180.F);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    Frame(draw, 180.F);
+}
+
+/** @brief The room of a page is the same with and without something to scroll. */
+void AScrollBarMovesNothing()
+{
+    auto const room = [](int lines) {
+        float width = 0.F;
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            Frame([&]() {
+                studio::BeginPageArea("page", ImVec2(0.F, 0.F));
+                width = ImGui::GetContentRegionAvail().x;
+                for (int index = 0; index < lines; ++index) ImGui::TextUnformatted("line");
+                ImGui::EndChild();
+            });
+        }
+        return width;
+    };
+    float const little = room(1);
+    Check(little > 0.F && room(500) == little && room(1) == little, "what is on the right stays where it is once the page scrolls");
 }
 
 void SectionSubtitleFitsTheColumn()
@@ -637,6 +690,16 @@ void ATextThatFitsIsNeverCut()
     for (int place = 0; place < 400; ++place) fits = fits && glyphs(20.F + 0.37F * static_cast<float>(place), 0.F) == whole;
     Check(fits, "a text that fits keeps all its letters");
     Check(glyphs(20.F, 12.F) != whole, "one that does not is cut");
+    auto const tooltip = [](float width) {
+        ImVec2 text;
+        auto const draw = [&]() {
+            studio::TrimmedText(Words, width, studio::MutedText, "What it is.");
+            text = ItemCenter();
+        };
+        Frame(draw);
+        return Hover(draw, text);
+    };
+    Check(Has(tooltip(500.F), "What it is.") && Has(tooltip(30.F), std::string(Words) + "\nWhat it is."), "its tooltip explains it, and has it whole once it is cut");
 }
 
 int errors = 0;
@@ -898,6 +961,8 @@ int Run()
 
     HeaderSaysWhatTheViewIsFor();
     HeaderActionsFitANarrowWindow();
+    HeaderKeepsOneLine();
+    AScrollBarMovesNothing();
     SectionSubtitleFitsTheColumn();
     StatusLineSaysTheStateInPlainWords();
     AStateKeepsItsLine();

@@ -60,6 +60,16 @@ void CardTitleEnd(ImVec2 size)
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x - size.x, titleMiddle - size.y * 0.5F));
 }
 
+bool CardAddButton(char const* help, bool enabled)
+{
+    constexpr char Label[] = "Add";
+    ImVec2 const content = ImGui::GetCursorScreenPos();
+    CardTitleEnd(ImVec2(IconLabelButtonWidth(Label), ImGui::GetFrameHeight()));
+    bool const add = IconLabelButton(Label, StudioIcon::New, help, enabled);
+    ImGui::SetCursorScreenPos(content);
+    return add;
+}
+
 void BeginFigures(char const* id, int count)
 {
     figuresShown = ImGui::BeginTable(id, std::max(count, 1), ImGuiTableFlags_SizingStretchSame);

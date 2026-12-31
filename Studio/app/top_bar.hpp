@@ -31,7 +31,7 @@ struct TopBar final
     std::string message;
     /** @brief The message is a problem: it carries an amber dot. */
     bool problem = false;
-    /** @brief Label of the button beside the message, which solves it ("From scratch"); nullptr without one. */
+    /** @brief Label of the button beside the message, which solves it ("Start from scratch"); nullptr without one. */
     char const* remedy = nullptr;
     /** @brief What runs, in a few words ("Idle", "Training \u00b7 3 min"). */
     std::string state;

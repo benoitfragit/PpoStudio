@@ -99,11 +99,17 @@ void ChangedAndSaved(std::filesystem::path const& folder)
 
     Check(view.SetScalar("/episode/maxSeconds", 30.) && view.UnsavedScenarioChanges() == 1, "one value is changed");
     std::string page = Page(window);
-    Check(InOrder(page, {"1 unsaved change", "[ Revert ]", "[ Save ]", "Find a setting", "Max seconds | { 30 } | changed", "Reset"}),
-        "the header counts the change and offers Save, the row offers Reset: " + page);
+    Check(InOrder(page, {"1 unsaved change", "[ Revert ]", "[ Save ]", "Find a setting", "Max seconds | { 30 }"}),
+        "the header counts the change and offers Save: " + page);
     unmoved("with the change");
-    ImVec2 const reset = FindItem(window, "Reset");
-    Check(reset.x < 0.F || reset.y < module.y, "Reset is in the row");
+    ImVec2 const back = FindByTooltip(window, "Back to 20");
+    Check(back.y > search.y && back.y < module.y, "the row has the icon that puts the value back, and says which one");
+    Click(window, back);
+    Check(!window.Unsaved() && Has(Page(window), "Max seconds | { 20 }"), "the icon puts the value of the file back");
+    unmoved("once it is back");
+
+    Check(view.SetScalar("/episode/maxSeconds", 30.) && window.Unsaved(), "it is changed again");
+    Frame(window);
     Click(window, studio::ViewActionCenter(0));
     Check(!window.Unsaved() && Has(Page(window), "Max seconds | { 20 }"), "Revert reads the file again");
 

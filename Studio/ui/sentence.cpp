@@ -112,10 +112,7 @@ bool FillInSentence::Number(char const* id, double& value, char const* format, f
     float const width = ImGui::GetFontSize() * widthInEms;
     Place(width);
     ImGui::SetNextItemWidth(width);
-    PushMonoFont();
-    bool const changed = NumberField(id, value, format);
-    PopMonoFont();
-    return changed;
+    return NumberField(id, value, format);
 }
 
 bool FillInSentence::Whole(char const* id, int& value, float widthInEms)
@@ -123,10 +120,7 @@ bool FillInSentence::Whole(char const* id, int& value, float widthInEms)
     float const width = ImGui::GetFontSize() * widthInEms;
     Place(width);
     ImGui::SetNextItemWidth(width);
-    PushMonoFont();
-    bool const changed = ImGui::InputInt(id, &value, 0, 0);
-    PopMonoFont();
-    return changed;
+    return ImGui::InputInt(id, &value, 0, 0);
 }
 
 bool FillInSentence::Choice(char const* id, int& index, char const* const* labels, int count, float widthInEms)

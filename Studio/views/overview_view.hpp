@@ -86,7 +86,7 @@ struct OverviewGuide final
 /** @brief One part of the project, on one line: its name opens its page. */
 struct OverviewPart final
 {
-    /** @brief Name of the page ("Task"). */
+    /** @brief Name of the page ("Environment"). */
     std::string name;
     /** @brief What sums it up ("sees 373 values, controls 4"). */
     std::string fact;
