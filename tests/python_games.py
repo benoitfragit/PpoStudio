@@ -656,6 +656,31 @@ class PythonTeams(PythonGames):
                          "if not gone[name] and not over[name]]\n        if self.steps == 4:\n            self.agents.insert(0, 'one')\n"))
         self.refuses(*refusal)
 
+    def test_an_agent_that_the_game_forgets_is_told(self):
+        """Without a reward or an observation, or with those of another name, it would learn from zeros."""
+        rewards, views = "{name: 1.0 for name in playing}", "        return self.views(), "
+        for given in ("{'one': 1.0}", "{'agent_1': 1.0, 'agent_2': 1.0}", "{name: 1.0 for name in self.agents}"):
+            self.game(TEAM, (rewards, given))
+            forgotten = "two" if given == "{'one': 1.0}" else "one"
+            self.refuses(f'step() gave no reward to the agent "{forgotten}"')
+        self.assertIn('no reward to the agent "one"', self.run_it("check", code=1))
+        self.game(TEAM, (views, "        views = self.views()\n        del views['two']\n        return views, "))
+        self.refuses('reset() showed nothing to the agent "two"')
+        self.game(TEAM, ("        return (self.views(), ", "        views = self.views()\n        if self.steps == 4:\n"
+                         "            del views['two']\n        return (views, "))
+        self.refuses('step() showed nothing to the agent "two"')
+        # A dictionary with a default value answers for every agent.
+        self.game(TEAM, (rewards, "__import__('collections').defaultdict(float)"))
+        self.run_it("train", "--updates", "1", "--fresh")
+
+    def test_an_agent_may_have_no_reward_of_its_own_when_there_are_several(self):
+        """The points are then those of info["rewards"], and the reward of the game is not read."""
+        task = json.loads((self.project / "task.json").read_text(encoding="utf-8"))
+        self.write("task.json", dict(task, rewards={"Goal": {}, "Effort": {}}))
+        self.game(TEAM, ("{name: 1.0 for name in playing}", "{}"),
+                  ('{"alone": len(self.agents) < 2}', '{"alone": len(self.agents) < 2, "rewards": {"Goal": 1.0}}'))
+        self.run_it("train", "--updates", "1")
+
     def test_a_team_of_the_former_api_is_told_what_to_return(self):
         self.game(TEAM, ("return self.views(), {name: {} for name in self.agents}", "return self.views()"))
         self.refuses("reset() must return 2 values (observations, infos): it returned 1")

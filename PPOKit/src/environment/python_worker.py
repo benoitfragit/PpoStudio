@@ -209,10 +209,13 @@ class Rewards:
     def __init__(self, names):
         self.names = names
 
-    def points(self, reward, info):
+    def points(self, reward, info, agent=None):
         given = info.get("rewards") if info else None
         if given is None:
             if len(self.names) == 1:
+                if reward is None:
+                    raise GameError("step() gave no reward" + (f" to the agent \"{agent}\"" if agent else "")
+                                    + ": it must give a number, even 0")
                 return (float(reward),)
             raise GameError(f"task.json has {len(self.names)} rewards ({', '.join(self.names)}): the game must give the "
                             "points of each one in info[\"rewards\"], or task.json must keep only one reward")
@@ -266,8 +269,12 @@ class Team:
         self.no_points = (0.0,) * len(task["rewards"])
         self.pack = struct.Struct(f"={self.capacity * len(task['rewards'])}d").pack
 
-    def rows(self, observations, present):
+    def rows(self, observations, present, call):
         """Which agents count, and what each one sees."""
+        for name in present:
+            if name not in observations:
+                raise GameError(f"{call}() showed nothing to the agent \"{name}\": it must give an observation to every agent "
+                                "still in the game")
         return bytes(name in present for name in self.names) + b"".join(
             converter.row(observations[name]) if name in observations else self.nothing
             for name, converter in zip(self.names, self.observations))
@@ -277,7 +284,7 @@ class Team:
         self.listed = list(self.game.agents)
         self.playing = [name for name in self.names if name in self.listed]
         self.infos = tuple((infos or {}).values())
-        return self.rows(observations, self.playing)
+        return self.rows(observations, self.playing, "reset")
 
     def step(self, values):
         actions = {name: self.actions[row].convert(values[row * self.width:(row + 1) * self.width])
@@ -286,8 +293,14 @@ class Team:
             self.game.step(actions), "step", "observations", "rewards", "terminations", "truncations", "infos")
         points = []
         for name in self.names:
-            points += (self.rewards.points(rewards.get(name, 0.0), infos.get(name) if infos else None)
-                       if name in self.playing else self.no_points)
+            if name not in self.playing:
+                points += self.no_points
+                continue
+            try:
+                reward = rewards[name]
+            except KeyError:  # Forgotten, or given to another name: it must not count as zero.
+                reward = None
+            points += self.rewards.points(reward, infos.get(name) if infos else None, name)
         self.infos = tuple((infos or {}).values())
         left = [name for name in self.playing
                 if name in self.game.agents and not terminations.get(name) and not truncations.get(name)]
@@ -302,7 +315,7 @@ class Team:
         # A game cut short was not over: the critic must judge the team as it still stands.
         present = [name for name in self.playing if name in observations] if end == TRUNCATED else left
         self.playing, self.listed = left, listed
-        return end, self.rows(observations, present) + self.pack(*points)
+        return end, self.rows(observations, present, "step") + self.pack(*points)
 
 
 class Worker:
