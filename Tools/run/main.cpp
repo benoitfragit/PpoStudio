@@ -101,7 +101,8 @@
  * Stop: Ctrl+C or SIGTERM is answered at once on standard error, then the training stops at
  * its next update boundary (or at the next step of an evaluation campaign) with a save, as a
  * Studio Stop; a second Ctrl+C kills it. A stopped run exits 0, except a run of
- * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends.
+ * `--until-passed SUITE` whose suite has not passed: exit 3, as when its budget ends. An eval has
+ * nothing to save: the signal ends it, with `--computers` once what the others were sent is removed.
  */
 #include "actors.hpp"
 #include "campaign.hpp"
@@ -4337,6 +4338,8 @@ int main(int argc, char** argv)
         catch (RunStopped const&)
         {
             std::cout << "Stopped on request at a simulation step." << std::endl;
+            // With --computers a signal is caught, to remove what was sent: 0 would say that the suite passed.
+            if (options.command == "eval" && StopSignals::Last() != 0) EndAsSignal(StopSignals::Last());
         }
         catch (environment::GameWindowClosed const&)
         {

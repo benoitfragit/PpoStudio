@@ -8,6 +8,7 @@
 
 #include <csignal>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 
@@ -33,6 +34,9 @@ using Handler = void (*)(int);
 
 /** @brief The first signal received, or 0; the only state a signal handler may portably write. */
 volatile std::sig_atomic_t stopRequested = 0;
+
+/** @brief What stopRequested was when the last StopSignals went. */
+int lastSignal = 0;
 
 /** @brief The handlers in place before StopSignals, in the order of StopSignalNumbers. */
 Handler formerHandlers[std::size(StopSignalNumbers)] = {};
@@ -70,6 +74,7 @@ extern "C" void OnStopSignal(int signal)
 StopSignals::StopSignals(char const* notice) noexcept
 {
     stopRequested = 0;
+    lastSignal = 0;
     stopNotice = notice;
     stopNoticeLength = notice == nullptr ? 0 : std::strlen(notice);
     for (std::size_t index = 0; index < std::size(StopSignalNumbers); ++index)
@@ -91,6 +96,7 @@ StopSignals::~StopSignals()
             std::signal(StopSignalNumbers[index], formerHandlers[index]);
         }
     }
+    lastSignal = stopRequested;
     stopRequested = 0;
     stopNotice = nullptr;
     stopNoticeLength = 0;
@@ -104,6 +110,25 @@ bool StopSignals::Requested() noexcept
 int StopSignals::Signal() noexcept
 {
     return stopRequested;
+}
+
+int StopSignals::Last() noexcept
+{
+    return lastSignal;
+}
+
+void EndAsSignal(int signal) noexcept
+{
+#if defined(_WIN32)
+    // The exit code of a program that Ctrl+C ended (STATUS_CONTROL_C_EXIT); raise would give 3, that of a suite that did not pass.
+    static_cast<void>(signal);
+    std::_Exit(static_cast<int>(0xC000013AU));
+#else
+    std::signal(signal, SIG_DFL);
+    std::raise(signal);
+    // Only a process that blocks the signal is still there.
+    std::_Exit(128 + signal);
+#endif
 }
 
 } // namespace ppokit::tools

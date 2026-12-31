@@ -79,8 +79,9 @@ void RequestsDoNotOutliveTheirScope()
     }
     Check(!StopSignals::Requested(), "the request ends with the run");
     Check(HasDefaultAction(SIGINT) && HasDefaultAction(SIGTERM), "the former handlers are back after the run");
+    Check(StopSignals::Last() == SIGTERM, "who ends the process after the run knows which signal stopped it");
     StopSignals const again;
-    Check(!StopSignals::Requested() && !HasDefaultAction(SIGINT), "a new run starts without a request");
+    Check(!StopSignals::Requested() && !HasDefaultAction(SIGINT) && StopSignals::Last() == 0, "a new run starts without a request");
 }
 
 void IgnoredSignalsStayIgnored()

@@ -234,6 +234,7 @@ int main()
         SignalEndsAPause(root);
         SecondSignalEndsTheRun(root);
         SignalStopsACampaignAndIsNoSuccess(root);
+        SignalEndsASharedEvaluation(root);
         InterruptedCampaignIsPlayedByTheResume(root);
         StoppedUpdateKeepsItsCampaign(root);
         StoppedCollectionLeavesItsCampaign(root);

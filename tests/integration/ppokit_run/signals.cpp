@@ -70,12 +70,12 @@ pid_t StartRunner(std::vector<std::string> const& arguments, fs::path const& out
     _exit(127);
 }
 
-/** @brief Whether the child has ended; its exit code then goes to `code` (-1 when a signal killed it). */
+/** @brief Whether the child has ended; its exit code then goes to `code` (minus the signal that killed it, if one did). */
 bool ChildEnded(pid_t child, int& code)
 {
     int status = 0;
     if (waitpid(child, &status, WNOHANG) != child) return false;
-    code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
     return true;
 }
 
@@ -318,7 +318,7 @@ void SecondSignalEndsTheRun(fs::path const& root)
         "the first signal waits for the update in progress");
     kill(child, SIGINT);
     Outcome const ended = FinishRunner(child, root / "signal-twice.txt");
-    Check(ended.code == -1 && !Contains(ended.output, "Stopped on request"),
+    Check(ended.code == -SIGINT && !Contains(ended.output, "Stopped on request"),
         "the second signal has its default action: the process ends without a save: " + ended.output);
 }
 
@@ -447,6 +447,39 @@ void InterruptCampaign(fs::path const& project, std::uint64_t update, int signal
 }
 
 } // namespace
+
+/**
+ * @brief An evaluation shared with other computers catches a signal, to remove what it sent them: it then ends as an
+ *        evaluation that catches none, and not with the exit code of a suite that passed.
+ */
+void SignalEndsASharedEvaluation(fs::path const& root)
+{
+    // Some builds leave out the work on several computers.
+    if (!Contains(Run("--help").output, "ppokit-run computers")) return;
+    fs::path const project = MakeProject(root / "signal-shared-evaluation", 100.0);
+    Outcome const trained = Run("train --updates 1 --fresh --project \"" + project.string() + "\"");
+    Check(trained.code == 0, "a policy to evaluate: " + trained.output);
+    WriteSuite(project, "campaign", ">= 0", 1);
+    SetCampaignLength(project, true);
+    // Not the computers that the user of this one added.
+    setenv("PPOKIT_COMPUTERS_DIR", (root / "no-computers").c_str(), 1);
+    setenv("PPOKIT_COMPUTERS_LOOPBACK", std::to_string(20000 + 4 * (getpid() % 2500)).c_str(), 1);
+    for (int const signal : {SIGINT, SIGTERM})
+    {
+        for (bool const shared : {false, true})
+        {
+            fs::remove(project / "held.txt");
+            fs::remove(project / "release.txt");
+            std::vector<std::string> arguments{"eval", "--suite", "campaign", "--project", project.string()};
+            if (shared) arguments.push_back("--computers");
+            Outcome const stopped = SignalDuringCampaign(project, arguments, signal);
+            Check(stopped.code == -signal, std::string(shared ? "shared" : "alone") + ", an evaluation is ended by signal "
+                    + std::to_string(signal) + ", not by exit code " + std::to_string(stopped.code) + ": " + stopped.output);
+        }
+    }
+    unsetenv("PPOKIT_COMPUTERS_LOOPBACK");
+    unsetenv("PPOKIT_COMPUTERS_DIR");
+}
 
 /**
  * @brief A campaign interrupted after its update was saved is played by the next training,
