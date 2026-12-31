@@ -863,6 +863,7 @@ void FailureAtEveryPhaseIsUndone()
 struct RecordingModels final
 {
     std::size_t paddingRows = 0;
+    std::vector<float> evaluated;
     std::size_t actorSteps = 0;
     std::size_t criticSteps = 0;
     float maskedGradient = 0.F;
@@ -885,6 +886,7 @@ struct RecordingModels final
         for (std::size_t row = 0; row < count; ++row)
         {
             paddingRows += rows[row] == nullptr ? 1 : 0;
+            if (rows[row] != nullptr) evaluated.push_back(rows[row][0]);
             values[row] = rows[row] == nullptr ? 0.F : rows[row][0];
         }
     }
@@ -1226,6 +1228,61 @@ void Mechanics()
 }
 
 /**
+ * @brief The value after a step is that of the next step when both read the same critic input; the end of an episode,
+ *        the end of the rollout and an agent that leaves the team keep a value of their own.
+ */
+void NextValuesAreComputedOnce()
+{
+    using Row = std::array<float, 1>;
+    constexpr int Steps = 6;
+    RecordingModels models;
+    ppokit::graph::StandardTeamRandom random(1);
+    TeamPpoSettings settings;
+    settings.minibatch = 5;
+    settings.epochs = 1;
+    // Without lambda, an advantage is reward + gamma * V(next) - V(now): their mean tells the values that were used.
+    settings.gamma = 0.5F;
+    settings.lambda = 0.F;
+    HostedTrainer<RecordingModels, ppokit::graph::StandardTeamRandom> trainer(models, random, 2, Steps, settings);
+    std::vector<float> expected;
+    double advantages = 0.0;
+    std::size_t members = 0;
+    for (int step = 0; step < Steps; ++step)
+    {
+        // Two episodes of three steps, the first cut by a time limit; agent 1 belongs to the first one only.
+        bool const ends = step % 3 == 2;
+        bool const alone = step >= 3;
+        auto const value = [](int of, int agent) { return static_cast<float>(10 * of + agent); };
+        std::array<Row, 2> const observations{{{1.F}, {1.F}}};
+        std::array<Row, 2> const critics{{{value(step, 0)}, {value(step, 1)}}};
+        // What the last step of an episode leads to is not the first step of the next one. The zero of agent 1 is what
+        // its row holds in the next episode, where it is no member.
+        std::array<Row, 2> const next{{{ends ? 1000.F + critics[0][0] : value(step + 1, 0)},
+            {ends ? 0.F : value(step + 1, 1)}}};
+        std::array<AgentPresence, 2> const presence{
+            AgentPresence::Active, alone ? AgentPresence::Absent : AgentPresence::Active};
+        std::array<float, 2> actions{};
+        trainer.ChooseActions(RowsOf(observations).data(), RowsOf(critics).data(), presence.data(), actions.data());
+        std::array<float, 2> const rewards{1.F, 1.F};
+        std::array<StepEnd, 2> stepEnds{};
+        stepEnds.fill(ends ? StepEnd::Truncated : StepEnd::Running);
+        trainer.Observe(RowsOf(next).data(), rewards.data(), stepEnds.data());
+        for (std::size_t agent = 0; agent < (alone ? 1U : 2U); ++agent)
+        {
+            expected.push_back(critics[agent][0]);
+            if (ends) expected.push_back(next[agent][0]);
+            advantages += std::abs(1.0 + 0.5 * next[agent][0] - critics[agent][0]);
+            ++members;
+        }
+    }
+    std::sort(expected.begin(), expected.end());
+    std::sort(models.evaluated.begin(), models.evaluated.end());
+    Check(models.evaluated == expected, "every critic input of the rollout is evaluated once");
+    Check(std::abs(trainer.LastUpdate().advantageAbsMean - advantages / static_cast<double>(members)) < 1e-3,
+        "every advantage reads the value of the state its step leads to");
+}
+
+/**
  * @brief A destroyed agent does not act: its action is zero whatever its row holds, its team
  *        mate draws what it would draw beside an agent that acts, and the update runs.
  */
@@ -1280,6 +1337,7 @@ int main()
     try
     {
         Mechanics();
+        NextValuesAreComputedOnce();
         DestroyedAgentsDoNotAct();
         TargetKlGuard();
         NonFiniteUpdateIsRefused();

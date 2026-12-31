@@ -170,6 +170,8 @@ public:
     /**
      * @brief ActorMeans, also copying the output of actor node `node` (a vector of `width`
      *        values) of each row into `features`, row after row; a null row gives zeros.
+     * @details The learner asks for the rows of a step twice, when it observes them and when it acts on them: a pass
+     * still held serves both.
      */
     void ActorMeansAndFeatures(float const* const* observations, std::size_t rows, float* means, NodeId node,
         std::size_t width, float* features)
@@ -177,7 +179,8 @@ public:
         std::size_t next = 0;
         while (next < rows)
         {
-            std::size_t const batch = ForwardBatch(actor_, actorInputs_, observations, rows, next);
+            std::size_t const batch =
+                ForwardBatch(actor_, actorInputs_, observations, rows, next, Reuse::SamePass);
             float const* const captured = actor_.OutputOf(node).values;
             for (std::size_t row = 0; row < batch; ++row)
             {
@@ -247,6 +250,7 @@ public:
     /**
      * @brief ActorMeansFromStates, also copying the output of actor node `node` (a vector of
      *        `width` values) of each row into `features`, row after row; a null row gives zeros.
+     * @details As ActorMeansAndFeatures, a pass still held serves again.
      */
     void ActorMeansAndFeaturesFromStates(float const* const* observations, float const* const* states,
         std::size_t rows, float* means, float* nextStates, NodeId node, std::size_t width, float* features)
@@ -760,7 +764,7 @@ private:
             {
                 continue;
             }
-            Run(actor_, actorInputs_, batch, batchStates_.data(), Reuse::No);
+            Run(actor_, actorInputs_, batch, batchStates_.data(), node == nullptr ? Reuse::No : Reuse::SamePass);
             float const* const captured = node == nullptr ? nullptr : actor_.OutputOf(*node).values;
             for (std::size_t row = 0; row < batch; ++row)
             {

@@ -26,7 +26,7 @@
  * std::size_t ObservationSize() const, CriticSize() const, ActionSize() const;
  * float LogStd(std::size_t component) const;                      // of each Gaussian component
  * void ActorMeans(float const* const* observations, std::size_t rows, float* outputs);
- * void CriticValues(float const* const* inputs, std::size_t rows, float* values);
+ * void CriticValues(float const* const* inputs, std::size_t rows, float* values); // a value depends on its row alone
  * // Training: forward rows (null rows are padding), then backward and one optimizer step.
  * void ActorForward(float const* const* observations, std::size_t rows, float* outputs);
  * void ActorBackwardAndStep(float const* outputGradients, float const* logStdGradients);
@@ -89,6 +89,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -1017,33 +1018,60 @@ private:
         StepActor(batchLearnable);
     }
 
-    /** @brief V(critic) and V(nextCritic) of every member row, with this update's critic. */
+    /**
+     * @brief V(critic) and V(nextCritic) of every member row, with this update's critic.
+     * @details What follows a step is most often the next step of the same agent, the same critic input bit for bit:
+     * its value is then already known. An episode that ends, a rollout that ends or a member that leaves has its own.
+     */
     void EvaluateBaselines()
     {
         updateEngine_.ResetOrder(rollout_.MemberCount());
         for (std::size_t offset = 0; offset < updateEngine_.Size(); offset += settings_.minibatch)
         {
             SelectBatch(offset);
-            for (bool const next : {false, true})
+            EvaluateBatch(false);
+        }
+        std::size_t rows = 0;
+        for (std::size_t member = 0; member < rollout_.MemberCount(); ++member)
+        {
+            std::size_t const index = rollout_.Member(member);
+            auto& transition = rollout_[index];
+            std::size_t const following = index + Agents();
+            if (following < rollout_.Size() && rollout_[following].member
+                && std::memcmp(transition.nextCritic.data(), rollout_[following].critic.data(),
+                       transition.nextCritic.size() * sizeof(float)) == 0)
             {
-                for (std::size_t row = 0; row < settings_.minibatch; ++row)
-                {
-                    auto const* const transition = batchRows_[row];
-                    batchCritics_[row] = transition == nullptr
-                        ? nullptr
-                        : (next ? transition->nextCritic.data() : transition->critic.data());
-                }
-                models_.CriticValues(batchCritics_.data(), settings_.minibatch, batchValues_.data());
-                for (std::size_t row = 0; row < settings_.minibatch; ++row)
-                {
-                    auto* const transition = batchRows_[row];
-                    if (transition != nullptr)
-                    {
-                        // The GAE and the bootstrap read values in the environment's scale.
-                        (next ? transition->nextValue : transition->value) =
-                            static_cast<float>(valueNormalizer_.Denormalize(batchValues_[row]));
-                    }
-                }
+                transition.nextValue = rollout_[following].value;
+                continue;
+            }
+            batchRows_[rows] = &transition;
+            batchCritics_[rows] = transition.nextCritic.data();
+            if (++rows == settings_.minibatch)
+            {
+                EvaluateBatch(true);
+                rows = 0;
+            }
+        }
+        if (rows != 0)
+        {
+            std::fill(batchRows_.begin() + static_cast<std::ptrdiff_t>(rows), batchRows_.end(), nullptr);
+            std::fill(batchCritics_.begin() + static_cast<std::ptrdiff_t>(rows), batchCritics_.end(), nullptr);
+            EvaluateBatch(true);
+        }
+    }
+
+    /** @brief Values of the critic inputs in batchCritics_, for the rows in batchRows_: `next` or their own. */
+    void EvaluateBatch(bool next)
+    {
+        models_.CriticValues(batchCritics_.data(), settings_.minibatch, batchValues_.data());
+        for (std::size_t row = 0; row < settings_.minibatch; ++row)
+        {
+            auto* const transition = batchRows_[row];
+            if (transition != nullptr)
+            {
+                // The GAE and the bootstrap read values in the environment's scale.
+                (next ? transition->nextValue : transition->value) =
+                    static_cast<float>(valueNormalizer_.Denormalize(batchValues_[row]));
             }
         }
     }

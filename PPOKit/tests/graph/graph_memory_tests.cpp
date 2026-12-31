@@ -1395,6 +1395,51 @@ void HeldSequencesAreNeverStale()
     }
 }
 
+/**
+ * @brief Acting on the observations just observed runs the actor no second time and changes nothing, its memory
+ *        included: the actions are those of a learner made to forget its passes before every call, over ends of
+ *        episodes and updates, then on observations that stay the same while the memory moves or is cleared.
+ */
+void OnePassServesObserveAndAct()
+{
+    TeamNetworks const networks;
+    PpoSettings settings = Settings();
+    settings.minibatch = 16;
+    constexpr int Steps = 48; // two rollouts: deterministic actions come between two
+    std::array<std::vector<float>, 2> actions;
+    std::array<std::uint64_t, 2> passes{};
+    std::array<std::vector<std::vector<float>>, 2> weights;
+    for (std::size_t run = 0; run < 2; ++run)
+    {
+        graph::TeamGraphLearner learner(networks.task, networks.graphs, settings, 24, 1, 4);
+        TeamScript script(9);
+        for (int step = 0; step < Steps; ++step)
+        {
+            if (run == 1) learner.Models().ForgetPasses();
+            std::array<float, TeamCapacity> chosen{};
+            learner.Act(script.observations.data(), script.available.data(), chosen.data(), false);
+            actions[run].insert(actions[run].end(), chosen.begin(), chosen.end());
+            script.Step(chosen.data());
+            if (run == 1) learner.Models().ForgetPasses();
+            learner.Observe(script.observations.data(), script.available.data(), script.rewards.data(), script.end);
+            if (script.end != StepEnd::Running) script.StartEpisode();
+        }
+        for (int step = 0; step < 4; ++step)
+        {
+            if (step % 2 == 0) learner.StartEpisodes();
+            if (run == 1) learner.Models().ForgetPasses();
+            std::array<float, TeamCapacity> chosen{};
+            learner.Act(script.observations.data(), script.available.data(), chosen.data(), true);
+            actions[run].insert(actions[run].end(), chosen.begin(), chosen.end());
+        }
+        passes[run] = learner.Models().Passes();
+        weights[run] = ActorWeights(learner);
+    }
+    Check(actions[0] == actions[1] && weights[0] == weights[1],
+        "one pass for Observe and Act of an actor with memory: same actions and weights as when every pass runs");
+    Check(passes[0] < passes[1], "Act of an actor with memory uses the pass of Observe");
+}
+
 
 int main()
 {
@@ -1410,6 +1455,7 @@ int main()
         PolicyRemembersAndForgets();
         Refusals();
         HeldSequencesAreNeverStale();
+        OnePassServesObserveAndAct();
         MemoryIsLearned();
         TeamReplayIsExact();
         TeamSequencePadding();
