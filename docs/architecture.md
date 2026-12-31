@@ -75,7 +75,7 @@ Three choices explain the rest:
 | `ppokit-worker` | [Distributed/worker/main.cpp](../Distributed/worker/main.cpp) | lends a computer to the trainings of another one |
 | `ppokit-studio` | [Studio/main.cpp](../Studio/main.cpp) | the desktop application; one project is one [ProjectWindow](../Studio/app/project_window.cpp) |
 | `ppokit-viewer` | [Viewer/main.cpp](../Viewer/main.cpp) | shows a game live or plays a replay |
-| `ppokit-new` | [Tools/new/main.cpp](../Tools/new/main.cpp) | writes a new project that already trains |
+| `ppokit-new` | [Tools/new/main.cpp](../Tools/new/main.cpp) | writes a new project: from a template that already trains, or around your own `task.json` |
 | `ppokit-codegen` | [Tools/codegen/main.cpp](../Tools/codegen/main.cpp) | writes C++ constants from `task.json`, called by CMake |
 | `ppokit-artifact` | [Tools/artifact/main.cpp](../Tools/artifact/main.cpp) | says what a checkpoint holds, and whether it fits a project |
 
@@ -172,7 +172,7 @@ flowchart TB
 | Public SDK | [PPOKit/include](../PPOKit/include/ppokit) | the only headers installed: `PPOKit::Core`, `ComponentSdk`, `Component`, `Artifacts`, `Schema`, `Training`, `Network`, `Live`, `Host`, `View` |
 | Engine | [PPOKit/engine](../PPOKit/engine/ppokit) | networks, PPO, MAPPO, DQN, SAC, imitation, journal, publication of a run |
 | Editor | [Studio/editor](../Studio/editor) | what Studio knows without drawing it: documents, diagnosis, curves. `ppokit-run` uses it for `report`, `compare`, `tune` |
-| Studio views | [Studio/views](../Studio/views), [Studio/training](../Studio/training) | the pages, in Dear ImGui |
+| Studio views | [Studio/views](../Studio/views), [Studio/training](../Studio/training) | the pages, in Dear ImGui, made of the parts they share, in [Studio/ui](../Studio/ui) |
 
 **The engine is compiled more than once.** `ppokit_graph_network` trains and plays. The programs above also hold a copy, which reads
 models for the X-ray, `export` and `ppokit-artifact`. After a change of the engine, rebuild them together.
@@ -429,15 +429,40 @@ check that both learn, not a comparison of their numbers.
 | a learning algorithm | the [five steps](reference/algorithms.md#add-an-algorithm), then its line in the catalog of Studio, [algorithm_catalog.cpp](../Studio/editor/training/algorithm_catalog.cpp) | a new brick; the others do not change |
 | another learning engine | a library that answers [network_abi.h](../PPOKit/include/ppokit/network/network_abi.h), with [team_sdk.hpp](../PPOKit/include/ppokit/network/team_sdk.hpp) for a team; named in `project.json` | none, but no X-ray nor `export` |
 | a command | [Tools/run](../Tools/run) | none |
-| a page of Studio | its logic in [Studio/editor](../Studio/editor), tested without a window; its drawing in [Studio/views](../Studio/views) | none |
+| a page of Studio | its logic in [Studio/editor](../Studio/editor), tested without a window; its drawing in [Studio/views](../Studio/views), from [the shared parts](#a-page-of-studio) | none |
 
 A block for everyone touches these places, in this order:
 
 1. its arithmetic, in [blocks_extra.hpp](../PPOKit/engine/ppokit/graph/blocks_extra.hpp), and its node, in [nodes_extra.hpp](../PPOKit/engine/ppokit/graph/nodes_extra.hpp);
 2. its name, its settings and its creation, in [block_graph_schema.cpp](../PPOKit/src/schema/block_graph_schema.cpp);
-3. the editor, in [graph_document.cpp](../Studio/editor/documents/graph_document.cpp) and [graph_editor_view.cpp](../Studio/views/graph_editor_view.cpp);
+3. the editor, in [graph_document.cpp](../Studio/editor/documents/graph_document.cpp), and its settings in Studio, in [block_settings.cpp](../Studio/views/block_settings.cpp);
 4. the C export, in [policy_export.cpp](../Tools/run/policy_export.cpp);
 5. its tests, in [PPOKit/tests/graph](../PPOKit/tests/graph) and [Tools/tests/export](../Tools/tests/export).
+
+## A page of Studio
+
+A page knows nothing of the window. It takes a model, draws it, and gives back what was clicked: the window fills the model and acts.
+The [Overview](../Studio/views/overview_view.hpp) is the one to copy.
+
+Pages look alike because they are made of the same parts, in [Studio/ui](../Studio/ui). Use them before you write another one.
+
+| To show | Use |
+|---|---|
+| the tabs, two or three actions, and the rare ones behind **...** | `ViewHeader`, in [page_header.hpp](../Studio/ui/page_header.hpp) |
+| one subject, its figures, what is folded, or a page that is still empty | `BeginCard`, `DrawFigure`, `Fold`, `EmptyState`, in [card.hpp](../Studio/ui/card.hpp) |
+| settings, one on each line, and what differs from the usual value | `BeginSettings`, in [settings_rows.hpp](../Studio/ui/settings_rows.hpp) |
+| a number with **-** and **+** | `StepField`, in [step_field.hpp](../Studio/ui/step_field.hpp) |
+| the same thing seen in two or three ways | `Segments`, in [segments.hpp](../Studio/ui/segments.hpp) |
+| a question or a form over the page | `BeginDialog`, in [form_panel.hpp](../Studio/ui/form_panel.hpp) |
+| a curve, a search, an icon | [plot_curve.hpp](../Studio/ui/plot_curve.hpp), [search_field.hpp](../Studio/ui/search_field.hpp), [studio_icons.hpp](../Studio/ui/studio_icons.hpp) |
+
+Five habits make the rest:
+
+- **Save** and **Revert** are there only when there is something to save.
+- Nothing moves when a value arrives, when a message appears or when a program starts: its room is kept from the start.
+- What is rarely needed is folded, or behind **...**. What explains is in a tooltip.
+- A button that cannot be used is dimmed, and its tooltip says why.
+- A text that does not fit ends with **...**, and its tooltip has all of it.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit
 SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
