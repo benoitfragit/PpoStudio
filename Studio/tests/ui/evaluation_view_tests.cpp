@@ -594,10 +594,6 @@ int Run()
         Click(view, nullptr, view.LastHotspots().firstWatch);
         Check(view.TakeWatchRequest() == std::optional<std::size_t>{1} && !view.TakeWatchRequest(),
             "Watch returns the original episode of the lowest score exactly once");
-        view.OfferRecording("This replay is missing.");
-        Check(Has(Frame(view, nullptr), "Record replay"), "a missing replay can be recorded");
-        Click(view, nullptr, view.LastHotspots().record);
-        Check(view.TakeRecordingRequest() && !view.TakeRecordingRequest(), "record only on request");
         view.SetWatchAvailable(false);
         auto oldReport = standalone;
         oldReport["episodes"][0].erase("metrics");

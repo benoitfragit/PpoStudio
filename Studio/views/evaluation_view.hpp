@@ -69,8 +69,6 @@ public:
     std::optional<std::size_t> TakeWatchRequest() noexcept;
     eval::SavedEvaluation const* SavedResult() const noexcept { return savedEvaluation_ ? &savedEvaluation_->saved : nullptr; }
     std::string const& SavedDigest() const noexcept;
-    void OfferRecording(std::string reason);
-    bool TakeRecordingRequest() noexcept;
     /** @brief The project owns the export dialog independently of suite changes. */
     std::optional<editor::ExportAction> TakeExportRequest() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
@@ -113,7 +111,6 @@ public:
         ImVec2 metricSelector;
         ImVec2 firstMeasurement;
         ImVec2 firstWatch;
-        ImVec2 record;
         ImVec2 exportMenu;
         ImVec2 exportC99;
         ImVec2 exportOnnx;
@@ -215,8 +212,6 @@ private:
     std::optional<editor::EvaluationEpisodes> savedEvaluation_;
     bool watchAvailable_ = false;
     std::optional<std::size_t> watchRequest_;
-    bool recordingRequested_ = false;
-    std::string recordingReason_;
     bool episodeDetails_ = false;
     std::string evaluationError_;
     std::filesystem::path matchFile_;

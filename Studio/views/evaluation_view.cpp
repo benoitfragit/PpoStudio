@@ -397,16 +397,6 @@ std::string const& EvaluationView::SavedDigest() const noexcept
     return savedEvaluation_ ? savedEvaluation_->digest : empty;
 }
 
-void EvaluationView::OfferRecording(std::string reason)
-{
-    recordingReason_ = std::move(reason);
-}
-
-bool EvaluationView::TakeRecordingRequest() noexcept
-{
-    return std::exchange(recordingRequested_, false);
-}
-
 std::optional<editor::ExportAction> EvaluationView::TakeExportRequest() noexcept
 {
     return std::exchange(exportAsked_, std::nullopt);
@@ -1216,8 +1206,6 @@ void EvaluationView::DrawSavedEvaluation(std::filesystem::path const& file, std:
         evaluationFile_ = file;
         evaluationTime_ = time;
         savedEvaluation_.reset();
-        recordingReason_.clear();
-        recordingRequested_ = false;
         watchRequest_.reset();
         episodeDetails_ = false;
         originTimes_.clear();
@@ -1284,18 +1272,6 @@ void EvaluationView::DrawEpisodes(bool canWatch)
     ImGui::SameLine();
     if (ToggleChip("Details", episodeDetails_, "Show the seed, score and number of steps."))
         episodeDetails_ = !episodeDetails_;
-    if (canWatch && !recordingReason_.empty())
-    {
-        MutedWrapped(recordingReason_.c_str());
-        ImGui::BeginDisabled(!editingAllowed_);
-        if (ImGui::Button("Record replay"))
-        {
-            recordingRequested_ = true;
-            recordingReason_.clear();
-        }
-        hotspots_.record = ItemCenter();
-        ImGui::EndDisabled();
-    }
 
     float const height = static_cast<float>(std::min(list.rows.size(), ShownCampaigns)) * ImGui::GetFrameHeightWithSpacing();
     if (ImGui::BeginChild("episodes", ImVec2(0.F, height)))

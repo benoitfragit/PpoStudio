@@ -1776,7 +1776,10 @@ void ProjectWindow::Poll()
         dashboard_->SetSupervisor(nullptr);
         control_.reset();
         if (*running_ == schema::ProjectCommand::Train) dashboard_->TrainingEnded();
-        recordingReplay_ = false;
+        // The user went to another page, or there is no replay: nothing opens by itself any more.
+        if (std::exchange(recordingReplay_, false)
+            && (section_ != Section::Evaluation || userStopped_ || (code != 0 && code != NotPassedExitCode)))
+            episodeToWatch_.reset();
         if (std::exchange(recordingXray_, false)) dashboard_->XrayRecorded();
         if (std::exchange(recordingTeacher_, false)) demonstrationsReadAt_.reset();
         if (std::exchange(improving_, false) && code == 0)
@@ -3325,34 +3328,42 @@ void ProjectWindow::DrawNetwork()
 
 void ProjectWindow::WatchEpisode(std::size_t index)
 {
+    bool const recorded = std::exchange(episodeToWatch_, std::nullopt).has_value();
     auto const* saved = evaluation_->SavedResult();
     if (!saved || index >= saved->episodeCount) return;
     auto report = eval::EvaluationReportPath(project_.Checkpoints(), saved->report.suite);
     auto const problem = editor::EvaluationReplayProblem(report, evaluation_->SavedDigest(), saved->report.policySha256);
-    evaluation_->OfferRecording(problem);
-    if (!problem.empty()) return;
+    if (!problem.empty())
+    {
+        // Just recorded, and still not a replay of this evaluation: recording once more would not help.
+        if (recorded) Report(problem, true);
+        else if (RecordEvaluationReplay()) episodeToWatch_ = index;
+        return;
+    }
     ReplayRequest request;
     request.replays = {{report.replace_extension(".ppkr"), "episode " + std::to_string(index + 1)}};
     request.episode = index;
     OpenReplayViewer(request);
 }
 
-void ProjectWindow::RecordEvaluationReplay()
+bool ProjectWindow::RecordEvaluationReplay()
 {
     auto const* saved = evaluation_->SavedResult();
-    if (!saved) return;
+    if (!saved) return false;
     if (Unsaved())
     {
         Report("Save your changes, then evaluate again before recording.", true);
-        return;
+        return false;
     }
     try
     {
         auto const suite = saved->report.suite;
         auto const arguments = editor::EvaluationRecordingArguments(project_, suite, evaluation_->SavedDigest());
         recordingReplay_ = Start(schema::ProjectCommand::Evaluate, suite, arguments);
+        if (recordingReplay_) Report("Recording the replay: it opens when it is ready.", false);
     }
     catch (std::exception const& error) { Report(error.what(), true); }
+    return recordingReplay_;
 }
 
 void ProjectWindow::DrawEvaluation()
@@ -3372,7 +3383,7 @@ void ProjectWindow::DrawEvaluation()
         if (evaluation_)
         {
             if (auto const episode = evaluation_->TakeWatchRequest()) WatchEpisode(*episode);
-            if (evaluation_->TakeRecordingRequest()) RecordEvaluationReplay();
+            else if (episodeToWatch_ && !running_) WatchEpisode(*episodeToWatch_);
         }
         return;
     }

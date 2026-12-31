@@ -3968,15 +3968,9 @@ void NetworkStillToDraw(std::filesystem::path const& into)
 #endif
 
 #if defined(PPOKIT_PONG_PROJECT) && !defined(_WIN32)
-/**
- * @brief The game window closed during Play (Esc, its close button) ends Play, which says so;
- *        a training goes on without its window.
- * @details The Pong example has a world and a visualiser. A shell script stands for
- *          ppokit-viewer: it lives a second, then exits as a closed window does.
- */
-void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
+/** @brief A copy of Pong with the libraries of the build, trained for one update. */
+void CopyPong(std::filesystem::path const& folder)
 {
-    using Command = schema::ProjectCommand;
     std::filesystem::create_directories(folder);
     std::filesystem::copy(PPOKIT_PONG_PROJECT, folder, std::filesystem::copy_options::recursive);
     auto network = ReadOrderedJson(folder / "network.json");
@@ -3987,6 +3981,84 @@ void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
     project.networkLibrary = PPOKIT_GRAPH_NETWORK;
     project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "1"}};
     schema::SaveProject(project);
+}
+
+/** @brief Watch beside an episode opens it: without a replay of this agent, one click records it first. */
+void WatchRecordsTheReplay(std::filesystem::path const& folder)
+{
+    using Command = schema::ProjectCommand;
+    using Section = studio::ProjectWindow::Section;
+    CopyPong(folder);
+    std::filesystem::path const log = folder / "viewer-starts.txt";
+    std::filesystem::path const fakeViewer = folder / "ppokit-viewer";
+    std::ofstream(fakeViewer) << "#!/bin/sh\necho \"$@\" >> '" << log.string() << "'\nexec sleep 60\n";
+    std::filesystem::permissions(fakeViewer, std::filesystem::perms::owner_all, std::filesystem::perm_options::add);
+    auto const opened = [&log] {
+        std::vector<std::string> replays;
+        std::ifstream stream(log);
+        for (std::string line; std::getline(stream, line);)
+            if (line.find(".ppkr") != std::string::npos) replays.push_back(line);
+        return replays;
+    };
+    studio::ProjectWindow window(folder, {RunnerProgram(), fakeViewer});
+    Check(window.Launch(Command::Train), "Pong trains: " + window.Status());
+    WaitForProgram(window);
+    PollUntil(window, [&] { return !window.ViewerRunning(); }, std::chrono::seconds(5));
+    Check(window.Launch(Command::Evaluate, "pong_validation"), "and is evaluated: " + window.Status());
+    WaitForProgram(window);
+    window.Show(Section::Evaluation);
+    Frame(window);
+    Frame(window);
+    window.Evaluation()->SelectSuite("pong_validation");
+    Frame(window);
+    auto const watch = [&] { Click(window, window.Evaluation()->LastHotspots().firstWatch); };
+    auto const settled = [&](std::size_t replays) {
+        return PollUntil(window, [&] { return !window.Running() && !window.ReplayViewerPending() && opened().size() == replays; },
+            std::chrono::seconds(60));
+    };
+
+    watch();
+    Check(window.Running() && LastCommand(window).find(" --replay") != std::string::npos,
+        "Watch records the replay that is missing: " + LastCommand(window) + " / " + window.Status());
+    Check(settled(1) && opened().back().find("evaluation_pong_validation.ppkr") != std::string::npos
+            && window.Status().rfind("Replay of episode ", 0) == 0,
+        "then opens the episode, without another click: " + window.Status());
+    watch();
+    Check(!window.Running() && settled(2), "once recorded, Watch opens it at once: " + window.Status());
+
+    // Left while it records: no window opens over another page.
+    std::filesystem::remove(folder / "checkpoints" / "evaluation_pong_validation.ppkr");
+    watch();
+    Check(window.Running(), "the replay that was removed is recorded again: " + window.Status());
+    window.Show(Section::Overview);
+    WaitForProgram(window);
+    window.Show(Section::Evaluation);
+    PollUntil(window, [] { return false; }, std::chrono::milliseconds(300));
+    Check(opened().size() == 2 && window.Status() == "Replay ready. Choose Watch next to an episode.",
+        "the page was left: the replay waits for a click: " + window.Status());
+
+    // With changes to save the evaluation shown is not the one that would be recorded.
+    std::filesystem::remove(folder / "checkpoints" / "evaluation_pong_validation.ppkr");
+    window.Evaluation()->Document().Suite(0).episodesPerSeed += 1;
+    Frame(window);
+    watch();
+    Check(!window.Running() && window.Status() == "Save your changes, then evaluate again before recording.",
+        "unsaved changes come first: " + window.Status());
+    window.Evaluation()->Revert();
+    window.ReadyToClose();
+    PollUntil(window, [&] { return !window.ViewerRunning(); }, std::chrono::seconds(5));
+}
+
+/**
+ * @brief The game window closed during Play (Esc, its close button) ends Play, which says so;
+ *        a training goes on without its window.
+ * @details The Pong example has a world and a visualiser. A shell script stands for
+ *          ppokit-viewer: it lives a second, then exits as a closed window does.
+ */
+void ClosingTheGameEndsPlay(std::filesystem::path const& folder)
+{
+    using Command = schema::ProjectCommand;
+    CopyPong(folder);
     std::filesystem::path const fakeViewer = folder / "ppokit-viewer";
     auto const viewerExits = [&](int code) {
         std::ofstream(fakeViewer) << "#!/bin/sh\nsleep 1\nexit " << code << "\n";
@@ -4959,6 +5031,7 @@ int Run()
 #endif
 #if defined(PPOKIT_PONG_PROJECT) && !defined(_WIN32)
     ClosingTheGameEndsPlay(root / "game_closed");
+    WatchRecordsTheReplay(root / "watch_records");
 #endif
     FindGoodSettings(root / "tune", programs);
     SectionIssues(root / "section_issues");
