@@ -140,6 +140,11 @@ def threads_change_nothing(root):
     return expected
 
 
+def opponents_kept(others):
+    """How many frozen policies of self-play the other computers hold."""
+    return [len(list((others.folder / name / "projects").glob("*/work/opponents/*"))) for name in others.names]
+
+
 def computers_change_nothing(root, count):
     """Every case with `count` computers beside this one, against one thread of this one."""
     with LoopbackComputers("collection", RUN, WORKER, root / f"computers{count}", count, PPOKIT_COMPUTERS_EVEN_SHARES="1") as others:
@@ -154,6 +159,10 @@ def computers_change_nothing(root, count):
             status = json.loads((project / "checkpoints" / "computers.json").read_text())
             check(status["update"] == case.updates and len(status["computers"]) == count + 1, f"the status tells it: {status}")
             check(sum(computer["environments"] for computer in status["computers"]) == case.ppo["environments"], f"shared: {status}")
+            if case.name == "duel":
+                kept = opponents_kept(others)
+                case.train(case.project(root, f"again{count}"), case.updates, "--threads", "1", "--computers", env=others.environment)
+                check(min(kept) > 0 and opponents_kept(others) == kept, f"the policies of a former training go: {kept}, then {opponents_kept(others)}")
             # The saved training goes on alone, as the other one does.
             for folder in (reference, project):
                 case.train(folder, 2, "--threads", "1", "--resume")
