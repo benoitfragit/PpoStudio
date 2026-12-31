@@ -491,6 +491,40 @@ void CompletedCurriculumSaysNothingIsLeft(fs::path const& root)
 }
 
 /**
+ * @brief A run of one curriculum stage saves the update that passes the stage, whatever passes it and
+ *        however far the next checkpoint is: the next run trains the next stage from there.
+ */
+void OneStageRunSavesTheStagePassed(fs::path const& root)
+{
+    // `reached` is a flag of task.json; with a threshold of 0 the first two episodes pass the stage.
+    Json const byEpisodes{{"name", "first"}, {"payload", Json::object()},
+        {"promotion", {{"source", "episode"}, {"metric", "reached"}, {"window", 2}, {"threshold", 0.0}}}};
+    std::map<std::string, Json> const promotions{{"episodes", byEpisodes}, {"updates", UpdateStage("first", 3)}};
+    for (auto const& [name, first] : promotions)
+    {
+        fs::path const project = MakeProject(root / ("one-stage-by-" + name), 100.0);
+        WriteCurriculum(project, Json::array({first, UpdateStage("second", 100)}));
+        std::string const at = " --project \"" + project.string() + "\"";
+        fs::path const latest = project / "checkpoints" / "latest.ppokit";
+
+        Outcome const passed = Run("train --updates 50 --save-every 1000 --fresh --one-curriculum-stage" + at);
+        std::uint64_t const update = JournaledUpdates(project);
+        Check(passed.code == 0 && update != 0 && update < 50
+                && Contains(passed.output, "The selected curriculum stage passed at update " + std::to_string(update)),
+            "a run of one stage ends at the update that passes it, by " + name + ": " + passed.output);
+        bool const saved = fs::exists(latest);
+        Check(saved && ppokit::artifacts::ReadArtifactHeader(latest).updates == update
+                && PublishedCurriculum(project).at("stage") == "second",
+            "the update that passes the stage is saved with the next stage, by " + name + ": " + passed.output);
+        if (!saved) continue;
+        Outcome const next = Run("train --resume --updates 1" + at);
+        Check(next.code == 0 && Contains(next.output, "Curriculum stage 2/2 'second'")
+                && ppokit::artifacts::ReadArtifactHeader(latest).updates == update + 1,
+            "the next run trains the next stage, by " + name + ": " + next.output);
+    }
+}
+
+/**
  * @brief A curriculum stage that changes the team between two rollouts, as the BlueDefense
  *        stages do: the environment starts a new episode and the team learner is told, whether
  *        the stage changes at an update (budget) or after an evaluation campaign (promotion).

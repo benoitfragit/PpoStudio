@@ -182,6 +182,7 @@ void CurriculumProgressSurvivesAPause(fs::path const& root);
 void NoCurriculumOptionKeepsTheProgress(fs::path const& root);
 void ChangedCurriculumRestartsAtTheStageReached(fs::path const& root);
 void CompletedCurriculumSaysNothingIsLeft(fs::path const& root);
+void OneStageRunSavesTheStagePassed(fs::path const& root);
 void TeamCurriculumChangesTheTeam(fs::path const& root);
 void PlayAndEvalAtAStage(fs::path const& root);
 void CompletionDuringARehearsal(fs::path const& root);

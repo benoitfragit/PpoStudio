@@ -2599,6 +2599,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         bool stageOutOfTime = stageLimit > 0.0 && stageElapsed >= stageLimit;
         bool outOfTime = globalOutOfTime || stageOutOfTime;
         bool const last = updates == target || outOfTime || curriculumEnded;
+        // A run of one stage ends with the update that passed it, whether a checkpoint was due or not.
+        bool const stageDone = options.oneCurriculumStage && curriculum && curriculum->Stage() != initialCurriculumStage;
         // Published with the generation: a stop, now or during them, leaves them to the next run.
         std::vector<std::string> const due = DueCampaigns(setup.suites, updates, last);
         bool const campaigns = !stop && !due.empty();
@@ -2607,13 +2609,13 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         // Read at every update, saved or not: the generation a later failed update publishes.
         boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
             pausedCurriculum ? &*pausedCurriculum : nullptr);
-        if (snapshotDue || updates % saveEvery == 0 || last || stop || campaigns)
+        if (snapshotDue || updates % saveEvery == 0 || last || stageDone || stop || campaigns)
         {
             if (stop) stopGate.Saving();
             PublishBoundary(*trainee, project, boundary, due);
             if (competition) competition->Prune();
             published = updates;
-            if (merged && !last && !stop) merged->Saved();
+            if (merged && !last && !stageDone && !stop) merged->Saved();
         }
         else if (curriculum && (curriculum->Stage() != statusStage || curriculum->Completed() != statusCompleted))
         {

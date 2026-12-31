@@ -195,6 +195,7 @@ int main()
         NoCurriculumOptionKeepsTheProgress(root);
         ChangedCurriculumRestartsAtTheStageReached(root);
         CompletedCurriculumSaysNothingIsLeft(root);
+        OneStageRunSavesTheStagePassed(root);
         BestOfTheProjectForASuiteWithoutOne(root);
         RefusedFreshRunKeepsTheFormerRun(root);
         CampaignEndsTraining(root);
