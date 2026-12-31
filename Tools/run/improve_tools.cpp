@@ -64,7 +64,10 @@ bool GivesPpoOthers(std::string const& training, std::string const& former)
 {
     // Not Json, for which the order of the keys counts.
     auto const current = nlohmann::json::parse(training);
-    return current.contains("ppo") && current.at("ppo") != nlohmann::json::parse(former).value("ppo", nlohmann::json::object());
+    auto const left = nlohmann::json::parse(former);
+    for (char const* const section : {"ppo", "optimizer"})
+        if (current.contains(section) && current.at(section) != left.value(section, nlohmann::json::object())) return true;
+    return false;
 }
 
 /**

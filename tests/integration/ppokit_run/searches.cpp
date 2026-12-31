@@ -109,6 +109,12 @@ void ImprovesACopy(fs::path const& root)
     Check(together.code == 0 && ReadJson(project / "training.json").value("random", "") == "per_environment"
             && Contains(together.output, "Its settings are those of training.ppo.json.\n") && !Contains(together.output, "instead"),
         "the generators of PPO come back with its settings: " + together.output);
+    changed["optimizer"] = {{"adam", "rltools"}};
+    WriteJson(project / "training.json", changed);
+    Outcome const optimizer = Run("improve" + at);
+    Check(optimizer.code == 0 && ReadJson(project / "training.json").value("optimizer", Json()) == changed.at("optimizer")
+            && Contains(optimizer.output, "Its settings are those of training.json.\n"),
+        "an optimizer changed since is not lost: " + optimizer.output);
     WriteText(project / "training.json", before);
     WriteText(project / "training.ppo.json", "{ damaged");
     Outcome const damaged = Run("improve" + at);
