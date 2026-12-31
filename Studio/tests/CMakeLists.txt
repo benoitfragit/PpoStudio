@@ -10,6 +10,11 @@ add_executable(PPOKitTuneDocumentTests editor/documents/tune_document_tests.cpp)
 target_link_libraries(PPOKitTuneDocumentTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitTuneDocumentTests COMMAND PPOKitTuneDocumentTests)
 
+# The unsaved changes of the evaluation suites.
+add_executable(PPOKitEvaluationChangesTests editor/documents/evaluation_changes_tests.cpp)
+target_link_libraries(PPOKitEvaluationChangesTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitEvaluationChangesTests COMMAND PPOKitEvaluationChangesTests)
+
 # What each reward adds up to over one episode, on the Task page.
 add_executable(PPOKitRewardEstimateTests editor/analysis/reward_estimate_tests.cpp)
 target_link_libraries(PPOKitRewardEstimateTests PRIVATE PPOKit::Editor)

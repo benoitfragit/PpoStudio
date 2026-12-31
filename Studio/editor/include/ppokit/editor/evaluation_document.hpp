@@ -137,6 +137,8 @@ private:
     std::vector<std::filesystem::path> FilesToSave() const;
     /** @brief The suites as their file texts, by name, for Dirty. */
     std::vector<std::string> Snapshot() const;
+    /** @brief What the files hold now is what the page shows: nothing is unsaved. */
+    void TakeAsSaved();
     std::string FreeName(std::string const& stem) const;
     /**
      * @brief What a new suite asks for: "success.rate", else the one flag that the other suites
@@ -153,6 +155,9 @@ private:
     /** @brief File names of the suites as last loaded or saved. */
     std::vector<std::filesystem::path> files_;
     std::vector<std::string> saved_;
+    /** @brief The last answer of Dirty, and the suites it was given for. */
+    mutable bool dirty_ = false;
+    mutable std::vector<EditableSuite> compared_;
     /** @brief The suite files as last loaded or saved. */
     FileTexts onDisk_;
 };

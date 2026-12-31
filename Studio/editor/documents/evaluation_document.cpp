@@ -9,6 +9,7 @@
 #include "ppokit/artifacts/atomic_file.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 #include <map>
 #include <set>
@@ -76,6 +77,33 @@ eval::EvaluationSuite ToSuite(EditableSuite const& editable)
         suite.best.push_back({rank.metric, rank.higher});
     }
     return suite;
+}
+
+/** @brief Whether two lists of conditions are written the same; each field is named, so that a new one cannot be forgotten. */
+bool SameGates(std::vector<EditableGate> const& first, std::vector<EditableGate> const& second)
+{
+    return std::equal(first.begin(), first.end(), second.begin(), second.end(), [](EditableGate const& left, EditableGate const& right) {
+        auto const& [metric, atLeast, threshold] = left;
+        // The bits of the number: -0 is not written as 0.
+        return metric == right.metric && atLeast == right.atLeast && std::memcmp(&threshold, &right.threshold, sizeof(double)) == 0;
+    });
+}
+
+/** @brief Whether two suites are written the same; as SameGates, a new field does not compile until it is compared. */
+bool SameSuite(EditableSuite const& first, EditableSuite const& second)
+{
+    auto const& [name, firstSeed, seedCount, seedList, episodesPerSeed, campaignEnvironment, duringTraining, everyUpdates,
+        gates, goal, ranking, onDisk] = first;
+    static_cast<void>(onDisk); // Where it was read from: nothing that is written.
+    return name == second.name && firstSeed == second.firstSeed && seedCount == second.seedCount && seedList == second.seedList
+        && episodesPerSeed == second.episodesPerSeed && campaignEnvironment == second.campaignEnvironment
+        && duringTraining == second.duringTraining && everyUpdates == second.everyUpdates && SameGates(gates, second.gates)
+        && SameGates(goal, second.goal)
+        && std::equal(ranking.begin(), ranking.end(), second.ranking.begin(), second.ranking.end(),
+            [](EditableRank const& left, EditableRank const& right) {
+                auto const& [metric, higher] = left;
+                return metric == right.metric && higher == right.higher;
+            });
 }
 
 /** @brief A suite name (an identifier) without the case of its letters: what its file is known by on some disks. */
@@ -196,7 +224,7 @@ void EvaluationDocument::Load()
     suites_ = std::move(suites);
     files_ = std::move(files);
     onDisk_ = std::move(texts);
-    saved_ = Snapshot();
+    TakeAsSaved();
 }
 
 std::vector<std::string> EvaluationDocument::Snapshot() const
@@ -312,7 +340,20 @@ std::string EvaluationDocument::Problem(std::size_t index) const
 
 bool EvaluationDocument::Dirty() const
 {
-    return Snapshot() != saved_;
+    // The pages ask at every frame: the texts are written again only once a suite has changed.
+    if (!std::equal(suites_.begin(), suites_.end(), compared_.begin(), compared_.end(), SameSuite))
+    {
+        dirty_ = Snapshot() != saved_;
+        compared_ = suites_;
+    }
+    return dirty_;
+}
+
+void EvaluationDocument::TakeAsSaved()
+{
+    saved_ = Snapshot();
+    compared_ = suites_;
+    dirty_ = false;
 }
 
 std::vector<std::filesystem::path> EvaluationDocument::FilesToSave() const
@@ -433,7 +474,7 @@ bool EvaluationDocument::Save(std::string& error)
     files_.insert(files_.end(), kept.begin(), kept.end());
     onDisk_ = JsonTextsOf(folder_);
     if (!kept.empty()) return false;
-    saved_ = Snapshot();
+    TakeAsSaved();
     error.clear();
     return true;
 }
