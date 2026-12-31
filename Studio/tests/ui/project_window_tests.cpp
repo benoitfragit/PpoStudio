@@ -3276,6 +3276,21 @@ void SwitchingRewardRows(studio::ProjectWindow& window)
     auto const first = weight("Progress");
     auto const next = weight("Time");
     if (first.x < 0.F || next.x < 0.F) return;
+    // Ctrl+S takes the weight being typed, as it does on the other pages.
+    Click(window, next);
+    io.AddInputCharactersUTF8("0.375");
+    Frame(window);
+    Frame(window);
+    for (bool const down : {true, false})
+    {
+        io.AddKeyEvent(ImGuiMod_Ctrl, down);
+        io.AddKeyEvent(ImGuiKey_S, down);
+        Frame(window);
+    }
+    Frame(window);
+    Check(ReadOrderedJson(window.Project().Task())["rewards"]["Time"]["weight"] == 0.375 && !io.WantTextInput,
+        "Ctrl+S saves the weight being typed: " + ReadOrderedJson(window.Project().Task())["rewards"]["Time"].dump());
+    Check(window.ChangeRewardWeight("Time", 1.0), "and it is put back: " + window.Status());
     Click(window, first);
     io.AddInputCharactersUTF8("0.8125");
     std::string text;

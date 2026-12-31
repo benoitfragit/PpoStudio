@@ -2156,7 +2156,7 @@ OverviewModel ProjectWindow::Overview() const
             model.meanReturn = editor::ReturnSeries(*log);
         }
     }
-    model.latest = LatestFigure(latest, trainStartMode_, curriculumCompleted_);
+    model.latest = LatestFigure(latest, trainStartMode_, curriculumCompleted_, running_ == schema::ProjectCommand::Train);
     model.evaluation = EvaluationFigure(model.journal ? *log : none);
     // A curriculum that is switched off is not part of where the project stands.
     if (!project_.externalCurriculum.empty() && project_.curriculumEnabled)
