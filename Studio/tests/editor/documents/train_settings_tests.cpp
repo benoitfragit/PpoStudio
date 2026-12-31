@@ -71,6 +71,20 @@ std::string ErrorOf(std::string const& text)
     return {};
 }
 
+/** @brief What Load says of a file it cannot read, or empty when it opens a document. */
+std::string RefusalOf(std::filesystem::path const& file)
+{
+    try
+    {
+        (void)TrainSettingsDocument::Load(file);
+    }
+    catch (std::exception const& error)
+    {
+        return error.what();
+    }
+    return {};
+}
+
 bool Contains(std::string const& text, std::string const& part)
 {
     return text.find(part) != std::string::npos;
@@ -189,6 +203,19 @@ void EditsAndKeepsTheRestOfTheFile()
     std::string const saved((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
     Check(Contains(saved, "\"rollout_steps\": 4096") && !Contains(saved, "4096.0"), "whole numbers are written as such");
     stream.close();
+    // A file that is there and cannot be read is no missing file: Save would write the default values over it.
+    std::filesystem::path const folder = path.parent_path() / "ppokit_train_settings_folder.json";
+    std::filesystem::create_directories(folder);
+    std::string refusal = RefusalOf(folder);
+    std::filesystem::remove(folder, ignored);
+    Check(refusal == "cannot read " + folder.u8string(), "a folder in the place of the file is refused by its name: " + refusal);
+    std::filesystem::permissions(path, std::filesystem::perms::owner_write);
+    if (!std::ifstream(path)) // an administrator, or Windows, reads it all the same
+    {
+        refusal = RefusalOf(path);
+        Check(refusal == "cannot read " + path.u8string(), "a file that cannot be opened is refused by its name: " + refusal);
+    }
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
     created.Set(PpoParameter::InitialLogStd, 1.0);
     created.Set(PpoParameter::MaximumLogStd, 0.0);
     bool refused = false;

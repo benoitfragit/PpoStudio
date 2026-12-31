@@ -7,6 +7,7 @@
 #include "ppokit/editor/train_settings_document.hpp"
 
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/artifacts/text_file.hpp"
 #include "ppokit/demonstrations/demonstrations.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
@@ -14,7 +15,6 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
-#include <iterator>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -58,12 +58,6 @@ std::string NameOf(PpoParameter parameter)
     return core::SpecOf(parameter).name;
 }
 
-std::string ReadText(std::filesystem::path const& file)
-{
-    std::ifstream stream(file, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-}
-
 std::runtime_error UnreadableFormer(std::filesystem::path const& file, std::string const& algorithm)
 {
     return std::runtime_error(file.string() + ": the settings of " + algorithm
@@ -73,7 +67,7 @@ std::runtime_error UnreadableFormer(std::filesystem::path const& file, std::stri
 /** @brief Whether the settings of PPO kept in `file` give each environment its generator. @throws std::runtime_error naming a file that cannot be read. */
 bool ReadFormerRandom(std::filesystem::path const& file)
 {
-    Json const root = Json::parse(ReadText(file), nullptr, false);
+    Json const root = Json::parse(std::ifstream(file, std::ios::binary), nullptr, false);
     bool readable = root.is_object();
     if (readable && root.contains("algorithm")) readable = root.at("algorithm") == "ppo" || root.at("algorithm") == "mappo";
     bool const own = readable && root.contains("random");
@@ -123,7 +117,7 @@ TrainSettingsDocument TrainSettingsDocument::Load(std::filesystem::path const& p
     {
         return Open({}, path.filename().string());
     }
-    TrainSettingsDocument document = Open(ReadText(path), path.filename().string());
+    TrainSettingsDocument document = Open(artifacts::ReadTextFile(path), path.filename().string());
     document.RecallOthers(path);
     return document;
 }
@@ -136,7 +130,7 @@ std::filesystem::path FormerSettingsFile(std::filesystem::path const& training, 
 TrainSettingsDocument::OwnSettings TrainSettingsDocument::ReadFormer(std::filesystem::path const& file, AlgorithmEntry const& entry)
 {
     TrainSettingsDocument former;
-    former.others_ = Json::parse(ReadText(file), nullptr, false);
+    former.others_ = Json::parse(std::ifstream(file, std::ios::binary), nullptr, false);
     Json const& root = former.others_;
     bool readable = root.is_object() && root.contains("algorithm") && root.at("algorithm") == entry.name;
     // Settings that do not work together are read: they were left so, and are corrected once their algorithm is chosen.
