@@ -1635,6 +1635,57 @@ void KeepsTheSelection(HeadlessImGui& imgui, schema::TaskSchema const& task)
         "Delete removes the wire that was selected, not the one that came back");
 }
 
+/** @brief A press at a point of the canvas, the pointer moved by `way`, then released. */
+void Drag(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 from, ImVec2 way)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(from.x, from.y);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    imgui.Frame(view);
+    for (int step = 1; step <= 4; ++step)
+    {
+        float const share = static_cast<float>(step) / 4.F;
+        io.AddMousePosEvent(from.x + way.x * share, from.y + way.y * share);
+        imgui.Frame(view);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    imgui.Frame(view);
+    imgui.Frame(view);
+}
+
+/** @brief A block just dropped from the panel is selected: Delete removes it, without a click on the canvas first. */
+void DeletesABlockJustDropped(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    Settle(imgui, view);
+    ImVec2 const source = view.OfferCenter("MLP");
+    ImVec2 const target(view.CanvasOrigin().x + 200.F, view.CanvasOrigin().y + 420.F);
+    Drag(imgui, view, source, ImVec2(target.x - source.x, target.y - source.y));
+    Check(NodeCount(view) == 4, "the block is dropped on the canvas");
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 3 && WireCount(view) == 2, "Delete removes the block just dropped");
+
+    // While a field has the cursor, Delete is for its text.
+    view.OpenSettings("dense_1");
+    view.SelectNode("dense_1");
+    Settle(imgui, view);
+    Check(EnterNumberField(imgui, view, "dense_1", "Width"), "the cursor is in a field");
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 3, "Delete in a field removes no block");
+    imgui.Press(view, ImGuiKey_Escape);
+
+    // The menu of a block says "Remove  Del": the key removes that block, not another one that is selected.
+    view.ClosePanel();
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    Click(imgui, view, view.NodeCenter("dense_2"), ImGuiMouseButton_Right);
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2 && Wired(view, "input_1", "dense_1"), "Del in the menu of a block removes this block");
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1697,6 +1748,7 @@ int main()
         KeepsTheInputsInOrder(imgui, blue);
         SavesFromAField(imgui, blue);
         KeepsTheSelection(imgui, blue);
+        DeletesABlockJustDropped(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

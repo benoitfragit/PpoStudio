@@ -954,10 +954,11 @@ void GraphEditorView::HandleNodeClicks()
         OpenSettings(menuNode_);
     }
     ImGui::BeginDisabled(ReadOnly());
-    if (ImGui::MenuItem("Remove", "Del"))
+    if (ImGui::MenuItem("Remove", "Del") || (!ReadOnly() && ImGui::IsKeyPressed(ImGuiKey_Delete, false)))
     {
         SelectNode(menuNode_);
         RemoveSelection();
+        ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
     ImGui::EndPopup();
@@ -1359,8 +1360,11 @@ void GraphEditorView::HandleWiring()
 
 void GraphEditorView::HandleDeletion()
 {
+    // Wherever the last click was: a block dropped from the panel is selected and the panel still has the focus.
+    // A menu or a question open over the page keeps the key.
     bool const typing = ImGui::GetIO().WantTextInput;
-    if (typing || !ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || !ImGui::IsKeyPressed(ImGuiKey_Delete))
+    bool const focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
+    if (typing || !focused || !ImGui::IsKeyPressed(ImGuiKey_Delete))
     {
         return;
     }
