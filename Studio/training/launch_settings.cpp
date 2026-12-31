@@ -11,6 +11,7 @@
 #include "view_layout.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h> // The frames a panel stays hidden while it is measured: the public header does not give them.
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
@@ -235,20 +236,32 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     if (ImGui::Button("Launch settings...")) ImGui::OpenPopup("Launch settings");
     ItemTooltip("Choose how the next Train, Evaluate or Play starts.");
 
-    // Limit the panel to the viewport; ImGui scrolls it when the screen is small.
+    // Limit the panel to the viewport; its choices scroll when the screen is small.
     ImVec2 const available = ImGui::GetMainViewport()->WorkSize;
     float const maxHeight = runnerOptions && competition_.Visible()
         ? available.y - 2.F * ImGui::GetFrameHeight() : available.y * 0.8F;
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
         ImVec2(std::max(1.F, available.x * 0.9F), std::max(1.F, maxHeight)));
     if (!ImGui::BeginPopup("Launch settings")) return;
+    // One frame measures the choices, the next one the panel around them: it is then shown at its size and place.
+    if (ImGui::IsWindowAppearing()) ImGui::GetCurrentWindow()->HiddenFramesCannotSkipItems = 2;
     KeepInViewport();
     // Escape in the window that adds a computer closes that window, not this panel with it.
     bool const focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
     TitleText("Launch settings");
     HelpMark("For the launches of this window. Only explicit Save buttons write files.");
-    if (runnerOptions) DrawRunnerOptions(project, references, programs, computers);
-    if (!runnerOptions || advancedShown_) DrawStopTimeout();
+    // Done stays in view under the choices.
+    ImGuiStyle const& style = ImGui::GetStyle();
+    float const below = 2.F * style.ItemSpacing.y + ImGui::GetFrameHeight() + style.WindowPadding.y;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.F, 0.F),
+        ImVec2(available.x, std::max(ImGui::GetFrameHeight(), maxHeight - ImGui::GetCursorPosY() - below)));
+    if (ImGui::BeginChild("choices", ImVec2(0.F, 0.F),
+            ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened))
+    {
+        if (runnerOptions) DrawRunnerOptions(project, references, programs, computers);
+        if (!runnerOptions || advancedShown_) DrawStopTimeout();
+    }
+    ImGui::EndChild();
     ImGui::Spacing();
     if (ImGui::Button("Done") || (focused && !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
         ImGui::CloseCurrentPopup();

@@ -346,7 +346,12 @@ void DefaultPolicyIsReadWhole(std::filesystem::path const& folder)
     Check(popup != nullptr, "launch settings open");
     if (popup == nullptr) return;
     ImGuiIO& io = ImGui::GetIO();
-    ImGuiID const field = ImHashStr("##policy", 0, ImHashStr("Play with", 0, popup->ID));
+    ImGuiWindow const* choices = nullptr;
+    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && window->ParentWindow == popup) choices = window;
+    Check(choices != nullptr, "the choices are in the panel");
+    if (choices == nullptr) return;
+    ImGuiID const field = ImHashStr("##policy", 0, ImHashStr("Play with", 0, choices->ID));
     auto const over = [&](float x, float y) {
         io.AddMousePosEvent(x, y);
         Frame(host);
@@ -5000,6 +5005,51 @@ void EscapeCancelsAndEnterAnswers(std::filesystem::path const& into)
     Check(app.QuitConfirmed() && ReadText(folder / "network.json").find("mlp_") != std::string::npos, "Enter saves and leaves, as Save does");
 }
 
+/** @brief On a small screen the choices of the launch panel scroll: Done stays in view, and the panel opens at its place. */
+void LaunchPanelKeepsItsButton(std::filesystem::path const& folder)
+{
+    LaunchSettingsHost host;
+    host.project.root = folder;
+    host.left = 480.F;
+    host.settings.SetAdvancedShown(true);
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const previousSize = std::exchange(io.DisplaySize, ImVec2(640.F, 300.F));
+    Frame(host);
+    io.AddMousePosEvent(host.buttonCenter.x, host.buttonCenter.y);
+    Frame(host);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    Frame(host);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    // The first frame in which it is seen.
+    ImGuiWindow const* popup = nullptr;
+    for (int frame = 0; frame < 5 && popup == nullptr; ++frame)
+    {
+        Frame(host);
+        popup = LaunchSettingsHost::Popup();
+    }
+    Check(popup != nullptr, "the launch settings open");
+    if (popup == nullptr) return;
+    ImRect const first = popup->Rect();
+    for (int frame = 0; frame < 3; ++frame) Frame(host);
+    ImRect const settled = popup->Rect();
+    Check(first.Min.x == settled.Min.x && first.Min.y == settled.Min.y && first.Max.x == settled.Max.x && first.Max.y == settled.Max.y,
+        "the panel is shown at its place at once: " + std::to_string(first.GetWidth()) + " x " + std::to_string(first.GetHeight())
+            + " then " + std::to_string(settled.GetWidth()) + " x " + std::to_string(settled.GetHeight()));
+    ImVec2 const done = FindItem(host, "Done");
+    Check(done.x > 0.F, "Done is in view although the choices do not fit");
+    // The last choices are a turn of the wheel away.
+    io.AddMousePosEvent(settled.GetCenter().x, settled.GetCenter().y);
+    Frame(host);
+    io.AddMouseWheelEvent(0.F, -50.F);
+    for (int frame = 0; frame < 3; ++frame) Frame(host);
+    Check(FindItem(host, "Done").y == done.y, "Done does not scroll with them");
+    Check(FindItem(host, "##start").x < 0.F, "the first choice went up");
+    Click(host, done);
+    Frame(host);
+    Check(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "Done closes the panel");
+    io.DisplaySize = previousSize;
+}
+
 /** @brief The first change of a value and its Save move nothing on the Curriculum page: the field under the cursor stays there. */
 void TypingMovesNothing(std::filesystem::path const& folder)
 {
@@ -5176,6 +5226,7 @@ int Run()
     ControlSSavesTheCurriculum(root / "control_s");
     EscapeCancelsAndEnterAnswers(root / "escape_and_enter");
     TypingMovesNothing(root / "typing_moves_nothing");
+    LaunchPanelKeepsItsButton(folder);
     NamesTheUnsavedCurriculum(root / "unsaved_curriculum");
     NoCheckBeforeTheBuild(root / "check_before_build");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
