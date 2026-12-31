@@ -1470,6 +1470,36 @@ void SearchesPlayTheEvaluationsACurriculumWaitsFor(fs::path const& root)
         "tune: a curriculum that the copy leaves out is refused, the key named: " + left.output);
 }
 
+/**
+ * @brief No stage comes after the last one: when it alone waits for an evaluation, the runs of a sweep and of a search train to
+ *        their budget and evaluate at their end. They are the same as those of older versions, which a sweep completes.
+ */
+void SearchesTrainTheLastStageToTheirBudget(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "last-promoted-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 2, {}, false);
+    WriteCurriculum(project, Json::array({{{"name", "near"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 4}}}},
+        {{"name", "far"}, {"payload", Json::object()},
+            {"promotion", {{"source", "evaluation"}, {"suite", "smoke"}, {"threshold", 1.0}}}}}));
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const spec = root / "last-promoted.json";
+    WriteJson(spec, Json{{"schema", "ppokit.sweep/1"}, {"updates", 7}, {"seeds", {1}}, {"suite", "smoke"}, {"rank_by", "mean_return"}});
+    Outcome const swept = Run("sweep --spec \"" + spec.string() + "\"" + at);
+    fs::path const run = root / "last-promoted.sweep" / "base__base__seed1";
+    Json const result = ReadJson(run / "result.json");
+    Check(swept.code == 0 && result.at("updates") == 7 && !result.contains("curriculum_completed")
+            && !result.at("request").contains("evaluates_during_training")
+            && JournaledCampaigns(run / "project") == std::vector<std::string>{"smoke@7"},
+        "sweep: a run whose last stage waits for an evaluation trains to its budget: " + swept.output);
+    Outcome const resumed = Run("sweep --resume --spec \"" + spec.string() + "\"" + at);
+    Check(resumed.code == 0 && ReadJson(run / "result.json") == result, "sweep: --resume keeps such a run: " + resumed.output);
+
+    Outcome const searched = Run("tune --budget-updates 9 --seeds 2 --parallel 4" + at);
+    fs::path const candidate = project / "checkpoints" / "tune" / "runs" / "current__seed1" / "project" / "checkpoints";
+    Check(searched.code == 0 && ReadJson(candidate / "generation.json").at("update") == 9,
+        "tune: and so does a candidate: " + searched.output);
+}
+
 namespace {
 
 /** @brief A curriculum whose only stage never promotes, and whose time limit ends the training after one update. */

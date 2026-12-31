@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -85,7 +86,8 @@ bool EvaluatesDuringTraining(TrialRules const& rules, schema::Project const& pro
     if (rules.RanksSpeed()) return true;
     if (!project.RunsCommonCurriculum()) return false;
     runtime::OrchestrationPlan const plan = runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum);
-    return std::any_of(plan.stages.begin(), plan.stages.end(), [](runtime::OrchestrationStage const& stage) {
+    // Nothing comes after the last stage (a plan has one at least): passing it would only end the run before its budget.
+    return std::any_of(plan.stages.begin(), std::prev(plan.stages.end()), [](runtime::OrchestrationStage const& stage) {
         return stage.autoAdvance && stage.promotion.source == runtime::PromotionSource::Evaluation;
     });
 }

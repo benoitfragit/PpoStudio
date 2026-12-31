@@ -110,7 +110,7 @@ std::filesystem::path SelfPath(char const* argv0);
 
 /**
  * @brief Whether the trainings of a trial play the evaluations of the project: a ranking by speed reads them, and a
- *        curriculum whose stage waits for one would otherwise not train the stages that `train` trains.
+ *        curriculum that waits for one to reach a next stage would otherwise not train the stages that `train` trains.
  * @param project The project of the base snapshot, or a copy of it.
  * @throws std::exception when its curriculum cannot be read.
  */
