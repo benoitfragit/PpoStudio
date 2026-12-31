@@ -11,8 +11,10 @@
 #include "ppokit/distributed/local_computers.hpp"
 #include "worker/session.hpp"
 
+#include <chrono>
 #include <fstream>
 #include <iterator>
+#include <thread>
 
 #if !defined(_WIN32)
 #include <cerrno>
@@ -113,7 +115,11 @@ void ProgramsOfAComputer()
     computers.Lose(1);
     CheckRefused<ComputerLost>([&] { lost->Receive(20s); }, "unplugged", "a computer that is lost");
 #if !defined(_WIN32)
-    Check(::kill(process, 0) != 0 && errno == ESRCH, "its program is dead");
+    // Killed at once, it is reaped a moment later (ChildProcess): under ThreadSanitizer, not always before this line.
+    auto const dead = [process] { return ::kill(process, 0) != 0 && errno == ESRCH; };
+    for (auto const end = std::chrono::steady_clock::now() + 20s; !dead() && std::chrono::steady_clock::now() < end;)
+        std::this_thread::sleep_for(10ms);
+    Check(dead(), "its program is dead");
 #else
     static_cast<void>(process);
 #endif
