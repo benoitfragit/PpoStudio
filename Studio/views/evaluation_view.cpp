@@ -8,6 +8,7 @@
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/editor/program_failure.hpp"
+#include "page_keys.hpp"
 #include "plot_curve.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
@@ -423,7 +424,7 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
 {
     hotspots_ = {};
     bool evaluate = false;
-    bool const save = editingAllowed_ && SaveShortcut();
+    bool const save = editingAllowed_ && SavePressed();
     if (BeginViewColumn("evaluation"))
     {
         evaluate = DrawHeader(canEvaluate, whyNot);

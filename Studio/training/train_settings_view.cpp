@@ -7,6 +7,7 @@
 #include "train_settings_view.hpp"
 
 #include "help_tooltip.hpp"
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -183,7 +184,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         Analyse();
     }
     HandleShortcuts();
-    bool const save = editingAllowed_ && SaveShortcut();
+    bool const save = editingAllowed_ && SavePressed();
     if (BeginViewColumn("training"))
     {
         DrawHeader();

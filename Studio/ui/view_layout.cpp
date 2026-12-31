@@ -575,13 +575,6 @@ bool NumberField(char const* id, double& value, char const* format)
     return value != shown;
 }
 
-bool SaveShortcut()
-{
-    if (!ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) return false;
-    if (ImGui::GetIO().WantTextInput) ImGui::SetWindowFocus(nullptr);
-    return true;
-}
-
 bool FillInSentence::Number(char const* id, double& value, char const* format, float widthInEms)
 {
     float const width = ImGui::GetFontSize() * widthInEms;
