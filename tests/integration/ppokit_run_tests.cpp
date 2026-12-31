@@ -245,6 +245,7 @@ int main()
         FailedUpdateSavesTheLastGoodState(root);
         FailedTeamUpdateSavesTheLastGoodState(root);
         FailedUpdatePublishesTheLastUpdate(root);
+        FailedEpisodesNameTheLastCheckpoint(root);
         FailedTeamUpdatePublishesTheLastUpdate(root);
         HistoryAndTimeline(root);
         TimelineWaitsForTheTraining(root);

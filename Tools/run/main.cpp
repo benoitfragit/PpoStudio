@@ -2590,8 +2590,21 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         // The stage a merged rollout is played at, before an episode of it decides another.
         std::string const playedStage = curriculum ? curriculum->ActiveStageName() : std::string();
         auto const collectionStarted = std::chrono::steady_clock::now();
-        bool const stageDecided = merged && merged->Play(readers, times);
-        if (stepped) PlayWithLearner(*stepped, readers, times);
+        bool stageDecided = false;
+        try
+        {
+            if (merged) stageDecided = merged->Play(readers, times);
+            else PlayWithLearner(*stepped, readers, times);
+        }
+        catch (std::exception const&)
+        {
+            // The learner is in the middle of a rollout: nothing is saved. The reason comes after, on the last line.
+            std::cout << std::flush;
+            std::cerr << "Update " << updates + 1 << " was not finished: "
+                      << (published ? "the last checkpoint is the one of update " + std::to_string(*published)
+                                    : std::string("this run saved no checkpoint")) << ".\n";
+            throw;
+        }
         auto const updateStarted = std::chrono::steady_clock::now();
         PpokitUpdateStatistics statistics{};
         try

@@ -1052,6 +1052,43 @@ void FailedUpdatePublishesTheLastUpdate(fs::path const& root)
     CheckFailureMatchesTwin(projects[0], projects[1], "PPO");
 }
 
+/**
+ * @brief A game that fails while the episodes of an update are played ends the run between two saves: the message
+ *        names the checkpoint that is left, and its last line stays the reason, the one the Studio reads.
+ */
+void FailedEpisodesNameTheLastCheckpoint(fs::path const& root)
+{
+    for (bool const perEnvironment : {false, true})
+    {
+        std::string const what = perEnvironment ? "a generator per environment: " : "one generator: ";
+        fs::path const project = MakeProject(root / (perEnvironment ? "failed-episodes-apart" : "failed-episodes"), 100.0);
+        Json training = ReadJson(project / "training.json");
+        if (perEnvironment) training["random"] = "per_environment";
+        WriteJson(project / "training.json", training);
+        std::size_t const rolloutSteps = training.at("ppo").at("rollout_steps").get<std::size_t>();
+        fs::path const latest = project / "checkpoints" / "latest.ppokit";
+        auto const trainUntilUpdateFails = [&](std::size_t update, std::string const& options) {
+            if (!(std::ofstream(project / "fail-step.fixture") << (update - 1) * rolloutSteps + 1))
+                throw std::runtime_error("cannot write the failing step fixture");
+            Outcome outcome = Run("train --updates 10 " + options + " --project \"" + project.string() + "\"");
+            auto const lines = Lines(outcome.output);
+            Check(outcome.code == 1 && !lines.empty() && Contains(lines.back(), "ppokit-run: environment step: the reach environment fails"),
+                what + "the run ends with the reason of the game: " + outcome.output);
+            return outcome.output;
+        };
+        std::string const unsaved = trainUntilUpdateFails(3, "--save-every 5 --fresh");
+        Check(Contains(unsaved, "Update 3 was not finished: this run saved no checkpoint.") && !fs::exists(latest),
+            what + "a run that saved nothing yet says so: " + unsaved);
+        std::string const saved = trainUntilUpdateFails(4, "--save-every 2 --fresh");
+        Check(Contains(saved, "Update 4 was not finished: the last checkpoint is the one of update 2.")
+                && ppokit::artifacts::ReadArtifactHeader(latest).updates == 2,
+            what + "the update 3 is lost, and the message names the checkpoint: " + saved);
+        std::string const resumed = trainUntilUpdateFails(2, "--save-every 5 --resume");
+        Check(Contains(resumed, "Update 4 was not finished: the last checkpoint is the one of update 2."),
+            what + "so does a run that resumed and saved nothing itself: " + resumed);
+    }
+}
+
 /** @brief The same for a team (MAPPO), whose learner updates at the step that fills its rollout. */
 void FailedTeamUpdatePublishesTheLastUpdate(fs::path const& root)
 {
