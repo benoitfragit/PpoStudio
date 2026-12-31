@@ -393,6 +393,64 @@ void SweepWeightsAndTaskMetrics(fs::path const& root, fs::path const& project)
 }
 
 /**
+ * @brief The mean return changes its unit with the reward weights: it ranks no set of weights
+ *        against another, neither first nor to settle a tie; settings are compared as before.
+ */
+void SweepsOfWeightsIgnoreTheMeanReturn(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "units-source", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 2, {}, false);
+    fs::path const spec = root / "units.json";
+    fs::path const output = root / "units.sweep";
+    std::string const sweep = "sweep --resume --project \"" + project.string() + "\" --spec \"" + spec.string() + "\"";
+    Json const weights = Json::array({{{"name", "one"}}, {{"name", "three"}, {"rewards", {{"Progress", 3.0}}}}});
+    Json const document{{"schema", "ppokit.sweep/1"}, {"updates", 4}, {"seeds", {1}}, {"suite", "smoke"}, {"weights", weights}};
+    auto const refuses = [&](Json const& rankBy, std::string const& what) {
+        Json asked = document;
+        if (rankBy.is_string()) asked["rank_by"] = rankBy;
+        WriteJson(spec, asked);
+        Outcome const refused = Run(sweep);
+        Check(refused.code == 1 && Contains(refused.output, "its unit changes with the weights") && Contains(refused.output, "of the task")
+                && !fs::exists(output),
+            "sweep: refused before anything runs, " + what + ": " + refused.output);
+    };
+    refuses("mean_return", "sets of weights ranked by the mean return");
+    Json suite = ReadJson(project / "eval" / "smoke.json");
+    suite.erase("gates");
+    WriteJson(project / "eval" / "smoke.json", suite);
+    refuses(nullptr, "a suite without a goal leaves the mean return only");
+    suite["gates"] = {{"mean_return", ">= 0"}};
+    WriteJson(project / "eval" / "smoke.json", suite);
+    refuses("first_pass_update", "a suite that passes on the mean return");
+
+    // Results written by hand: the same score, and the second one is paid more.
+    auto const first = [&](char const* const varied) {
+        Json asked = document;
+        asked["rank_by"] = "reached.rate";
+        asked.erase("weights");
+        asked[varied] = weights;
+        if (std::string(varied) == "settings") asked[varied][1].erase("rewards");
+        WriteJson(spec, asked);
+        for (std::string const name : {"one", "three"})
+        {
+            fs::path const run = output / (std::string(varied) == "weights" ? "base__" + name + "__seed1" : name + "__base__seed1");
+            fs::create_directories(run);
+            WriteJson(run / "result.json", Json{{"updates", 4}, {"metrics", {{"mean_return", name == "one" ? 1.0 : 3.0}}},
+                {"aggregates", {{"reached.rate", 0.5}}}});
+        }
+        return Run(sweep);
+    };
+    Outcome const paid = first("weights");
+    Json const best = ReadJson(output / "summary.json").at("configurations").at(0);
+    Check(paid.code == 0 && best.at("weights") == "one" && best.at("mean_return") == 1.0 && !Contains(paid.output, "higher mean return"),
+        "sweep: larger weights win no tie: " + paid.output);
+    Outcome const set = first("settings");
+    Check(set.code == 0 && ReadJson(output / "summary.json").at("configurations").at(0).at("settings") == "three"
+            && Contains(set.output, "ties: higher mean return"),
+        "sweep: the mean return still settles the ties of settings: " + set.output);
+}
+
+/**
  * @brief PS03: a sweep ranks by `rank_by` in the direction the suite gives that metric: its
  *        gate "<=" makes lower better even though the BEST ranks another metric (tune ranks
  *        through the same function).
@@ -833,6 +891,7 @@ void SweepAndRewards(fs::path const& root)
     Check(seed.code == 1 && Contains(seed.output, "4294967295"), "sweep: a seed beyond 32 bits is refused: " + seed.output);
     Check(!fs::exists(output / "base__base__seed5000000000"), "sweep: nothing is run for a refused spec");
     SweepWeightsAndTaskMetrics(root, project);
+    SweepsOfWeightsIgnoreTheMeanReturn(root);
     SweepRanksInTheSuiteDirection(root, project);
     SweepComparesWithAReference(root, project);
     SweepRanksByLearningSpeed(root, project);

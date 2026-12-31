@@ -369,6 +369,9 @@ int Report(int argc, char** argv)
 // ---------------------------------------------------------------------------------------------
 // Ranking of sweep and tune
 
+/** @brief The built-in metric that is paid in the unit of the reward weights. */
+constexpr char const* MeanReturn = "mean_return";
+
 /** @brief The suite and the metric that rank the runs of a sweep or the candidates of a search. */
 struct TuneRanking final
 {
@@ -439,7 +442,7 @@ TuneRanking ChooseRanking(eval::EvaluationSuite const& suite, std::string const&
         if (!suite.gates.empty())
             return {suite.name, suite.gates.front().metric,
                 suite.gates.front().comparison == eval::Comparison::GreaterOrEqual, suite.Episodes()};
-        return {suite.name, "mean_return", true, suite.Episodes()};
+        return {suite.name, MeanReturn, true, suite.Episodes()};
     }
     if (std::find(metrics.begin(), metrics.end(), wanted) == metrics.end())
     {
@@ -478,6 +481,9 @@ struct SweepSpec final : TrialRules
     bool higherIsBetter = true;
     /** @brief "reference": the configuration the others are compared with, seed by seed; empty for a ranking alone. */
     std::optional<SweepReference> reference;
+
+    /** @brief Whether each configuration is paid with weights of its own: the unit of the mean return changes with them. */
+    bool VariesWeights() const noexcept { return weights.size() > 1; }
 };
 
 bool IsName(std::string const& name)
@@ -1018,8 +1024,9 @@ Json CompareWithReference(SweepSpec const& spec, std::vector<ConfigurationScores
  *        without result, whose result has no score, or whose training stopped before the
  *        budget without completing its curriculum: "stopped_early" counts those), then the
  *        better mean of the ranking metric over the evaluated seeds, then the higher mean
- *        return; still tied, the order of the spec (settings, then weights) stays. Runs whose
- *        curriculum completed before the budget are scored, and "curriculum_completed" counts them.
+ *        return, unless the weights vary; still tied, the order of the spec (settings, then
+ *        weights) stays. Runs whose curriculum completed before the budget are scored, and
+ *        "curriculum_completed" counts them.
  */
 Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
 {
@@ -1094,6 +1101,7 @@ Json Summarize(SweepSpec const& spec, std::vector<SweepRun> const& runs)
             // Written only when there are some: these may have been asked for fewer updates.
             if (stoppedUnrecorded != 0) configurations.back()["stopped_early_unrecorded"] = stoppedUnrecorded;
             scored.push_back({settings.name, weights.name, figures, untried});
+            if (spec.VariesWeights()) figures.meanReturn = 0.0;
             ranked.push_back(std::move(figures));
         }
     }
@@ -1147,12 +1155,14 @@ std::string FormatComparisons(Json const& reference, bool speed)
     return text.str();
 }
 
-std::string FormatSummary(Json const& summary)
+/** @param variesWeights SweepSpec::VariesWeights: the mean return settled no tie. */
+std::string FormatSummary(Json const& summary, bool variesWeights)
 {
     std::ostringstream text;
     text << "Ranked by " << summary.at("rank_by").get<std::string>() << " ("
          << summary.value("prefer", std::string("higher"))
-         << " is better; fewer failed seeds first; ties: higher mean return) on suite '"
+         << " is better; fewer failed seeds first; ties: " << (variesWeights ? "the order of the spec" : "higher mean return")
+         << ") on suite '"
          << summary.at("suite").get<std::string>() << "' (mean over the evaluated seeds; no configuration is promoted):\n";
     char line[256];
     std::snprintf(line, sizeof(line), "  %-4s %-20s %-16s %5s %6s %9s %9s %9s %9s %9s %12s\n", "rank", "settings",
@@ -1205,7 +1215,8 @@ std::string FormatSummary(Json const& summary)
  * @brief The ranking of a sweep: its suite must be in eval/, and "rank_by" a metric that suite
  *        reports; without "rank_by", the suite's own goal (its first "best" criterion, else
  *        its first gate, else mean_return), in the direction it prefers. editor::FirstPassUpdate
- *        ranks by learning speed: sooner is better.
+ *        ranks by learning speed: sooner is better. Several sets of weights are never ranked by
+ *        the mean return, whose unit changes with them.
  * @throws std::runtime_error for an unknown suite or metric, before anything runs.
  */
 void ResolveRanking(fs::path const& project, SweepSpec& spec)
@@ -1232,10 +1243,17 @@ void ResolveRanking(fs::path const& project, SweepSpec& spec)
         if (suite.gates.empty())
             throw std::runtime_error("sweep: \"rank_by\": \"" + spec.rankBy + "\" needs a suite with \"gates\": without a "
                 "condition, '" + suite.name + "' passes at its first evaluation");
+        auto const pays = [](eval::Gate const& gate) { return gate.metric == MeanReturn; };
+        if (spec.VariesWeights() && std::any_of(suite.gates.begin(), suite.gates.end(), pays))
+            throw std::runtime_error("sweep: '" + suite.name + "' passes on " + MeanReturn + " (its unit changes with the "
+                "weights): choose a suite whose \"gates\" are metrics of the task");
         spec.higherIsBetter = false;
         return;
     }
     TuneRanking const ranking = ChooseRanking(suite, spec.rankBy, eval::MetricNames(task.metrics));
+    if (spec.VariesWeights() && ranking.metric == MeanReturn)
+        throw std::runtime_error(std::string("sweep: ") + MeanReturn + " cannot rank several \"weights\" (its unit changes with the "
+            "weights): rank by a metric of the task, such as \"rank_by\": \"success.rate\"");
     spec.rankBy = ranking.metric;
     spec.higherIsBetter = ranking.higherIsBetter;
 }
@@ -1404,7 +1422,7 @@ int Sweep(int argc, char** argv)
     RunTrials(jobs, parallel, {self, {}, nullptr}, copied, helpers.get(), events);
     Json const summary = Summarize(spec, runs);
     WriteJson(spec.output / "summary.json", summary, "sweep summary");
-    std::string const text = FormatSummary(summary);
+    std::string const text = FormatSummary(summary, spec.VariesWeights());
     WriteText(spec.output / "summary.txt", text, "sweep summary");
     std::cout << text << std::flush;
     Json const& configurations = summary.at("configurations");
