@@ -50,6 +50,15 @@ add_library(ppokit_studio_view STATIC
     views/time_machine_view.cpp
     views/input_shift_panel.cpp
     training/training_dashboard_view.cpp
+    training/terminal_run_card.cpp
+    training/progress_parts.cpp
+    training/progress_verdict.cpp
+    training/progress_rewards.cpp
+    training/progress_learning.cpp
+    training/progress_probes.cpp
+    training/progress_speed.cpp
+    training/progress_compare.cpp
+    training/progress_settings.cpp
     training/team_diagnostics_view.cpp
     training/train_settings_view.cpp
     training/launch_settings.cpp

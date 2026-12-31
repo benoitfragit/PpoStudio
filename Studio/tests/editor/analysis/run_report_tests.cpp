@@ -591,7 +591,7 @@ void EndedShortOfItsGoal()
         "once ended, the report gives the summary Progress gives: " + ended);
     log.evaluations.back().passed = true;
     log.evaluations.back().gates = {{"reached.rate", ">=", 0.5, 0.83, true}};
-    Check(Contains(editor::RunReportHtml(log, options), "Going well."), "an ended run that passed its test still goes well");
+    Check(Contains(editor::RunReportHtml(log, options), "Goal reached."), "an ended run that passed its test reached its goal");
 }
 
 void LongCurvesAreReduced()

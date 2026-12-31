@@ -6,6 +6,8 @@
  */
 #include "window_support.hpp"
 
+#include "top_bar.hpp"
+
 namespace {
 
 using namespace window_tests;
@@ -249,6 +251,9 @@ void WatchedEnvironment(std::filesystem::path const& folder)
     Frame(window, &running);
     Check(running.find("Env 0") != std::string::npos && window.WatchedEnvironment() == 0,
         "a training of several environments offers the watched environment, the first by default");
+    // What the project observes is read again now and then: its game can be shown from there on.
+    Check(PollUntil(window, [&] { Frame(window, &running); return running.find("viewer") != std::string::npos; }, std::chrono::seconds(10)),
+        "a project with observers offers its viewer: " + running);
     window.WatchEnvironment(9);
     Check(window.WatchedEnvironment() == 0, "an environment the training does not have is ignored");
     window.WatchEnvironment(2);
@@ -270,7 +275,7 @@ void WatchedEnvironment(std::filesystem::path const& folder)
     Check(!window.Running() && ConsoleHas(window, "< exit code 0"), "the training of four environments stops cleanly");
     std::string ended;
     Frame(window, &ended);
-    Check(ended.find("ended (last update") != std::string::npos && ended.find("training (last update") == std::string::npos,
+    Check(ended.find("\n    ended ") != std::string::npos && ended.find("    training \xC2\xB7 ") == std::string::npos,
         "the Run page says at once that the training ended: " + ended);
 
     // A training of one environment has nothing to choose.
@@ -550,7 +555,7 @@ void StageOnProgress(std::filesystem::path const& into)
     without.Show(Section::Run);
     Frame(without);
     Frame(without, &text);
-    Check(ViewText(text).find("Update 3") != std::string::npos && ViewText(text).find("Curriculum completed") == std::string::npos
+    Check(ViewText(text).find("\n    Update\n    3\n") != std::string::npos && ViewText(text).find("Curriculum completed") == std::string::npos
             && ViewText(text).find("Stage ") == std::string::npos,
         "with its curriculum switched off Progress has no stage line: " + ViewText(text));
 }
@@ -573,6 +578,36 @@ void StopTraining(std::filesystem::path const& folder, std::vector<std::filesyst
     WaitForProgram(window);
     Check(ConsoleHas(window, "Stopped on request") && window.Status() == "Train stopped, as you asked.",
         "Stop ends training after an update, with a checkpoint: " + window.Status());
+}
+
+/** @brief A training held by Pause is said to be paused, and nowhere beside that to be training; Resume gives its words back. */
+void PausedTrainingIsNotTraining(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    CopyReach(folder);
+    schema::Project project = schema::LoadProject(folder);
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "100000"}};
+    project.externalCurriculum.clear();
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, programs);
+    Check(window.Launch(schema::ProjectCommand::Train) && window.Status() == "Training.", "a long training starts: " + window.Status());
+    std::string text;
+    auto const until = [&](char const* part) {
+        return PollUntil(window, [&] { Frame(window, &text); return text.find(part) != std::string::npos; }, std::chrono::seconds(30));
+    };
+    Check(until("Training \xC2\xB7 ") && until("update "), "it trains: " + text);
+    // Pause stands before Stop, the last button of the line.
+    ImVec2 const pause = studio::TopBarActionCenter(0);
+    Check(until("[ Pause ]") || until("Pause"), "Pause is offered: " + text);
+    Click(window, pause);
+    Check(until("Paused \xC2\xB7 "), "Pause holds it: " + text);
+    std::string const bar = text.substr(0, text.find("\n---"));
+    Check(bar.find("Training") == std::string::npos && text.find("    training \xC2\xB7 ") == std::string::npos
+            && text.find("    paused \xC2\xB7 ") != std::string::npos,
+        "a paused training is not said to train beside that: " + text);
+    Click(window, pause);
+    Check(until("Training \xC2\xB7 ") && window.Status() == "Training.", "Resume goes on: " + text);
+    Click(window, window.StopButtonCenter());
+    WaitForProgram(window);
 }
 
 /** @brief A training that stops when a suite passes: Studio says so, and trains without it once the suite is off. */
@@ -911,6 +946,7 @@ void Checks(std::filesystem::path const& root)
     CommandsForSeveralComputers(root / "several_computers", root / "computers");
     WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
+    PausedTrainingIsNotTraining(root / "paused", programs);
     GoalOfTheTraining(root / "goal", programs);
     NothingToPlayBeforeTraining(root / "never_trained", programs);
     AnotherAlgorithm(root / "another_algorithm");

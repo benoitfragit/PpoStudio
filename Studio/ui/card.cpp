@@ -20,6 +20,9 @@ constexpr float FigureScale = 1.5F;
 constexpr float EmptyIconInEms = 3.4F;
 constexpr float EmptyRoomInEms = 1.6F;
 
+/** @brief Whether the line of figures begun is in sight: nothing of it is drawn otherwise. */
+bool figuresShown = false;
+
 } // namespace
 
 void BeginCard(char const* id, char const* title, char const* subtitle, char const* help)
@@ -59,11 +62,12 @@ void CardTitleEnd(ImVec2 size)
 
 void BeginFigures(char const* id, int count)
 {
-    ImGui::BeginTable(id, std::max(count, 1), ImGuiTableFlags_SizingStretchSame);
+    figuresShown = ImGui::BeginTable(id, std::max(count, 1), ImGuiTableFlags_SizingStretchSame);
 }
 
 void DrawFigure(Figure const& figure)
 {
+    if (!figuresShown) return;
     ImGui::TableNextColumn();
     ImGui::BeginGroup();
     FaintLine(figure.label.c_str());
@@ -78,7 +82,8 @@ void DrawFigure(Figure const& figure)
 
 void EndFigures()
 {
-    ImGui::EndTable();
+    if (figuresShown) ImGui::EndTable();
+    figuresShown = false;
 }
 
 bool FoldLine(char const* label, char const* summary, bool& open)

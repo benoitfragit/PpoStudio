@@ -447,6 +447,8 @@ private:
     std::string ShareWithComputers(std::vector<std::string>& arguments);
     /** @brief Whether there is a run to pause now. */
     bool Pausable() const noexcept;
+    /** @brief Whether the program that runs is held by Pause. */
+    bool Paused() const noexcept;
     /** @brief Under the top bar: what went wrong between the studio and the run. */
     void DrawRunProblems();
     /** @brief "Stop" until a stop was asked, then "Kill". */
@@ -494,10 +496,7 @@ private:
     bool PlayerFits() const;
     /** @brief Stop the viewer independently, with a short forced-termination deadline. */
     void RequestViewerStop();
-    /**
-     * @brief Under the header of Run, for a training that steps several environments: the
-     *        environment its observers (the viewer) watch.
-     */
+    /** @brief On Progress, for a training that steps several environments: the one its observers (the viewer) watch. */
     void DrawWatchedEnvironment();
     /**
      * @brief Where the curriculum the project runs stands, for the Progress page: its stage and the
@@ -510,7 +509,7 @@ private:
      *        stage call it: none of them waits for a visit to the Overview.
      */
     void RefreshCurriculum();
-    /** @brief Connecting, steering and disconnecting a training started from a terminal. */
+    /** @brief The card of a training started from a terminal: what gives it to the studio, then what steers it. */
     void DrawCommandLineRun();
     /** @brief Opens the session a ppokit-run of a terminal can join (`--control`). */
     void ConnectTerminalRun();
@@ -650,6 +649,10 @@ private:
     void InvalidateRewardProbe();
     void TaskKeyboard(bool enabled);
     void DrawRun();
+    /** @brief "Open viewer" or "Close viewer", hidden for a project without a game to show; the network is read once a second. */
+    ViewAction ViewerAction();
+    bool viewerOffered_ = false;
+    std::optional<std::chrono::steady_clock::time_point> viewerOfferedAt_;
     /** @brief The Time machine page, and what it asks to start (a timeline, the viewer on replays). */
     void DrawTimeMachine();
     /** @brief What the Time machine page cannot know by itself: the suites, what runs, the viewer. */

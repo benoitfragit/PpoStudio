@@ -13,9 +13,9 @@ It also runs without an opponent policy, against the built-in rotating script.
    Open **Evaluation > qualification**. The script cycles through three moves.
    The three seeds start it on different moves. To pass, the agent must win all
    three games. A draw, a loss or one lucky opening cannot qualify the agent.
-3. Open **Launch settings > Self-play and opponents**. The scores show wins,
+3. Open **Launch settings**. The line **Training matches** shows wins,
    draws and losses from the learner's side over the whole run, including exploratory
-   moves. Use **Refresh training matches** to see a newer save while the panel is open.
+   moves. Use **Refresh** beside **Training matches** to see a newer save while the panel is open.
    Use **Evaluate** to check the saved agent.
 4. To play a previous agent, choose its policy under **Evaluation opponent**,
    select **Done**, then **Evaluate**. The **Fixed opponent** line shows the
@@ -81,16 +81,16 @@ All buffers are borrowed for one call. Policy objects and their scratch space ar
 
 ## Scheduling and storage
 
-**Launch settings** shows **Self-play and opponents** when the game library exposes
+**Launch settings** has a line **Self-play** when the game library exposes
 the match interface or the training command in `project.json` includes `--competition`.
 The checkbox **Train against frozen opponents**, the optional evaluation opponent
 and the scores are visible immediately. Changing the checkbox affects this session
 only. Reopening the project restores the choice from its training command.
 
-Open **Advanced** to adjust how often to save an opponent, how many versions to keep,
-the share of matches against a script and the script name. Use **?** beside a control
-for help. Select **Save self-play settings** before training or **Reload settings**
-to discard edits. The unsaved warning stays visible when you collapse **Advanced**.
+Unfold **Self-play settings** to adjust how often to save an opponent, how many versions
+to keep, the share of matches against a script and the script name. Use **?** beside a
+control for help. After an edit, select **Save self-play settings** before training or
+**Reload settings** to discard it. The folded line says when settings are not saved.
 After changing a saved plan, select **From scratch** for the next run.
 
 A `ppokit.competition/1` plan defaults to a snapshot every 10 updates, at most eight retained

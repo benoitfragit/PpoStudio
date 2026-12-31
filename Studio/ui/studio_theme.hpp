@@ -13,6 +13,8 @@
 
 #include <imgui.h>
 
+#include <array>
+
 namespace ppokit::studio {
 
 /**
@@ -48,6 +50,11 @@ inline constexpr ImVec4 BackgroundSurface{0.035F, 0.043F, 0.059F, 1.F};
 inline constexpr ImVec4 Hairline{0.125F, 0.149F, 0.184F, 1.F};
 /** @brief One-pixel outline of a button or a field. */
 inline constexpr ImVec4 FrameOutline{0.184F, 0.216F, 0.259F, 1.F};
+
+/** @brief Colors of the curves of a plot and of the parts of a bar, in their order: the accent alone, then hues far apart. */
+inline constexpr std::array<ImVec4, 8> CurveColors{PrimaryAccent, ImVec4{0.45F, 0.74F, 0.53F, 1.F}, ImVec4{0.89F, 0.69F, 0.38F, 1.F},
+    ImVec4{0.66F, 0.56F, 0.84F, 1.F}, ImVec4{0.86F, 0.47F, 0.47F, 1.F}, ImVec4{0.40F, 0.74F, 0.76F, 1.F}, ImVec4{0.86F, 0.58F, 0.74F, 1.F},
+    ImVec4{0.74F, 0.70F, 0.55F, 1.F}};
 
 /**
  * @brief Color of a verdict: green when fine, amber when something is to watch or to fix,

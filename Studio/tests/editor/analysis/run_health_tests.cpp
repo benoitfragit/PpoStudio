@@ -202,9 +202,10 @@ void NoiseIsNotARise()
     Check(cards.front().trend == editor::Trend::Flat && cards.front().health == editor::Health::Good
             && cards.front().message.find("no clear rise") != std::string::npos,
         "a rise within the spread of the update means is no rise: " + cards.front().message);
-    std::string const said = editor::SummariseRun(cards).sentence;
-    Check(said == "The return varies, with no clear trend, and the learning is healthy.",
-        "nor is it a plateau, and the summary says what the card says: " + said);
+    editor::RunSummary const said = editor::SummariseRun(cards);
+    Check(said.health == editor::Health::Unknown && said.headline == "No clear trend yet."
+            && said.sentence == "The return varies from update to update; the learning is healthy.",
+        "nor is it a plateau or a run that goes well, and the summary says what the card says: " + said.headline + " " + said.sentence);
     spread.evaluations.resize(1);
     spread.evaluations.front().update = 30;
     spread.evaluations.front().suite = "validation";
@@ -505,9 +506,9 @@ void Summaries()
         record.ppo = {{"approx_kl", 0.01}};
     });
     editor::RunSummary const flat = editor::SummariseRun(editor::RunHealth(plateau));
-    Check(flat.health == editor::Health::Good
+    Check(flat.health == editor::Health::Good && flat.headline == "Stable."
             && flat.sentence == "The return is stable and the learning is healthy: a plateau.",
-        "a stable return goes well too, and the sentence says it is a plateau: " + flat.sentence);
+        "a stable return is no trouble, but nothing says that it is high enough to go well: " + flat.headline + " " + flat.sentence);
     CurriculumIsNamedOnlyWhenTheRunHasOne(plateau);
 
     auto const troubled = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
@@ -902,7 +903,7 @@ runtime::EvaluationRecord Campaign(std::string const& suite, std::uint64_t updat
 
 /**
  * @brief A training that ends short of its test says which test and how far; its summary no
- *        longer says "Going well.", while a run that passed, or that never evaluated its last update, keeps its own.
+ *        longer says "Going well."; one that passed it says so; one that never evaluated its last update keeps its own.
  */
 void GoalNotReached()
 {
@@ -970,9 +971,34 @@ void GoalNotReached()
 
     runtime::RunLog passed = Journal(30, healthy);
     passed.evaluations.push_back(Campaign("pong_validation", 30, {"success.rate", ">=", 0.95, 1.0, true}));
-    Check(editor::GoalShortfall(passed).empty()
-            && editor::SummariseEndedRun(editor::RunHealth(passed), passed, false).headline == "Going well.",
-        "a run that ended on a passed test still goes well");
+    editor::RunSummary const won = editor::SummariseEndedRun(editor::RunHealth(passed), passed, false);
+    Check(editor::GoalShortfall(passed).empty() && won.health == editor::Health::Good && won.headline == "Goal reached."
+            && won.sentence == "'pong_validation' passed at the last update.",
+        "a run that ended on a passed test reached its goal: " + won.headline + " " + won.sentence);
+    // How the return moves says nothing against it: at its best it only varies.
+    runtime::RunLog best = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodes = 40;
+        record.rewards.episodeReturnMean = update % 2 == 0 ? 10.0 : 9.0;
+        record.ppo = {{"approx_kl", 0.01}, {"clip_fraction", update > 20 ? 0.45 : 0.1}};
+    });
+    best.evaluations = passed.evaluations;
+    editor::RunSummary const varied = editor::SummariseEndedRun(editor::RunHealth(best), best, false);
+    Check(varied.headline == "Goal reached." && varied.sentence.find("Worth a look: clipped samples.") != std::string::npos,
+        "and what the checks found is still said: " + varied.headline + " " + varied.sentence);
+    best.evaluations.back().update = 20;
+    Check(editor::SummariseEndedRun(editor::RunHealth(best), best, false).headline == "Worth a look: clipped samples.",
+        "a test passed ten updates ago is not the end of the run");
+    std::optional<editor::GoalStanding> const reached = editor::StandingOnGoal(passed);
+    Check(reached && reached->reached && reached->name == "Success" && reached->value == "100 %" && reached->target == "goal 95 %"
+            && reached->suite == "pong_validation" && reached->update == 30,
+        "the standing on the goal: what is measured, its value and its target");
+    Check(!editor::StandingOnGoal(Journal(30, healthy)), "a run that was never tested stands nowhere");
+    // The test missed is the one to read, on the condition that is missed.
+    passed.evaluations.push_back(Campaign("speed", 30, {"mean_length", "<=", 200.0, 251.5, false}));
+    std::optional<editor::GoalStanding> const slow = editor::StandingOnGoal(passed);
+    Check(slow && !slow->reached && slow->name == "Mean length" && slow->value == "251.5" && slow->target == "goal at most 200",
+        "a limit is not to be exceeded: " + (slow ? slow->name + " " + slow->value + " " + slow->target : std::string("none")));
+    passed.evaluations.pop_back();
     // The further conditions of the goal count too, and name their metric among several.
     passed.evaluations.back().goal = {{"mean_return", ">=", 5.0, 4.25, false}};
     Check(editor::GoalShortfall(passed) == "'pong_validation' at 4.25 of 5 (mean_return)",

@@ -11,8 +11,9 @@ is off by default. It never projects, balances or applies a gradient.
 Build [Starteam](../../examples/starteam/README.md) in a working copy. Open the fresh project in Studio.
 In **Launch settings**, set **Length** to **More updates** and enter **8**.
 Expand the advanced settings and turn on **MAPPO diagnostics**. Set **Every N updates** to 2. Give the two slots identities `A,B` and, for
-this experiment, comparison groups `first,second` in **Roles**. Start training. In **Probes**, compare two samples
-with the update selector. Expand **Action heads by slot** for the direction decisions.
+this experiment, comparison groups `first,second` in **Roles**. Start training. In **Training > Progress > Probes**,
+compare two samples with the list of the card **Agents of the team**. Unfold **Actions of each agent** for the
+direction decisions.
 
 From the same example directory the equivalent short training run is
 
@@ -25,7 +26,8 @@ supply the same flags to keep sampling. The interval follows the absolute comple
 covers one rollout. The journal stores it in the update's optional `team` object, schema `ppokit.team-diagnostics/1`.
 No model conversion is needed.
 
-- A **slot** is the zero-based row of an environment, pooled across parallel instances.
+- A **slot** is the zero-based row of an environment, pooled across parallel instances. It is the column **Agent** of
+  the tables.
 - An **identity** is a unique label for a stable participant in that slot.
 - A **role** groups slots for comparison. Several identities may share a role. The Starteam labels in this example
   compare the two rows. Neither robot has to open the door.
@@ -41,11 +43,11 @@ as a dash. The journal also records member terminations and truncations separate
 
 | Quantity | Population and convention |
 |---|---|
-| Active / present | Steps with an actor decision / steps belonging to the team. A destroyed member may still receive rewards and have a critic target. Absent rows count nowhere. |
-| Reward, value | Mean training reward and mean critic estimate per present step. |
+| Active steps | Steps with an actor decision / steps belonging to the team. A destroyed member may still receive rewards and have a critic target. Absent rows count nowhere. |
+| Reward, critic value | Mean training reward and mean critic estimate per present step. |
 | Share | Signed sum of the slot's rewards divided by the sum of absolute rewards over all member steps. Undefined when all rewards are zero. This describes recorded rewards only. Shared rewards cannot identify a causal contribution to victory. |
-| GAE | Mean advantage of active steps before normalization. The existing trainer computes termination and truncation bootstraps. |
-| Entropy | Nats per active action component. Masked choices use the renormalized probabilities. Gaussian differential entropy is measured before clipping or tanh, and may be negative. |
+| Advantage | Mean generalized advantage (GAE) of active steps before normalization. The existing trainer computes termination and truncation bootstraps. |
+| Variety | Entropy, in nats per active action component. Masked choices use the renormalized probabilities. Gaussian differential entropy is measured before clipping or tanh, and may be negative. |
 | Saturated | Count divided by eligible decisions. A clipped Gaussian at or beyond a bound, absolute tanh at least 0.99, or a binary or categorical distribution assigning at least 0.99 probability to one decision. Unbounded Gaussians and forced categorical choices have no eligible sample. |
 
 A low reward with little activity suggests checking the environment's availability flags before tuning an optimizer.

@@ -14,6 +14,7 @@
 #include <implot.h>
 
 #include <cstddef>
+#include <vector>
 
 namespace ppokit::studio {
 
@@ -38,5 +39,43 @@ editor::Series ThinCurve(editor::Series const& series, std::size_t columns, bool
  */
 void PlotCurve(char const* label, editor::Series const& series, ImPlotLineFlags flags = ImPlotLineFlags_SkipNaN,
     ImPlotMarker marker = ImPlotMarker_None, bool logarithmic = false);
+
+/** @brief Height of the plot of one curve, and of a plot that holds several, in font sizes. */
+inline constexpr float CurveHeightInEms = 9.F;
+inline constexpr float CurvesHeightInEms = 14.F;
+
+/** @brief How a plot of curves, one point per update, looks. */
+struct CurvePlot final
+{
+    float heightInEms = CurveHeightInEms;
+    /** @brief The curves are named beside the plot (a click on a name hides its curve): for a plot that holds several. */
+    bool named = false;
+    /** @brief The values span orders of magnitude. */
+    bool logarithmic = false;
+    /** @brief The values are fractions: read in percent. */
+    bool percent = false;
+};
+
+/**
+ * @brief Opens a plot whose axes follow its curves. The pointer over it reads the update under it, with the value of each
+ *        curve of PlotCurve there.
+ * @return False when it is clipped: draw nothing then, and do not call EndCurvePlot.
+ */
+bool BeginCurvePlot(char const* id, CurvePlot const& plot = {});
+
+/** @brief Closes the plot of BeginCurvePlot. */
+void EndCurvePlot();
+
+/** @brief One curve in the accent color: a plot that holds a single series needs no legend. */
+void PlotAccent(editor::Series const& series);
+
+/**
+ * @brief A level a curve is compared with: an amber horizontal line, named on the axis.
+ * @param series The curve compared: the line spans its updates, so that the axis fits both.
+ */
+void PlotReference(editor::Series const* series, double level, char const* label);
+
+/** @brief Updates where something changed: faint vertical lines. */
+void PlotUpdates(char const* label, std::vector<double> const& updates);
 
 } // namespace ppokit::studio

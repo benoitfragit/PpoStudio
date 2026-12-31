@@ -14,9 +14,8 @@
 namespace ppokit::studio {
 namespace {
 
-/** @brief Room on each side of a name, and diameter of a dot with the room before it, in font sizes. */
+/** @brief Room on each side of a name, in font sizes: the dot of a choice stands in it, so that it moves nothing when it appears. */
 constexpr float PaddingInEms = 0.8F;
-constexpr float MarkInEms = 0.75F;
 /** @brief How much of the accent tints the choice made. */
 constexpr float ChosenTint = 0.24F;
 
@@ -25,7 +24,7 @@ std::vector<ImVec2> lastCenters;
 float WidthOf(Segment const& choice)
 {
     float const em = ImGui::GetFontSize();
-    return ImGui::CalcTextSize(choice.label.c_str()).x + em * (2.F * PaddingInEms + (choice.marked ? MarkInEms : 0.F));
+    return ImGui::CalcTextSize(choice.label.c_str()).x + em * 2.F * PaddingInEms;
 }
 
 /** @brief One choice, in its part of the frame. @return True when it was clicked. */
@@ -44,7 +43,7 @@ bool DrawChoice(Segment const& choice, bool chosen)
             ? ImVec4(PrimaryAccent.x, PrimaryAccent.y, PrimaryAccent.z, ChosenTint) : RaisedSurface), ImGui::GetStyle().FrameRounding);
     ImGui::SetCursorScreenPos(ImVec2(corner.x + em * PaddingInEms, corner.y + ImGui::GetStyle().FramePadding.y));
     ImGui::TextColored(chosen || hovered ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : MutedText, "%s", choice.label.c_str());
-    if (choice.marked) DrawPageMark(PageMark::Problem, ImVec2(opposite.x - em * PaddingInEms, corner.y + size.y * 0.5F));
+    if (choice.marked) DrawPageMark(PageMark::Problem, ImVec2(opposite.x - em * PaddingInEms * 0.5F, corner.y + size.y * 0.5F));
     ImGui::SetCursorScreenPos(corner);
     ImGui::Dummy(size);
     return pressed;

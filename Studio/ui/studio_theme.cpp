@@ -137,6 +137,11 @@ ImFont* AddFont(std::filesystem::path const& path, float size, ImFontConfig cons
     return io.Fonts->AddFontDefault(&fallback);
 }
 
+/** @brief Room beside a plot, in pixels at the studio font size: half of "10000", the last label of the updates, stands out of its end. */
+constexpr float PlotSidePadding = 26.F;
+/** @brief The curves of every plot take the colors of the studio, in order. */
+constexpr char CurveColormap[] = "ppostudio";
+
 void StyleImPlot()
 {
     if (ImPlot::GetCurrentContext() == nullptr)
@@ -145,7 +150,7 @@ void StyleImPlot()
     }
     ImPlotStyle& plot = ImPlot::GetStyle();
     plot.LineWeight = 1.8F;
-    plot.PlotPadding = ImVec2(10.F, 10.F);
+    plot.PlotPadding = ImVec2(PlotSidePadding, 10.F);
     plot.PlotBorderSize = 0.F;
     // A curve or a threshold at the very top or bottom of its range stays off the frame.
     plot.FitPadding = ImVec2(0.F, 0.08F);
@@ -154,6 +159,8 @@ void StyleImPlot()
     plot.Colors[ImPlotCol_LegendBg] = ImVec4(PanelSurface.x, PanelSurface.y, PanelSurface.z, 0.92F);
     plot.Colors[ImPlotCol_LegendBorder] = ImVec4(0.F, 0.F, 0.F, 0.F);
     plot.Colors[ImPlotCol_AxisGrid] = Hairline;
+    ImPlotColormap const known = ImPlot::GetColormapIndex(CurveColormap);
+    plot.Colormap = known >= 0 ? known : ImPlot::AddColormap(CurveColormap, CurveColors.data(), static_cast<int>(CurveColors.size()));
 }
 
 void StyleImNodes()

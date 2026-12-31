@@ -13,6 +13,7 @@
 #include "page_keys.hpp"
 #include "studio_theme.hpp"
 #include "task_header.hpp"
+#include "terminal_run_card.hpp"
 #include "top_bar.hpp"
 #include "view_layout.hpp"
 
@@ -1668,6 +1669,7 @@ void ProjectWindow::Poll()
     if (dashboard_)
     {
         dashboard_->PollReport();
+        if (std::optional<ReportNotice> const notice = dashboard_->TakeReportNotice()) Report(notice->text, notice->problem);
         dashboard_->PollElsewhere();
     }
     if (!viewer_.Running()) { viewerControl_.reset(); viewerStopAt_.reset(); }
@@ -2258,7 +2260,9 @@ void ProjectWindow::DrawTopBar()
     TopBar bar;
     bar.name = project_.name;
     bar.folder = project_.root.u8string();
-    bar.message = status_;
+    // What the start of a training said is not true while it is held: the state beside it says that it is paused.
+    bool const held = Paused() && !statusIsError_ && status_.rfind(Verb(*running_), 0) == 0;
+    bar.message = held ? std::string() : status_;
     bar.problem = statusIsError_;
     if (statusIsError_ && statusOffersFresh_) bar.remedy = "From scratch";
     bar.state = RunStateText();
@@ -2300,7 +2304,7 @@ std::string ProjectWindow::RunStateText() const
         {
             verb = "Waiting";
         }
-        else if (control_ && control_->Connected() && control_->LastState() == ipc::State::Paused)
+        else if (Paused())
         {
             verb = "Paused";
         }
@@ -2319,6 +2323,11 @@ std::string ProjectWindow::RunStateText() const
 bool ProjectWindow::Pausable() const noexcept
 {
     return control_ && control_->Connected() && !stopRequested_;
+}
+
+bool ProjectWindow::Paused() const noexcept
+{
+    return running_ && control_ && control_->Connected() && control_->LastState() == ipc::State::Paused;
 }
 
 ProjectWindow::TopButton ProjectWindow::PauseButton()
@@ -2463,13 +2472,6 @@ void ProjectWindow::DrawRunProblems()
 
 void ProjectWindow::DrawWatchedEnvironment()
 {
-    if (!ChoosesWatchedEnvironment())
-    {
-        return;
-    }
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(MutedText, "The viewer shows");
-    ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * WatchedEnvironmentWidthInEms);
     std::string const current = "Env " + std::to_string(watchedEnvironment_);
     if (ImGui::BeginCombo("##watched-environment", current.c_str()))
@@ -4007,37 +4009,51 @@ void ProjectWindow::RefreshCurriculum()
     scenario_.ReloadCurriculumStatus();
 }
 
+ViewAction ProjectWindow::ViewerAction()
+{
+    bool const open = viewer_.Running();
+    auto const now = std::chrono::steady_clock::now();
+    if (!viewerOfferedAt_ || now - *viewerOfferedAt_ >= OverviewPeriod)
+    {
+        viewerOfferedAt_ = now;
+        viewerOffered_ = HasObservers();
+    }
+    // A project without a visualiser has no game to show: nothing offers to.
+    return {open ? "Close viewer" : "Open viewer", open ? "Closes the window of the game." : "Shows the game this training plays, in its own window.",
+        !viewerStopAt_.has_value(), false, open || viewerOffered_ ? ViewAction::Place::Header : ViewAction::Place::Hidden, std::nullopt};
+}
+
 void ProjectWindow::DrawRun()
 {
     if (BeginViewColumn("run"))
     {
-        bool const viewerOpen = viewer_.Running();
-        std::optional<std::size_t> const action = ViewHeader("Run",
-            nullptr,
-            {{viewerOpen ? "Close viewer" : "Open viewer",
-                viewerOpen ? "Close the viewer process." : "Open ppokit-viewer on the run's world.",
-                !viewerStopAt_.has_value()}});
-        if (action)
+        dashboard_->OfferConnection(!control_ && !running_ && TrainingTakesOrders());
+        if (dashboard_->DrawHeader(ViewerAction()))
         {
-            if (viewerOpen) RequestViewerStop();
+            if (viewer_.Running()) RequestViewerStop();
             else OpenViewer();
         }
-        DrawWatchedEnvironment();
-        if (control_) DrawCommandLineRun();
-        dashboard_->OfferConnection(!control_ && !running_ && TrainingTakesOrders());
+        if (control_ && !running_) DrawCommandLineRun();
         RefreshCurriculum();
         dashboard_->SetCurriculumCompleted(project_.RunsCommonCurriculum()
             && scenario_.SavedCurriculum().kind == editor::CurriculumResume::Kind::Completed);
-        dashboard_->Draw({}, StageLine());
+        ProgressPage page;
+        page.staged = project_.RunsCommonCurriculum();
+        page.stage = StageLine();
+        page.team = task_ && task_->maximumAgents > 1;
+        if (ChoosesWatchedEnvironment())
+        {
+            page.corner = [this] { DrawWatchedEnvironment(); };
+            page.cornerWidth = ImGui::GetFontSize() * WatchedEnvironmentWidthInEms;
+        }
+        dashboard_->Draw(page);
         if (std::optional<std::string> const suite = dashboard_->TakeXrayRequest()) RecordXray(*suite);
         if (std::optional<std::string> const setting = dashboard_->TakeSettingRequest())
         {
             OpenTrainingSetting(*setting);
         }
         DrawLastConsoleLine();
-        // Rarely needed: in the "..." menu, and under everything else before the first curves.
         if (dashboard_->TakeConnectionRequest()) ConnectTerminalRun();
-        if (!control_ && dashboard_->Log() == nullptr) DrawCommandLineRun();
     }
     EndViewColumn();
 }
@@ -4319,25 +4335,21 @@ void ProjectWindow::ConnectTerminalRun()
 
 void ProjectWindow::DrawCommandLineRun()
 {
-    if (running_ || !TrainingTakesOrders())
+    bool const connected = control_->Connected();
+    switch (DrawTerminalRun(connected))
     {
-        return;
-    }
-    if (!control_)
-    {
-        if (ImGui::TextLink(ConnectRunLabel)) ConnectTerminalRun();
-        ItemTooltip(ConnectRunHelp);
-        return;
-    }
-    if (ImGui::Button("Copy --control argument"))
+    case TerminalRunClick::Copy:
         ImGui::SetClipboardText(("--control " + control_->Endpoint()).c_str());
-    ItemTooltip("Append this private argument when starting the training from a terminal.");
-    ImGui::SameLine();
-    if (ImGui::Button("Disconnect")) { dashboard_->SetSupervisor(nullptr); control_.reset(); }
-    if (control_ && control_->Connected())
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Stop attached run")) control_->Request(ipc::Command::Stop);
+        break;
+    case TerminalRunClick::Stop:
+        control_->Request(ipc::Command::Stop);
+        break;
+    case TerminalRunClick::Disconnect:
+        dashboard_->SetSupervisor(nullptr);
+        control_.reset();
+        break;
+    case TerminalRunClick::None:
+        break;
     }
 }
 

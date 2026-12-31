@@ -197,13 +197,13 @@ std::string Joined(Arguments const& arguments)
     return text;
 }
 
-/** Render the actual panel without ImGui logging automatically opening its trees. */
+/** Render the actual panel, with the settings of the opponents folded or not. */
 std::string CompetitionFrame(schema::Project const& project, studio::CompetitionPanel& panel, bool advanced = false)
 {
     ImGui::NewFrame();
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin("launch", nullptr, ImGuiWindowFlags_NoDecoration);
-    if (advanced) ImGui::GetStateStorage()->SetInt(ImGui::GetID("Advanced"), 1);
+    panel.SetShown(advanced);
     ImGui::LogToBuffer(0);
     panel.Draw(project);
     std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
@@ -239,9 +239,11 @@ void SelfPlayOptions(fs::path const& root)
     studio::CompetitionPanel newPlan;
     std::string const pending = CompetitionFrame(project, newPlan);
     Check(Has(pending, "Train against frozen opponents") && Has(pending, "Evaluation opponent")
-            && Has(pending, "Advanced") && Has(pending, "Unsaved") && !Has(pending, "Snapshot every")
+            && Has(pending, "Self-play settings") && Has(pending, "not saved") && !Has(pending, "Snapshot every")
             && !Has(pending, "Save self-play settings") && !Has(pending, "Duel"),
-        "a declared plan stays accessible without the library, with unsaved state outside Advanced: " + pending);
+        "a declared plan stays accessible without the library, its folded settings say that they are not saved: " + pending);
+    std::string const unsaved = CompetitionFrame(project, newPlan, true);
+    Check(Has(unsaved, "Save self-play settings") && Has(unsaved, "Reload settings"), "unfolded, they can be saved: " + unsaved);
     WriteText(project.root / "matches.json", runtime::CompetitionText({}));
     nlohmann::json const record{{"wins", 5}, {"draws", 2}, {"losses", 1}};
     nlohmann::json const state{{"schema", "ppokit.run-training-state/1"}, {"environment", ""},
@@ -249,27 +251,32 @@ void SelfPlayOptions(fs::path const& root)
     WriteText(project.Checkpoints() / "generation.json", nlohmann::json{{"state", state.dump()}}.dump());
     studio::CompetitionPanel existingPlan;
     std::string const saved = CompetitionFrame(project, existingPlan);
-    Check(Has(saved, "5 / 2 / 1") && !Has(saved, "Unsaved") && !Has(saved, "Script share"),
-        "the scores appear without opening Advanced or pressing Refresh: " + saved);
+    Check(Has(saved, "5 / 2 / 1") && !Has(saved, "not saved") && !Has(saved, "Script share"),
+        "the scores appear without unfolding the settings or pressing Refresh: " + saved);
     std::string const open = CompetitionFrame(project, existingPlan, true);
     Check(Has(open, "Snapshot every") && Has(open, "Policies kept") && Has(open, "Script share")
-            && Has(open, "Script name") && Has(open, "Save self-play settings") && !Has(open, "Duel"),
-        "Advanced holds the settings and save action for all games: " + open);
+            && Has(open, "Script name") && !Has(open, "Save self-play settings") && !Has(open, "Duel"),
+        "unfolded, the settings are there for all games, with nothing to save: " + open);
     // Numbers are typed here as on the pages.
-    ImGui::ActivateItemByID(ImHashStr("Policies kept", 0, ImHashStr("launch")));
-    CompetitionFrame(project, existingPlan, true);
-    ImGui::GetIO().AddInputCharactersUTF8("480");
-    CompetitionFrame(project, existingPlan, true);
-    for (bool const down : {true, false})
-    {
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+    auto const typePolicies = [&](char const* number) {
+        ImGuiID const field = ImHashStr("##kept", 0, ImHashStr("launch"));
+        ImGui::ActivateItemByID(ImHashStr("", 0, field));
         CompetitionFrame(project, existingPlan, true);
-    }
-    std::string const typed = CompetitionFrame(project, existingPlan, true);
-    Check(Has(typed, "64") && Has(typed, "Unsaved self-play settings"), "the number of policies is typed, within its bounds: " + typed);
+        ImGui::GetIO().AddInputCharactersUTF8(number);
+        CompetitionFrame(project, existingPlan, true);
+        for (bool const down : {true, false})
+        {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, down);
+            CompetitionFrame(project, existingPlan, true);
+        }
+        return CompetitionFrame(project, existingPlan, true);
+    };
+    std::string const typed = typePolicies("480");
+    Check(Has(typed, "64") && Has(typed, "not saved") && Has(typed, "Save self-play settings"),
+        "the number of policies is typed, within its bounds, then it can be saved: " + typed);
     ImGui::ActivateItemByID(ImHashStr("Reload settings", 0, ImHashStr("launch")));
     CompetitionFrame(project, existingPlan, true);
-    Check(!Has(CompetitionFrame(project, existingPlan, true), "Unsaved self-play"), "Reload takes it back");
+    Check(!Has(CompetitionFrame(project, existingPlan, true), "not saved"), "Reload takes it back");
     Arguments removed{"train", "--resume"};
     existingPlan.Apply(schema::ProjectCommand::Train, removed);
     Check(removed == Arguments{"train", "--resume"},
@@ -287,6 +294,7 @@ void SelfPlayOptions(fs::path const& root)
     existingPlan.Apply(schema::ProjectCommand::Train, arguments);
     Check(arguments == project.program.train->arguments, "checking self-play explicitly adds the selected plan");
     WriteText(project.root / "matches.json", runtime::CompetitionText({}) + "\n");
+    typePolicies("12");
     Check(Has(activate("Save self-play settings"), "Settings changed on disk"),
         "a file edited externally cannot be overwritten without reloading");
     if (fs::path const home = editor::DefaultProjectsFolder().parent_path(); !home.empty())

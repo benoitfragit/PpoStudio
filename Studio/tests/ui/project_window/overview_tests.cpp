@@ -300,13 +300,14 @@ void OverviewAfterTraining(std::filesystem::path const& into)
                 && view.find("Curriculum") != std::string::npos,
             "the Overview draws the last training and the curriculum line: " + view);
 
-        // Run: the run in one sentence, the viewer, the health line, four tabs, the last console line.
+        // Run: the verdict, the run in figures, the views, the last console line.
         window.Show(Section::Run);
         Frame(window);
         Frame(window, &text);
         std::string const run = ViewText(text);
-        Check(run.find("Update 3 \xC2\xB7 trained") != std::string::npos && run.find("[ Open viewer ]") != std::string::npos,
-            "the header of Run sums the run up and offers the viewer: " + run);
+        Check(run.find("\n    Update\n    3\n") != std::string::npos && run.find("\n    Trained\n") != std::string::npos
+                && run.find("Open viewer") == std::string::npos,
+            "the first card of Run sums the run up; without a visualiser no viewer is offered: " + run);
         Check(run.find("\nStage 1 of 2: near \xC2\xB7 ") != std::string::npos && run.find(", moves on at 80 %\n") != std::string::npos
                 && run.find("curriculum stage") == std::string::npos,
             "the stage of the curriculum has a line of its own under the run, which no width cuts: " + run);

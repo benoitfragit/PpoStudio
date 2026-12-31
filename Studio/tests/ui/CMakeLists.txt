@@ -151,6 +151,16 @@ add_executable(PPOKitStudioConsoleTests console_view_tests.cpp)
 target_link_libraries(PPOKitStudioConsoleTests PRIVATE ppokit_studio_view)
 add_test(NAME PPOKitStudioConsoleTests COMMAND PPOKitStudioConsoleTests)
 
+# The curves of the pages: labels, reading under the pointer, levels, colours.
+add_executable(PPOKitStudioCurveTests plot_curve_tests.cpp)
+target_link_libraries(PPOKitStudioCurveTests PRIVATE ppokit_studio_view)
+add_test(NAME PPOKitStudioCurveTests COMMAND PPOKitStudioCurveTests)
+
+# The self-play section of the launch settings, headless.
+add_executable(PPOKitStudioSelfPlayTests competition_panel_tests.cpp)
+target_link_libraries(PPOKitStudioSelfPlayTests PRIVATE ppokit_studio_view)
+add_test(NAME PPOKitStudioSelfPlayTests COMMAND PPOKitStudioSelfPlayTests)
+
 # The command line check validates a graph without a window.
 add_test(NAME PPOKitStudioCheckBlueGraph
     COMMAND ppokit-studio --check "${_ppokit_blue_task}" "${_ppokit_blue}/graph_blocks.json")

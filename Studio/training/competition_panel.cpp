@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "competition_panel.hpp"
+#include "card.hpp"
 #include "file_dialogs.hpp"
+#include "launch_settings.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/recent_projects.hpp"
@@ -57,11 +60,25 @@ auto PlanOption(std::vector<std::string> const& args)
         throw std::runtime_error("Give --competition one settings file in project.json, for example competition.json.");
     return flag;
 }
-/** @brief Width of what fills the panel. Not that of the window: the window takes the width of its contents, and the two would grow together once it scrolls. */
+/** @brief Width of a field, that of the other launch settings, and of a number, in font sizes. */
+constexpr float FieldInEms = 15.F;
+constexpr float NumberFieldInEms = 8.F;
+/** @brief Lines of scores shown at once: more of them scroll. */
+constexpr int ScoreRows = 9;
+
+/** @brief Width of a field. Not what the window leaves: the window takes the width of its contents, and the two would grow together once it scrolls. */
 float FieldWidth()
 {
-    constexpr float FieldWidthInEms = 26.5F;
-    return ImGui::GetFontSize() * FieldWidthInEms;
+    return ImGui::GetFontSize() * FieldInEms;
+}
+
+/** @brief The name of a setting; its field comes next, in the column of the other launch settings. */
+void Row(char const* label, char const* help)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    HelpMark(help);
+    ImGui::SameLine(ImGui::GetFontSize() * LaunchValueColumnInEms);
 }
 } // namespace
 
@@ -157,67 +174,72 @@ void CompetitionPanel::Results(schema::Project const& project)
     results_ = text.str();
 }
 
-bool CompetitionPanel::DrawSettings(schema::Project const& project)
+void CompetitionPanel::DrawPlan(schema::Project const& project)
 {
-    if (valid_)
-    {
-        if (ImGui::Checkbox("Train against frozen opponents", &enabled_)) explicitChoice_ = true;
-        HelpMark("Train against saved versions of your agent. This choice lasts for the session.");
-    }
-    bool const advanced = ImGui::TreeNodeEx("Advanced", ImGuiTreeNodeFlags_NoTreePushOnOpen);
-    if (valid_ && (dirty_ || (enabled_ && !original_)))
-    {
-        ImGui::SameLine();
-        ImGui::TextColored(HealthColor(editor::Health::Watch), "Unsaved self-play settings");
-        HelpMark("Open Advanced to save or reload the settings before training.");
-    }
-    if (advanced)
-    {
-        if (valid_)
-        {
-            float const width = 8.F * ImGui::GetFontSize();
-            ImGui::SetNextItemWidth(width);
-            dirty_ |= ImGui::InputInt("Snapshot every (updates)", &plan_.every);
-            HelpMark("How often a saved version joins the opponents.");
-            ImGui::SetNextItemWidth(width);
-            dirty_ |= ImGui::InputInt("Policies kept", &plan_.keep);
-            plan_.keep = std::clamp(plan_.keep, 1, MostPoliciesKept);
-            HelpMark("Maximum number of frozen versions available to play against.");
-            ImGui::SetNextItemWidth(width);
-            dirty_ |= ImGui::InputDouble("Script share (0 to 1)", &plan_.scripted, 0, 0, "%.3f");
-            HelpMark("The chance of playing the script instead of a frozen opponent. Use 0.5 for half the games.");
-            ImGui::SetNextItemWidth(width);
-            dirty_ |= ImGui::InputText("Script name", script_.data(), script_.size());
-            HelpMark("Use a script name supported by the game.");
-            if (ImGui::Button("Save self-play settings")) Save(project);
-            HelpMark("Save before training. Choose From scratch to use a changed plan.");
-            ImGui::SameLine();
-        }
-        if (ImGui::Button("Reload settings")) Load(project);
-    }
-    return advanced;
+    bool const unsaved = dirty_ || (enabled_ && !original_);
+    if (!FoldLine("Self-play settings", unsaved ? "not saved" : nullptr, shown_)) return;
+    float const width = NumberFieldInEms * ImGui::GetFontSize();
+    Row("Snapshot every", "How often a saved version joins the opponents.");
+    ImGui::SetNextItemWidth(width);
+    dirty_ |= ImGui::InputInt("updates##every", &plan_.every);
+    Row("Policies kept", "Maximum number of frozen versions available to play against.");
+    ImGui::SetNextItemWidth(width);
+    dirty_ |= ImGui::InputInt("##kept", &plan_.keep);
+    plan_.keep = std::clamp(plan_.keep, 1, MostPoliciesKept);
+    Row("Script share (0 to 1)", "The chance of playing the script instead of a frozen opponent. Use 0.5 for half the games.");
+    ImGui::SetNextItemWidth(width);
+    dirty_ |= ImGui::InputDouble("##share", &plan_.scripted, 0, 0, "%.3f");
+    Row("Script name", "Use a script name supported by the game.");
+    ImGui::SetNextItemWidth(FieldWidth());
+    dirty_ |= ImGui::InputText("##script", script_.data(), script_.size());
+    if (!unsaved) return;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetFontSize() * LaunchValueColumnInEms);
+    if (ImGui::Button("Save self-play settings")) Save(project);
+    ItemTooltip("Save before training. Choose From scratch to use a changed plan.");
+    ImGui::SameLine();
+    if (ImGui::Button("Reload settings")) Load(project);
+    ItemTooltip("Takes the settings of the file again.");
 }
 
-void CompetitionPanel::DrawScores(schema::Project const& project, bool opening, bool advanced)
+void CompetitionPanel::DrawOpponent(schema::Project const& project)
 {
-    if (ImGui::Button("Refresh training matches") || opening)
-    {
-        try { Results(project); }
-        catch (nlohmann::json::exception const&) { results_ = "Match scores unavailable"; }
-    }
-    HelpMark("Wins, draws and losses from the learner's side in the latest saved run.");
+    Row("Evaluation opponent", "Leave blank for the usual evaluation. Choose a .ppokit policy for a separate score in Evaluation.");
+    bool const browse = NativeDialogsAvailable();
+    ImGui::SetNextItemWidth(FieldWidth() - (browse ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.F));
+    ImGui::InputTextWithHint("##opponent", "none", opponent_.data(), opponent_.size());
+    if (!browse) return;
+    ImGui::SameLine();
+    if (!IconButton("choose-opponent", StudioIcon::Open, "Choose an opponent policy")) return;
+    auto const file = PickPolicy(project.Checkpoints());
+    if (!file) return;
+    auto const path = file->u8string();
+    if (path.size() >= opponent_.size()) throw std::runtime_error("Choose a shorter file path.");
+    std::copy_n(path.c_str(), path.size() + 1, opponent_.begin());
+}
+
+void CompetitionPanel::DrawScores(schema::Project const& project)
+{
+    Row("Training matches", "Wins, draws and losses from the learner's side in the latest saved run.");
+    if (ImGui::Button("Refresh")) ReadResults(project);
+    ItemTooltip("Reads the latest save again.");
     if (results_.empty())
     {
-        MutedWrapped("No training matches yet");
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        FaintLine("none yet");
         return;
     }
-    // On a short screen keep the headings, overall result and script visible above Done.
-    bool const compact = advanced && ImGui::GetMainViewport()->WorkSize.y < 50.F * ImGui::GetFontSize();
-    int const rows = compact ? 3 : 9;
-    bool const scroll = std::count(results_.begin(), results_.end(), '\n') > rows;
-    if (scroll) ImGui::BeginChild("match-scores", ImVec2(FieldWidth(), static_cast<float>(rows) * ImGui::GetTextLineHeight()));
+    bool const scroll = std::count(results_.begin(), results_.end(), '\n') > ScoreRows;
+    if (scroll) ImGui::BeginChild("match-scores", ImVec2(ImGui::GetFontSize() * LaunchValueColumnInEms + FieldWidth(),
+        static_cast<float>(ScoreRows) * ImGui::GetTextLineHeightWithSpacing()));
     ImGui::TextUnformatted(results_.c_str());
     if (scroll) ImGui::EndChild();
+}
+
+void CompetitionPanel::ReadResults(schema::Project const& project)
+{
+    try { Results(project); }
+    catch (nlohmann::json::exception const&) { results_ = "Match scores unavailable"; }
 }
 
 void CompetitionPanel::Draw(schema::Project const& project, std::vector<fs::path> const& programs)
@@ -225,33 +247,21 @@ void CompetitionPanel::Draw(schema::Project const& project, std::vector<fs::path
     bool const opening = !offered_ || ImGui::IsWindowAppearing();
     if (opening) offered_ = OffersMatches(project, programs);
     if (!*offered_) return;
-    ImGui::SeparatorText("Self-play and opponents");
     try
     {
         if (opening && !dirty_ && !explicitChoice_) Load(project);
-        bool const advanced = DrawSettings(project);
-        ImGui::TextUnformatted("Evaluation opponent (optional)");
-        HelpMark("Leave blank for the usual evaluation. Choose a .ppokit policy for a separate score in Evaluation.");
-        bool const browse = NativeDialogsAvailable();
-        ImGui::SetNextItemWidth(FieldWidth() - (browse ? ImGui::GetFrameHeight() + 2.F * ImGui::GetStyle().ItemSpacing.x : 0.F));
-        ImGui::InputTextWithHint("##opponent", "checkpoints/policy.ppokit", opponent_.data(), opponent_.size());
-        if (browse)
+        if (opening) ReadResults(project);
+        if (valid_)
         {
-            ImGui::SameLine();
-            if (IconButton("choose-opponent", StudioIcon::Open, "Choose an opponent policy"))
-            {
-                if (auto const file = PickPolicy(project.Checkpoints()))
-                {
-                    auto const path = file->u8string();
-                    if (path.size() >= opponent_.size()) throw std::runtime_error("Choose a shorter file path.");
-                    std::copy_n(path.c_str(), path.size() + 1, opponent_.begin());
-                }
-            }
+            Row("Self-play", "Train against saved versions of your agent. This choice lasts for the session.");
+            if (ImGui::Checkbox("Train against frozen opponents", &enabled_)) explicitChoice_ = true;
         }
-        DrawScores(project, opening, advanced);
+        DrawOpponent(project);
+        DrawScores(project);
+        if (valid_) DrawPlan(project);
+        else if (ImGui::Button("Reload settings")) Load(project);
     }
     catch (std::exception const& error) { message_ = error.what(); }
-    if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());
-    ImGui::Separator();
+    if (!message_.empty()) StatusLine(editor::Health::Watch, message_.c_str());
 }
 } // namespace ppokit::studio

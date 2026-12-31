@@ -6,7 +6,9 @@
  *        a status line in plain words, settings that say "default" or offer Reset, the link
  *        to the advanced settings, and a sentence with blanks that wraps in a narrow column.
  */
+#include "card.hpp"
 #include "form_panel.hpp"
+#include "segments.hpp"
 #include "studio_icons.hpp"
 #include "stepper.hpp"
 #include "studio_theme.hpp"
@@ -559,6 +561,75 @@ void TheDotOfATabIsBesideTheHelp()
         "the help of a tab has the size of the text, not of the names of the tabs");
 }
 
+/** @brief The dot of a choice comes and goes while a page is read: no name moves, and the dot keeps to its choice. */
+void TheDotOfAChoiceMovesNothing()
+{
+    auto const draw = [](bool marked) {
+        return [marked]() {
+            studio::Segments("views", {{"Rewards", "", false}, {"Learning", "", marked}, {"Probes", "", false}}, 0);
+        };
+    };
+    Frame(draw(false));
+    ImVec2 const learning = studio::SegmentCenter(1);
+    ImVec2 const probes = studio::SegmentCenter(2);
+    Check(Drawn(studio::HealthColor(editor::Health::Watch)).IsInverted(), "a choice without a remark has no dot");
+    Frame(draw(true));
+    ImRect const dot = Drawn(studio::HealthColor(editor::Health::Watch));
+    Check(!dot.IsInverted() && dot.Min.x > learning.x && dot.Max.x < probes.x, "the dot is in its choice");
+    Check(studio::SegmentCenter(1).x == learning.x && studio::SegmentCenter(2).x == probes.x, "and moves neither its name nor the next one");
+}
+
+/** @brief A text with exactly its width is drawn whole, wherever the rounding puts it. */
+void ATextThatFitsIsNeverCut()
+{
+    static constexpr char Words[] = "Training."; // static: read in the lambdas under it
+    auto const glyphs = [](float left, float missing) {
+        int vertices = 0;
+        Frame([&]() {
+            ImGui::SetCursorScreenPos(ImVec2(left, 20.F));
+            int const first = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+            studio::TrimmedText(Words, ImGui::CalcTextSize(Words).x - missing, studio::MutedText);
+            vertices = ImGui::GetWindowDrawList()->VtxBuffer.Size - first;
+        });
+        return vertices / 4;
+    };
+    int const whole = static_cast<int>(sizeof(Words)) - 1;
+    bool fits = true;
+    for (int place = 0; place < 400; ++place) fits = fits && glyphs(20.F + 0.37F * static_cast<float>(place), 0.F) == whole;
+    Check(fits, "a text that fits keeps all its letters");
+    Check(glyphs(20.F, 12.F) != whole, "one that does not is cut");
+}
+
+int errors = 0;
+
+/** @brief Figures out of sight, or in a window too small for them, are skipped without an error of ImGui. */
+void FiguresOutOfSightAreSkipped()
+{
+    ImGuiContext& context = *ImGui::GetCurrentContext();
+    context.ErrorCallback = [](ImGuiContext*, void*, char const*) { ++errors; };
+    bool const stops = ImGui::GetIO().ConfigErrorRecoveryEnableAssert;
+    ImGui::GetIO().ConfigErrorRecoveryEnableAssert = false;
+    auto const draw = [](float top, bool read) {
+        return [top, read]() {
+            // ImGui hides nothing from a log: without one, a card out of sight is skipped.
+            if (!read) ImGui::LogFinish();
+            ImGui::SetCursorPosY(top);
+            studio::BeginCard("card", "Card");
+            studio::BeginFigures("figures", 2);
+            studio::DrawFigure({"Update", "100", "ended", editor::Health::Unknown, ""});
+            studio::DrawFigure({"Success", "56 %", "goal 95 %", editor::Health::Watch, ""});
+            studio::EndFigures();
+            studio::EndCard();
+        };
+    };
+    Frame(draw(0.F, true));
+    Check(Has(Frame(draw(0.F, true)), "56 %"), "the figures of a card are drawn");
+    for (float const top : {20000.F, 20000.F, 0.F, 20000.F, 20000.F}) Frame(draw(top, false));
+    Check(errors == 0, "a card out of sight ends no table that was not begun");
+    ImGui::GetIO().ConfigErrorRecoveryEnableAssert = stops;
+    context.ErrorCallback = nullptr;
+}
+
 /** @brief The accent says "this one works now": it never colors what cannot be clicked. */
 void TheAccentMarksWhatCanBeClicked()
 {
@@ -801,6 +872,9 @@ int Run()
     ATextThatFitsIsNeverCut();
     BarsStayInsideTheirWidth();
     TheDotOfATabIsBesideTheHelp();
+    TheDotOfAChoiceMovesNothing();
+    ATextThatFitsIsNeverCut();
+    FiguresOutOfSightAreSkipped();
     DimmedButtonsHaveAnOutline();
     DialogsAnswerTheSameEverywhere();
     DialogsStayBesideTheGame();

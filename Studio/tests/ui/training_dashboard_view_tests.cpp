@@ -11,7 +11,9 @@
  */
 #include "training_dashboard_view.hpp"
 #include "plot_curve.hpp"
+#include "segments.hpp"
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include "ppokit/editor/run_report.hpp"
 
@@ -69,6 +71,7 @@ void Frame(studio::TrainingDashboardView& view, std::string* text = nullptr)
     {
         ImGui::LogToBuffer(6);
     }
+    view.DrawHeader();
     view.Draw();
     if (text != nullptr)
     {
@@ -436,7 +439,7 @@ void NarrowPage()
         std::string const verdict = TabText(view, Tab::Rewards);
         ImGuiWindow const* const window = ImGui::FindWindowByName("dashboard");
         Check(Has(verdict, "Varies from update to update") && window->DC.CursorMaxPos.x <= window->WorkRect.Max.x + 1.F,
-            "a long verdict wraps: " + std::to_string(window->DC.CursorMaxPos.x) + " " + verdict);
+            "a long remark stays in the page: " + std::to_string(window->DC.CursorMaxPos.x) + " " + verdict);
         io.DisplaySize = usual;
         Frame(view);
     }
@@ -459,29 +462,31 @@ void VerdictsFirst()
                 && Has(rewards, "Where the return comes from") && Has(rewards, "Path") && Has(rewards, "+9")
                 && Has(rewards, "Crash") && Has(rewards, "-3"),
             "Rewards: the return and what its trend means, then each channel with its reward per episode: " + rewards);
-        Check(!Has(rewards, "Reward per channel") && Has(rewards, "Show the reward curves per channel")
+        Check(!Has(rewards, "Per step (weighted)") && Has(rewards, "Curve of each reward")
                 && !Has(rewards, "Weight history"),
-            "the curves per channel are behind a link; no weight changed, so no history link");
+            "the curves of the rewards are folded; no weight changed, so no history");
         view.SetCurvesShown(true);
-        Check(Has(TabText(view, Tab::Rewards), "Reward per channel"), "the link shows the curves per channel");
+        Check(Has(TabText(view, Tab::Rewards), "Per step (weighted)"), "unfolded, they are there");
         view.SetCurvesShown(false);
 
         std::string const learning = TabText(view, Tab::Learning);
         Check(Has(learning, "No known problem pattern") && !Has(learning, "Why isn't learning"),
             "Learning assistant abstains on incomplete evidence");
-        Check(Has(learning, "Is the policy changing at a safe pace?") && Has(learning, "approximate KL, clip fraction")
-                && Has(learning, "Within target.") && Has(learning, "0.009 \xC2\xB7 within target 0.02")
+        Check(Has(learning, "Is the policy changing at a safe pace?") && Has(learning, "Policy change")
+                && Has(learning, "Clipped samples") && Has(learning, "Within target.") && Has(learning, "0.009 \xC2\xB7 within target 0.02")
                 && Has(learning, "12 % \xC2\xB7 under 30 %"),
-            "Learning: a question, its technical name, the verdict, then every number with its meaning: " + learning);
+            "Learning: a question, the verdict, then every number with its plain name and its meaning: " + learning);
         Check(Has(learning, "Is it still exploring?") && Has(learning, "Average policy entropy changed little. This alone cannot confirm exploration.")
                 && Has(learning, "Does the critic track changes in its targets?") && Has(learning, "82 % of target variance"),
             "the three questions are asked");
         Check(learning.find("Within target.") < learning.find("0.009 \xC2\xB7 within target"),
             "the verdict comes before the figures and their curves");
-        Check(!Has(learning, "in Training") && Has(learning, "Show policy loss") && !Has(learning, "Policy loss\n"),
-            "nothing to change: no link to a setting; the policy loss is behind its link: " + learning);
+        Check(!Has(learning, "Open \"") && Has(learning, "Other statistics") && !Has(learning, "Policy loss"),
+            "nothing to change: no link to a setting; the policy loss is folded: " + learning);
         view.SetOtherStatisticsShown(true);
-        Check(Has(TabText(view, Tab::Learning), "Hide policy loss"), "the link shows the policy loss");
+        std::string const others = TabText(view, Tab::Learning);
+        Check(Has(others, "Policy loss"), "unfolded, the policy loss is there");
+        Check(Has(others, "The same at every update"), "what never changes is a number, not a flat curve: " + others);
         Check(!view.TakeSettingRequest(), "no setting was asked for");
 
         std::string const speed = TabText(view, Tab::Speed);
@@ -500,9 +505,9 @@ void VerdictsFirst()
         Check(Has(learning, "Needs attention: critic fit, policy change."),
             "a troubled run names what to look at: " + learning);
         Check(Has(learning, "Too large: lower the learning rate.") && Has(learning, "0.09 \xC2\xB7 above target 0.02")
-                && Has(learning, "Open \"Learning rate\" in Training")
+                && Has(learning, "Open \"Learning rate\"")
                 && Has(learning, "Worse than a constant. Check target scale and value loss.")
-                && !Has(learning, "Open \"Critic learning rate\" in Training"),
+                && !Has(learning, "Open \"Critic learning rate\""),
             "link the actor setting without prescribing a critic learning rate: " + learning);
     }
     std::error_code ignored;
@@ -611,15 +616,15 @@ void RunState()
     studio::TrainingDashboardView view(path);
     std::string text;
     Frame(view, &text);
-    Check(view.Trains() && Has(text, "training (last update"), "a journal just written is a run that trains: " + text);
+    Check(view.Trains() && Has(text, "training \xC2\xB7 "), "a journal just written is a run that trains: " + text);
     view.TrainingEnded();
     text.clear();
     Frame(view, &text);
-    Check(!view.Trains() && Has(text, "ended (last update"), "its end is shown at once: " + text);
+    Check(!view.Trains() && Has(text, "ended ") && Has(text, " ago"), "its end is shown at once: " + text);
     view.TrainingStarted();
     text.clear();
     Frame(view, &text);
-    Check(view.Trains() && Has(text, "starting (no new update yet)"), "started again, it is not ended: " + text);
+    Check(view.Trains() && Has(text, "starting"), "started again, it is not ended: " + text);
     view.TrainingEnded();
     // Started again from a terminal: the journal is written after that end.
     std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
@@ -634,8 +639,9 @@ void RunState()
 }
 
 /**
- * @brief While a run trains its verdict changes at any update: the tabs, the curve and the weights
- *        under it stay where they are, however long the sentence, and so does "Open report".
+ * @brief While a run trains its verdict changes at any update: the views, the curve and the weights
+ *        under it stay where they are, however long the sentence, and so does the menu of the header.
+ *        They are at the same place once the run has ended.
  */
 void StaysInPlaceWhileItTrains()
 {
@@ -648,14 +654,13 @@ void StaysInPlaceWhileItTrains()
     {
         float tabs = 0.F;
         float end = 0.F;
-        float report = 0.F;
+        float menu = 0.F;
     };
     auto const place = [](studio::TrainingDashboardView& view) {
         Frame(view);
         Frame(view);
         ImGuiWindow const* const window = ImGui::FindWindowByName("dashboard");
-        return Place{ImGui::GetCurrentContext()->TabBars.GetByIndex(0)->BarRect.Min.y, window->DC.CursorMaxPos.y + window->Scroll.y,
-            view.ReportButtonCenter().x};
+        return Place{studio::SegmentCenter(0).y, window->DC.CursorMaxPos.y + window->Scroll.y, studio::ViewActionCenter(1).x};
     };
     // One update more each time: the return rises, then varies with one episode per update, then the updates are too large.
     auto const write = [&path](std::uint64_t updates, int shape) {
@@ -695,12 +700,12 @@ void StaysInPlaceWhileItTrains()
         if (updates == 51) first = now;
         Frame(view, &text);
         Check(Has(text, shape == 0 ? "Nothing to change." : "with no clear fall"), "the sentence follows the run: " + text);
-        Check(now.tabs == first.tabs && now.end == first.end && now.report == first.report,
+        Check(now.tabs == first.tabs && now.end == first.end && now.menu == first.menu,
             "nothing moves at update " + std::to_string(updates) + ": tabs " + std::to_string(first.tabs) + " then "
                 + std::to_string(now.tabs) + ", end " + std::to_string(first.end) + " then " + std::to_string(now.end)
-                + ", report " + std::to_string(first.report) + " then " + std::to_string(now.report));
+                + ", menu " + std::to_string(first.menu) + " then " + std::to_string(now.menu));
     }
-    // A longer sentence takes the place it needs, once.
+    // A sentence too long for its line is cut there, whole in its tooltip.
     write(++updates, 2);
     view.Refresh();
     Place const longest = place(view);
@@ -709,10 +714,11 @@ void StaysInPlaceWhileItTrains()
     write(++updates, 0);
     view.Refresh();
     Place const after = place(view);
-    Check(longest.tabs >= first.tabs && after.tabs == longest.tabs && after.end == longest.end,
-        "and nothing moves back when a shorter one follows");
+    Check(longest.tabs == first.tabs && longest.end == first.end && after.tabs == first.tabs && after.end == first.end,
+        "a long sentence moves nothing, nor the shorter one that follows");
     view.TrainingEnded();
-    Check(place(view).end < after.end, "once the run has ended the page is as short as its text");
+    Place const rest = place(view);
+    Check(rest.tabs == first.tabs && rest.end == first.end && rest.menu == first.menu, "at rest the page is the one of the run that trains");
     io.DisplaySize = previous;
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
@@ -729,10 +735,7 @@ void SharedTraining()
         studio::TrainingDashboardView view(folder / "metrics.jsonl");
         view.Refresh();
         if (!trains) view.TrainingEnded();
-        Frame(view);
-        std::string text;
-        Frame(view, &text);
-        return text;
+        return TabText(view, studio::TrainingDashboardView::Tab::Speed);
     };
     std::string const alone = draw(true);
     Check(!Has(alone, "PC-Salon") && !Has(alone, "computer"), "a training of one computer says nothing of computers: " + alone);
@@ -779,18 +782,18 @@ void TerminalRun()
         std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
         view.Refresh();
         after(std::chrono::milliseconds(1100));
-        Check(view.TrainsElsewhere() && view.Trains() && Has(text, "training (last update"), "it trains in a terminal: " + text);
+        Check(view.TrainsElsewhere() && view.Trains() && Has(text, "training \xC2\xB7 "), "it trains in a terminal: " + text);
     }
     std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now());
     view.Refresh();
     after(std::chrono::milliseconds(1100));
-    Check(!view.TrainsElsewhere() && !view.Trains() && Has(text, "ended (last update"), "its end is said at once: " + text);
+    Check(!view.TrainsElsewhere() && !view.Trains() && Has(text, "ended "), "its end is said at once: " + text);
     std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
     studio::TrainingDashboardView opened(path);
     opened.PollElsewhere();
     text.clear();
     Frame(opened, &text);
-    Check(Has(text, "ended (last update"), "a project opened long after says it too, not \"stopped or paused\": " + text);
+    Check(Has(text, "ended "), "a project opened long after says it too, not \"stopped or paused\": " + text);
     std::filesystem::remove_all(folder);
 }
 
@@ -812,27 +815,39 @@ void Report()
     });
     auto const click = [&view] {
         ImGuiIO& io = ImGui::GetIO();
-        ImVec2 const point = view.ReportButtonCenter();
-        io.AddMousePosEvent(point.x, point.y);
+        auto const press = [&io, &view](ImVec2 point) {
+            io.AddMousePosEvent(point.x, point.y);
+            Frame(view);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            Frame(view);
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            Frame(view);
+        };
         Frame(view);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        press(studio::ViewActionCenter(1));
+        // A menu takes its size in the frame that opens it.
         Frame(view);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-        Frame(view);
+        ImGuiContext const& context = *ImGui::GetCurrentContext();
+        Check(context.OpenPopupStack.Size == 1, "the menu of the header opens");
+        if (context.OpenPopupStack.Size != 1 || context.OpenPopupStack[0].Window == nullptr) return;
+        // Its first entry, under the padding of the menu.
+        ImGuiWindow const& menu = *context.OpenPopupStack[0].Window;
+        press(ImVec2(menu.Pos.x + 0.5F * menu.Size.x, menu.DC.CursorStartPos.y + 0.5F * ImGui::GetTextLineHeight()));
+        Check(context.OpenPopupStack.Size == 0, "the choice of an entry closes the menu");
         io.AddMousePosEvent(-1.F, -1.F);
     };
     auto const until = [&view](char const* part) {
-        std::string text;
-        for (int attempt = 0; attempt < 500 && !Has(text, part); ++attempt)
+        for (int attempt = 0; attempt < 500; ++attempt)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            text.clear();
-            Frame(view, &text);
+            Frame(view);
+            view.PollReport();
+            if (std::optional<studio::ReportNotice> const notice = view.TakeReportNotice()) return Has(notice->text, part);
         }
-        return Has(text, part);
+        return false;
     };
     Frame(view);
-    Check(view.ReportButtonCenter().x > 0.F && !std::filesystem::exists(report), "the report is written on demand only");
+    Check(!std::filesystem::exists(report) && !view.TakeReportNotice(), "the report is written on demand only");
     click();
     Check(until("it should open in your browser") && opened == std::vector<std::filesystem::path>{report}
             && std::filesystem::file_size(report) > 0,
@@ -840,11 +855,7 @@ void Report()
     works = false;
     click();
     Check(until("Report written. Open it in a browser"), "without a browser the page says where the report is");
-    std::string next;
-    view.TrainingStarted();
-    Frame(view, &next);
-    Check(!Has(next, "Report written"), "a training that starts takes away the line about the report of the one before: " + next);
-    view.TrainingEnded();
+    Check(!view.TakeReportNotice(), "what became of the report is said once");
     std::filesystem::remove(report);
     std::filesystem::create_directories(report / "not-a-file");
     click();
@@ -900,10 +911,10 @@ int Run()
     {
         using Tab = studio::TrainingDashboardView::Tab;
         std::string const young = TabText(view, Tab::Rewards);
-        Check(Has(young, "Return per episode") && Has(young, "Needs about 15 updates to show a trend."),
+        Check(Has(young, "Return per episode") && Has(young, "Needs about 15 updates to show a trend.") && Has(young, "too early to say"),
             "four updates: the return has no trend yet, and says so: " + young);
         Check(Has(young, "Weight history")
-                && !Has(young, "change a weight and it applies to the running training")
+                && !Has(young, "Apply at next update")
                 && Has(young, "Distance to the targets") && Has(young, "Control effort"),
             "a run the studio does not supervise shows its weights read-only "
             "and offers the history of the change it journaled: " + young);
@@ -911,12 +922,13 @@ int Run()
         Check(Has(TabText(view, Tab::Rewards), "From update 5:"), "the weight history lists the change");
         view.SetHistoryShown(false);
         std::string const probes = TabText(view, Tab::Probes);
-        Check(Has(probes, "No block measurements in this run yet.") && Has(probes, "Launch settings > Probes") && !Has(probes, "restart the run"), "without probes the tab keeps its explanation: " + probes);
+        Check(Has(probes, "This run does not measure its blocks") && Has(probes, "Launch settings") && !Has(probes, "Blocks of the network"),
+            "without probes the view says what gives them, and nothing else: " + probes);
         std::string const speed = TabText(view, studio::TrainingDashboardView::Tab::Speed);
         Check(Has(speed, "This journal has no timing"), "without timing, Speed says why it is empty: " + speed);
         std::string const compare = TabText(view, Tab::Compare);
-        Check(Has(compare, "A is the reference project") && Has(compare, "Compare runs"),
-            "Compare identifies the two runs and waits for an explicit request: " + compare);
+        Check(Has(compare, "Compare with another project") && Has(compare, "Nothing compared yet"),
+            "Compare asks for the other run and waits for an explicit request: " + compare);
         {
             std::filesystem::path const untrained = std::filesystem::temp_directory_path() / "ppokit_dashboard_untrained";
             std::filesystem::remove_all(untrained);
@@ -951,7 +963,7 @@ int Run()
             std::filesystem::remove_all(untrained);
         }
         std::string const settings = TabText(view, Tab::Settings);
-        Check(Has(settings, "Read only: as at the start of this run.") && Has(settings, "Horizon (gamma)"),
+        Check(Has(settings, "as at the start of this run") && Has(settings, "Horizon (gamma)"),
             "Settings: the run's hyper-parameters, read only: " + settings);
         {
             std::filesystem::path const dqnPath = std::filesystem::temp_directory_path() / "ppokit_dashboard_dqn_tests.jsonl";
@@ -1006,21 +1018,24 @@ int Run()
     {
         std::string probes;
         Frame(view, &probes);
-        Check(Has(probes, "[ Actor ]") && Has(probes, "[ Output spread ]") && Has(probes, "[ Gradient size ]")
+        Check(Has(probes, "Actor") && Has(probes, "Output spread") && Has(probes, "Gradient size")
                 && Has(probes, "of the outputs of 'trunk' are exactly zero") && !Has(probes, "looks healthy"),
             "Probes: the network and the statistic are choices, and a block with a problem gets its remark: " + probes);
-        Check(Has(probes, "Inspect block values") && Has(probes, "64 values")
-                && Has(probes, "Mean 0 / SD 0.5") && Has(probes, "0.01"),
+        Check(Has(probes, "Values of each block") && !Has(probes, "0 / 0.5"), "the numbers of the blocks are folded: " + probes);
+        view.SetBlockValuesShown(true);
+        probes = TabText(view, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(probes, "Mean / SD") && Has(probes, "64") && Has(probes, "0 / 0.5") && Has(probes, "0.01"),
             "inspection reports the observed outputs and parameter gradient: " + probes);
         auto const original = io.DisplaySize;
         io.DisplaySize.x = 480.F;
         Frame(view);
         Frame(view, &probes);
-        auto const first = probes.find("[ Actor ]");
-        auto const last = probes.find("[ Gradient size ]");
-        Check(first != std::string::npos && last != std::string::npos && probes.find('\n', first) < last,
-            "a narrow column wraps the probe buttons before Gradient size: " + probes);
+        ImGuiWindow const* const window = ImGui::FindWindowByName("dashboard");
+        Check(Has(probes, "Output spread") && window->DC.CursorMaxPos.x <= window->WorkRect.Max.x + 1.F,
+            "in a narrow page the choice of the statistic stays in it: " + std::to_string(window->DC.CursorMaxPos.x) + " of "
+                + std::to_string(window->WorkRect.Max.x) + " " + probes);
         io.DisplaySize = original;
+        view.SetBlockValuesShown(false);
         for (editor::ProbeStatistic const statistic : editor::ProbeStatistics)
         {
             view.SelectProbes(0, statistic);
@@ -1037,10 +1052,11 @@ int Run()
         view.SetSupervisor(&supervisor);
         Check(Pump(supervisor, view, [&] { return supervisor.Connected(); }), "the run joins the studio's session");
         std::string const supervised = TabText(view, studio::TrainingDashboardView::Tab::Rewards);
-        Check(Has(supervised, "change a weight and it applies to the running training")
-                && !Has(supervised, "Weights can be changed while a training started from the studio"),
-            "a supervised training takes weight changes, and the tab says so: " + supervised);
+        Check(!Has(supervised, "Apply at next update") && !Has(supervised, "Discard"), "nothing to apply before a weight is changed: " + supervised);
         view.Weights().SetDraft(0, 2.0);
+        std::string const edited = TabText(view, studio::TrainingDashboardView::Tab::Rewards);
+        Check(Has(edited, "Apply at next update") && Has(edited, "Discard"),
+            "a supervised training takes weight changes, and the view offers to apply them: " + edited);
         std::optional<runtime::WeightRequest> const sent = view.Weights().SendLive();
         Check(sent && supervisor.SetRewards(*sent)
                 && view.Weights().Status() == editor::LiveWeights::State::Pending,
@@ -1115,7 +1131,7 @@ int Run()
         teamWriter.WriteUpdate(record);
         studio::TrainingDashboardView dashboard(teamPath);
         auto const text = TabText(dashboard, studio::TrainingDashboardView::Tab::Probes);
-        Check(Has(text, "MAPPO") && Has(text, "Alpha") && Has(text, "Conflict") && Has(text, "left"),
+        Check(Has(text, "Agents of the team") && Has(text, "Alpha") && Has(text, "Conflict") && Has(text, "left"),
             "team sample, identity and gradient conflict in Probes: " + text);
         record.update = 2;
         team->pairs[0].cosine.reset();
@@ -1126,6 +1142,10 @@ int Run()
         dashboard.Refresh();
         auto const next = TabText(dashboard, studio::TrainingDashboardView::Tab::Probes);
         Check(!Has(next, "Conflict") && Has(next, "unavailable"), "undefined cosine is not a conflict: " + next);
+        Check(Has(next, "Actions of each agent") && !Has(next, "move.choice"), "what each agent chose is folded: " + next);
+        dashboard.SetTeamActionsShown(true);
+        auto const actions = TabText(dashboard, studio::TrainingDashboardView::Tab::Probes);
+        Check(Has(actions, "move.choice") && Has(actions, "Saturated"), "unfolded, it lists the actions of each agent: " + actions);
     }
     std::filesystem::remove(teamPath);
 
@@ -1140,6 +1160,7 @@ int Run()
         probe.deadShare = 0.0;
         maskedWriter.WriteProbes({1, "actor", {probe}});
         studio::TrainingDashboardView masked(maskedPath);
+        masked.SetBlockValuesShown(true);
         auto const empty = TabText(masked, studio::TrainingDashboardView::Tab::Probes);
         Check(Has(empty, "No sampled blocks with parameters") && Has(empty, "No output samples")
                 && !Has(empty, "looks healthy"),

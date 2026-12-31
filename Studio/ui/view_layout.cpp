@@ -92,7 +92,9 @@ void TrimmedText(char const* text, float width, ImVec4 color)
     ImGui::Dummy(ImVec2(shown.x, corner.y - ImGui::GetCursorScreenPos().y + size.y));
     ImGui::PushStyleColor(ImGuiCol_Text, color);
     float const end = corner.x + shown.x;
-    ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), corner, ImVec2(end, corner.y + size.y), end, text, nullptr, &size);
+    // A text that fits is never cut, even where the rounding of its place leaves it a hair less than its width.
+    if (cut) ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), corner, ImVec2(end, corner.y + size.y), end, text, nullptr, &size);
+    else ImGui::RenderText(corner, text, nullptr, false);
     ImGui::PopStyleColor();
     if (cut) ItemTooltip(text);
 }
