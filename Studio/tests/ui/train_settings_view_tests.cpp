@@ -14,6 +14,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -195,6 +196,11 @@ void SavedWhileTyping(std::filesystem::path const& folder)
     chord(ImGuiKey_S);
     Check(!view.Dirty() && ReadFile(path).find("0.0005") != std::string::npos,
         "what cannot be read is not saved in its place: " + ReadFile(path));
+    // Nothing to save: the file is not written again.
+    auto const written = std::filesystem::last_write_time(path) - std::chrono::hours(1);
+    std::filesystem::last_write_time(path, written);
+    chord(ImGuiKey_S);
+    Check(std::filesystem::last_write_time(path) == written, "Ctrl+S without a change leaves the file as it is");
     // Ctrl+Z in a field is still for its text.
     type("0.0007");
     io.AddKeyEvent(ImGuiMod_Ctrl, true);

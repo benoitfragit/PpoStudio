@@ -2691,7 +2691,8 @@ void GraphEditorView::HandleShortcuts()
     bool const refused = refusedAt_ == ImGui::GetFrameCount() - 1;
     if (SavePressed() && !refused && !ReadOnly() && !files_.graph.empty())
     {
-        SaveFromPage();
+        std::error_code error;
+        if (dirty_ || !std::filesystem::exists(files_.graph, error)) SaveFromPage();
     }
     if (ImGui::GetIO().WantTextInput)
     {

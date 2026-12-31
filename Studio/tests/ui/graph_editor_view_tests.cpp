@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -1611,6 +1612,12 @@ void SavesFromAField(HeadlessImGui& imgui, schema::TaskSchema const& task)
     imgui.Chord(view, ImGuiKey_S);
     Check(!view.Dirty() && ReadFile(graphPath) != saved && imgui.FrameText(view).find("Saved network.json") != std::string::npos,
         "asked again, the rest is saved: " + imgui.FrameText(view));
+
+    // Nothing to save: the file is not written again.
+    auto const written = std::filesystem::last_write_time(graphPath) - std::chrono::hours(1);
+    std::filesystem::last_write_time(graphPath, written);
+    imgui.Chord(view, ImGuiKey_S);
+    Check(std::filesystem::last_write_time(graphPath) == written, "Ctrl+S without a change leaves the file as it is");
     std::filesystem::remove_all(folder);
 }
 

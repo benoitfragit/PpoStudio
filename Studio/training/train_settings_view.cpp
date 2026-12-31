@@ -232,7 +232,7 @@ std::optional<TuneAction> TrainSettingsView::DrawPage(TuneContext const* tune)
         ImGui::EndDisabled();
     }
     EndViewColumn();
-    if (save) Save();
+    if (save && document_.Dirty()) Save();
     if (scrollToFocused_ && focusedRowY_)
     {
         // The column does not scroll: the window that holds it does.
