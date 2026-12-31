@@ -328,7 +328,7 @@ int main()
         if (row.stage == "wide" && row.update > 70) row.rewards.episodeReturnMean = 1;
     metric(other, "approx_kl", .09, 1);
     metric(other, "clip_fraction", .5, 1);
-    expect(other, "Actor learning rate may be too high");
+    expect(other, "Learning rate may be too high");
     // Without a lead it was screened all the same, and says on what.
     other = rehearsed(80, 1);
     other.evaluations.clear();

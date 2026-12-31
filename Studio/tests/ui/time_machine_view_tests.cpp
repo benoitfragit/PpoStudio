@@ -711,7 +711,8 @@ void TwoSnapshotsOfOneDate(fs::path const& root)
     KeepDates const dates({runtime::HistoryFolder(checkpoints), runtime::HistoryFolder(checkpoints) / runtime::HistoryIndexFile});
     KeepHistory(checkpoints, {10});
     dates.Restore();
-    text = Frame(page);
+    // The page looks at its files once a second.
+    for (int frame = 0; frame <= 61; ++frame) text = Frame(page);
     Check(Has(text, "3 snapshots kept, from update 0 to update 10"), "a snapshot kept within one step of the clock is seen: " + text);
 }
 

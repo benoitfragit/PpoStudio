@@ -223,7 +223,7 @@ void NothingToExport(fs::path const& folder)
 {
     auto const project = schema::LoadProject(folder);
     bool const had = fs::exists(folder / "export");
-    auto const shown = [&](editor::TrainedAgents agents, char const* choice) {
+    auto const shown = [&](editor::TrainedAgents agents, bool chooseBest) {
         studio::ExportPanel panel(project, {PPOKIT_RUN_PROGRAM}, editor::ExportAction::ExportC99, std::move(agents));
         fs::path lastOnnx;
         std::string text;
@@ -243,10 +243,12 @@ void NothingToExport(fs::path const& folder)
         frame();
         frame();
         ImGuiWindow* const dialog = ImGui::FindWindowByName("Export C99");
-        if (choice != nullptr)
+        if (chooseBest)
         {
             press(dialog->GetID("##source"));
-            press(ImGui::GetCurrentContext()->OpenPopupStack.back().Window->GetID(choice));
+            // Dear ImGui knows a choice by its rank, then by its name.
+            ImGuiWindow* const list = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+            press(ImHashStr("BEST", 0, list->GetID(1)));
         }
         std::string const before = text;
         // With the mouse: a dimmed button does not answer it.
@@ -268,15 +270,15 @@ void NothingToExport(fs::path const& folder)
         return before + "\n--- " + text;
     };
     editor::TrainedAgents agents;
-    std::string const never = shown(agents, nullptr);
+    std::string const never = shown(agents, false);
     Check(never.find("Train first.") != std::string::npos && never.find("Check failed") == std::string::npos
             && never.find("exit 1") == std::string::npos,
         "a project never trained: " + never);
     agents.latest = true;
-    std::string const latest = shown(agents, nullptr);
+    std::string const latest = shown(agents, false);
     Check(latest.find("LATEST uses the last training save.") != std::string::npos && latest.find("Checking") != std::string::npos,
         "trained, LATEST can be checked: " + latest);
-    std::string const best = shown(agents, "BEST");
+    std::string const best = shown(agents, true);
     Check(best.find("No BEST agent yet.") != std::string::npos && best.find("Checking") == std::string::npos,
         "BEST waits for a passing evaluation: " + best);
     std::error_code error;
