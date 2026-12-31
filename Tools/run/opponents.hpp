@@ -4,12 +4,14 @@
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/network/network_library.hpp"
 #include "ppokit/runtime/competition.hpp"
+#include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include <nlohmann/json.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -27,6 +29,15 @@ struct OpenedPolicy final
     std::unique_ptr<network::TeamPolicy> team;
 };
 
+/** @brief Memory for the policies that stay open between two matches, on each computer that plays. */
+constexpr std::size_t SpareMemory = std::size_t{256} << 20;
+
+/**
+ * @brief About how many policies of these networks `bytes` hold: each is opened with its critic and all that a training needs.
+ * @details Networks that live in a library of the project do not say their size: as many as a pool keeps by default.
+ */
+std::size_t SparePoliciesWithin(std::size_t bytes, schema::BlockGraphSchema const& graphs);
+
 /**
  * @brief The policies of a pool that nobody plays now: they stay open for the next match against them.
  * @details An environment takes one and gives it back when it meets another: two environments that meet the same opponent
@@ -36,8 +47,10 @@ struct OpenedPolicy final
 class SparePolicies final
 {
 public:
-    /** @brief Keeps `most` policies at most: beyond, those given back first are closed. */
+    /** @brief Keeps `most` policies at most, those of the pool: beyond, those given back first are closed. */
     void Limit(std::size_t most);
+    /** @brief Keeps no more than `most`, however large the pool: what the memory holds (SparePoliciesWithin). */
+    void Bound(std::size_t most);
     std::optional<OpenedPolicy> Take(std::string const& digest);
     void Give(OpenedPolicy policy);
 
@@ -45,7 +58,7 @@ private:
     void CloseTheRest();
 
     std::mutex mutex_;
-    std::size_t most_ = 0;
+    std::size_t most_ = 0, bound_ = std::numeric_limits<std::size_t>::max();
     /** @brief In the order they were given back. */
     std::vector<OpenedPolicy> policies_;
 };
@@ -142,10 +155,11 @@ private:
 class Competition final
 {
 public:
+    /** @param spare Policies that may stay open between two matches, at most (SparePoliciesWithin). */
     Competition(schema::Project const& project, environment::EnvironmentLibrary const& game,
         std::shared_ptr<network::NetworkLibrary const> network, std::size_t count,
         runtime::CompetitionPlan plan, std::uint64_t seed, nlohmann::json const& state,
-        std::uint64_t generation);
+        std::uint64_t generation, std::size_t spare);
     static bool Managed(std::filesystem::path const& folder);
     void Start(std::function<void(std::filesystem::path const&)> const& save);
     void Begin(std::size_t index, environment::Environment& game);

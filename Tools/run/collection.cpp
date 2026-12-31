@@ -343,6 +343,7 @@ LocalPlayer::LocalPlayer(RunSetup const& setup, std::size_t threads, std::filesy
 CollectionState LocalPlayer::Prepare(CollectionStart const& start)
 {
     collectors_.clear();
+    if (start.matches) spare_.Bound(SparePoliciesWithin(SpareMemory, setup_.graphs));
     for (EnvironmentSpan const span : SpansOf(start.span, threads_))
         collectors_.push_back(std::make_unique<RangeCollector>(setup_, start.Of(span), opponents_, spare_));
     return State();

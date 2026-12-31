@@ -8,11 +8,14 @@
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/network/network_library.hpp"
+#include "ppokit/schema/block_graph_schema.hpp"
+#include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <set>
@@ -133,10 +136,14 @@ struct Duel final
     std::vector<std::unique_ptr<environment::Environment>> games;
 };
 
-/** @brief Two environments, which may meet the same opponent at the same time. */
-void SameMatches(Duel& duel)
+/**
+ * @brief Two environments, which may meet the same opponent at the same time.
+ * @param bound Policies that may stay open at most, for a pool of three.
+ */
+void SameMatches(Duel& duel, std::size_t bound)
 {
     tools::SparePolicies spare;
+    spare.Bound(bound);
     auto const kept = duel.Opponents({0, 0}, spare);
     std::set<std::string> different;
     bool same = true;
@@ -148,7 +155,7 @@ void SameMatches(Duel& duel)
         same = same && played == duel.Match(*duel.Opponents(draws, none), match);
         different.insert(played);
     }
-    Check(same, "a policy that stayed open plays as one opened for the match");
+    Check(same, "a policy that stayed open plays as one opened for the match, " + std::to_string(bound) + " of them at most");
     Check(different.size() > 10, "the matches differ (" + std::to_string(different.size()) + ")");
 }
 
@@ -195,6 +202,77 @@ void NoMoreThanTheLimit()
     spare.Give(policy("d"));
     spare.Limit(1);
     Check(!spare.Take("c") && spare.Take("d"), "a smaller limit closes the policies at once");
+
+    // A pool may be larger than what the memory holds.
+    spare.Limit(3);
+    for (char const* const digest : {"a", "b", "c"}) spare.Give(policy(digest));
+    spare.Bound(2);
+    Check(!spare.Take("a") && spare.Take("b"), "the bound closes the policies given back first");
+    spare.Limit(64);
+    for (char const* const digest : {"d", "e"}) spare.Give(policy(digest));
+    Check(!spare.Take("c") && spare.Take("d") && spare.Take("e"), "and no pool passes it");
+}
+
+/** @brief How many policies the same memory holds, with one hidden layer of this width. */
+std::size_t Within(Duel const& duel, std::size_t bytes, std::string const& layer)
+{
+    fs::path const file = duel.folder / "network.json";
+    std::string network = Network;
+    std::string const memory = R"({"type": "gru", "width": 8})";
+    for (std::size_t at = 0; (at = network.find(memory, at)) != std::string::npos; at += layer.size())
+        network.replace(at, memory.size(), layer);
+    std::ofstream(file) << network;
+    schema::BlockGraphSchema const graphs = schema::LoadBlockGraph(file, duel.task);
+    fs::remove(file);
+    return tools::SparePoliciesWithin(bytes, graphs);
+}
+
+void LargePoliciesAreFewer(Duel const& duel)
+{
+    std::string const wide = R"({"type": "mlp", "layers": 2, "width": 1024, "activation": "tanh"})";
+    std::size_t const small = Within(duel, tools::SpareMemory, R"({"type": "gru", "width": 8})");
+    std::size_t const large = Within(duel, tools::SpareMemory, wide);
+    Check(small >= 64, "every pool of small policies stays open (" + std::to_string(small) + ")");
+    // Two networks of a million weights, which take seven numbers each: 56 MiB at least.
+    Check(large >= 1 && large <= 4, "large ones are fewer (" + std::to_string(large) + ")");
+    Check(Within(duel, std::size_t{8} << 20, wide) == 0, "and none stays open when one alone is too large");
+    Check(tools::SparePoliciesWithin(tools::SpareMemory, {}) == 8, "networks that do not say their size: as many as a usual pool");
+}
+
+/** @brief A resume reads the whole pool, to refuse a damaged policy at once; the matches open the ones they meet. */
+void ResumeDoesNotKeepThePool(Duel& duel)
+{
+    schema::Project const project = schema::LoadProject(duel.project);
+    fs::create_directories(project.Checkpoints());
+    auto const snapshot = [&duel](std::uint64_t update) {
+        return [&duel, update](fs::path const& file) {
+            network::Learner(duel.network, duel.project, 20 + update).Save({}, file);
+            // As if it had learned: the first line says how many updates it made.
+            std::ifstream in(file, std::ios::binary);
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            in.close();
+            std::string const none = "\"updates\":0";
+            text.replace(text.find(none), none.size(), "\"updates\":" + std::to_string(update));
+            std::ofstream(file, std::ios::binary) << text;
+        };
+    };
+    runtime::CompetitionPlan plan;
+    plan.every = 1;
+    plan.scripted = 0.0;
+    auto const open = [&](nlohmann::json const& state, std::uint64_t updates) {
+        return std::make_unique<tools::Competition>(project, *duel.game, duel.network, 1, plan, 7, state, updates, 8);
+    };
+    auto const trained = open(nullptr, 0);
+    trained->Start(snapshot(0));
+    for (std::uint64_t update = 1; update <= 3; ++update) trained->Snapshot(update, snapshot(update));
+
+    auto const resumed = open(trained->State(), 3);
+    Check(resumed->Pool() == trained->Pool() && resumed->Pool().size() == 4, "a resume finds the pool");
+    for (std::string const& digest : resumed->Pool()) std::ofstream(resumed->Folder() / (digest + ".ppokit")) << "damaged";
+    std::string refusal;
+    try { for (std::size_t match = 0; match < 40; ++match) resumed->Begin(0, *duel.games.front()); }
+    catch (std::exception const& failure) { refusal = failure.what(); }
+    Check(refusal.find("opponent policy changed") != std::string::npos, "and leaves none of it open but the last one");
 }
 
 void PoliciesStayOpen(Duel& duel)
@@ -228,9 +306,11 @@ int main()
     {
         NoMoreThanTheLimit();
         Duel duel(root);
-        SameMatches(duel);
+        for (std::size_t const bound : {3U, 1U, 0U}) SameMatches(duel, bound);
         SameMatchesOnTwoThreads(duel);
         PoliciesStayOpen(duel);
+        LargePoliciesAreFewer(duel);
+        ResumeDoesNotKeepThePool(duel);
     }
     catch (std::exception const& error)
     {

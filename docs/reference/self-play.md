@@ -102,8 +102,8 @@ The baseline here samples uniformly among retained actors after the script draw.
 Each snapshot admits the latest actor and evicts the one scoring highest for the learner
 (wins plus half of draws divided by matches, 0.5 before any match, oldest first on ties).
 An ongoing episode keeps the loaded actor even after retirement. The total includes retired opponents.
-A run keeps one opponent open per parallel environment and, on each computer that plays, at most as many
-others as the pool holds: meeting one of them again reads no file.
+A run keeps one opponent open per parallel environment and, on each computer that plays, those it met
+last, as many as the pool holds and about 256 MiB at most: meeting one of them again reads no file.
 
 The generation records the draw counter, settings and model contract, snapshot updates, SHA-256
 digests and outcomes under `ppokit.matchmaking/1`. Reopening validates them. The runner publishes

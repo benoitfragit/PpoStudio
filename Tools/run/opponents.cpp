@@ -13,15 +13,41 @@
 namespace ppokit::tools {
 namespace fs = std::filesystem;
 
+std::size_t SparePoliciesWithin(std::size_t bytes, schema::BlockGraphSchema const& graphs)
+{
+    if (graphs.actor.blocks.empty()) return static_cast<std::size_t>(runtime::CompetitionPlan{}.keep);
+    // A policy reserves its buffers for this many rows: values, gradients, and what a block computes on the way.
+    constexpr std::size_t Rows = 64, NumbersPerValue = 8;
+    // The weight, its gradient, the two moments of the optimizer, and the three that its next step prepares.
+    constexpr std::size_t NumbersPerWeight = 7;
+    std::size_t numbers = 0;
+    for (schema::BlockNetworkSpec const* const blocks : {&graphs.actor, &graphs.critic})
+    {
+        graph::Graph network = schema::BuildGraph(*blocks);
+        for (graph::Parameter const* const weights : network.Parameters()) numbers += NumbersPerWeight * weights->value.size();
+        for (graph::NodeId node = 0; node < network.NodeCount(); ++node)
+            numbers += NumbersPerValue * Rows * network.At(node).OutputShape().Size();
+    }
+    return bytes / (std::max<std::size_t>(numbers, 1) * sizeof(float));
+}
+
 void SparePolicies::CloseTheRest()
 {
-    if (policies_.size() > most_) policies_.erase(policies_.begin(), policies_.end() - static_cast<std::ptrdiff_t>(most_));
+    std::size_t const most = std::min(most_, bound_);
+    if (policies_.size() > most) policies_.erase(policies_.begin(), policies_.end() - static_cast<std::ptrdiff_t>(most));
 }
 
 void SparePolicies::Limit(std::size_t most)
 {
     std::lock_guard<std::mutex> const lock(mutex_);
     most_ = most;
+    CloseTheRest();
+}
+
+void SparePolicies::Bound(std::size_t most)
+{
+    std::lock_guard<std::mutex> const lock(mutex_);
+    bound_ = most;
     CloseTheRest();
 }
 
@@ -226,7 +252,7 @@ EndedMatch RangeOpponents::Finish(std::size_t index, environment::Environment& g
 
 Competition::Competition(schema::Project const& project, environment::EnvironmentLibrary const& game,
     std::shared_ptr<network::NetworkLibrary const> network, std::size_t count,
-    runtime::CompetitionPlan plan, std::uint64_t seed, Json const& state, std::uint64_t generation)
+    runtime::CompetitionPlan plan, std::uint64_t seed, Json const& state, std::uint64_t generation, std::size_t spare)
     : folder_(project.Checkpoints() / "opponents"), plan_(std::move(plan)), seed_(seed)
 {
     // Only a new run may take a folder without opponents: a published one needs those it left there.
@@ -235,6 +261,7 @@ Competition::Competition(schema::Project const& project, environment::Environmen
         throw std::runtime_error("unmanaged opponents directory: move it before using self-play");
     contract_ = artifacts::Sha256Hex(runtime::CompetitionText(plan_) + artifacts::Sha256OfFile(project.Task())
         + artifacts::Sha256OfFile(project.Network()) + std::to_string(seed_) + "/" + std::to_string(count));
+    spare_.Bound(spare);
     spare_.Limit(static_cast<std::size_t>(plan_.keep));
     slots_.reserve(count);
     for (std::size_t i = 0; i < count; ++i) slots_.push_back({Opponent(game, network, project.root), {}});
@@ -429,7 +456,8 @@ void Competition::Restore(Json const& state, std::uint64_t generation)
         if (!DigestName(digest) || update > generation || !Due(update) || (!pool_.empty() && update <= pool_.back()->update)
             || std::any_of(pool_.begin(), pool_.end(), [&](auto const& p) { return p->digest == digest; }))
             throw std::runtime_error("invalid snapshot identity or order");
-        slots_.front().actor.Load(File(digest), digest, &spare_);
+        // Only to verify the file: the matches open the policies that they meet, and other objects may play them.
+        slots_.front().actor.Load(File(digest), digest);
         if (artifacts::ReadArtifactHeader(File(digest)).updates != update)
             throw std::runtime_error("wrong opponent update");
         auto const record = ReadRecord(row.at("record"), remaining.Games());

@@ -2386,7 +2386,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             throw UsageError("this agent trained without self-play: start from scratch (--fresh)");
         auto const plan = runtime::LoadCompetition(project.root / options.competition);
         environments.competition = std::make_unique<tools::Competition>(project, *setup.environment, setup.network,
-            setup.environments, plan, setup.settings.seed, matchState, updates);
+            setup.environments, plan, setup.settings.seed, matchState, updates,
+            tools::SparePoliciesWithin(tools::SpareMemory, setup.graphs));
         // A script name belongs to the game. Check it before archiving the previous run,
         // on a disposable instance so neither the training episodes nor the match draws advance.
         if (!resume && plan.scripted > 0)
