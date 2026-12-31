@@ -13,6 +13,7 @@
 #include "graph_editor_view.hpp"
 
 #include "file_dialogs.hpp"
+#include "page_keys.hpp"
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
@@ -2569,6 +2570,11 @@ void GraphEditorView::DrawStatus()
 
 void GraphEditorView::HandleShortcuts()
 {
+    // Also from a field: what is typed there is taken, then saved.
+    if (SavePressed() && !ReadOnly() && !files_.graph.empty())
+    {
+        SaveFromPage();
+    }
     if (ImGui::GetIO().WantTextInput)
     {
         return; // Ctrl+Z and Escape in a text field edit the text, not the graph.
@@ -2589,10 +2595,6 @@ void GraphEditorView::HandleShortcuts()
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y))
     {
         RedoChange();
-    }
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && !files_.graph.empty())
-    {
-        SaveFromPage();
     }
 }
 

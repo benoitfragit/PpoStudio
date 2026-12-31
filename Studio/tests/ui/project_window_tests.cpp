@@ -4524,6 +4524,99 @@ void ExternalCurriculumEditing(std::filesystem::path const& into)
     Check(!view.SetExternalScalar("/gates/0/maxSeconds", std::uint64_t{100}), "editing is disabled during a run");
 }
 
+/** @brief The first text field from the top left of the page, found as the mouse finds it: where the cursor becomes a text cursor. */
+template<typename View>
+ImVec2 FirstTextField(View& view)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    for (float y = 60.F; y < io.DisplaySize.y; y += 6.F)
+    {
+        for (float x = 200.F; x < io.DisplaySize.x; x += 20.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(view);
+            if (ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) return ImVec2(x, y);
+        }
+    }
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief Types `text` in place of what the field at `point` holds, without leaving the field. */
+template<typename View>
+void Retype(View& view, ImVec2 point, char const* text)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    Click(view, point);
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    Frame(view);
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(view);
+    for (char const* letter = text; *letter != '\0'; ++letter)
+    {
+        io.AddInputCharacter(static_cast<unsigned int>(*letter));
+        Frame(view);
+    }
+}
+
+/** @brief Presses `key`, with Ctrl when asked, then releases it; one frame more lets the page answer. */
+template<typename View>
+void Press(View& view, ImGuiKey key, bool control = false)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    if (control) io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(key, true);
+    Frame(view);
+    io.AddKeyEvent(key, false);
+    if (control) io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(view);
+    Frame(view);
+}
+
+/** @brief Closing the window while a value is being typed: the value counts, so the question is asked, and Save writes it. */
+void ClosingTakesTheValueBeingTyped(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
+    app.OpenProject(folder);
+    app.Project()->Show(studio::ProjectWindow::Section::Network);
+    Frame(app);
+    Frame(app);
+    studio::GraphEditorView& network = *app.Project()->Network();
+    std::string block;
+    for (auto const& node : network.Document().At(editor::Network::Actor).nodes)
+        if (block.empty() && node.parameters.contains("width")) block = node.name;
+    network.OpenSettings(block);
+    for (int frame = 0; frame < 6; ++frame) Frame(app);
+    // The field of the panel, by its identifier: a click in it would do the same.
+    ImGuiID field = 0;
+    int const actor = static_cast<int>(editor::Network::Actor);
+    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::string(window->Name).find("block-panel") != std::string::npos)
+            field = ImHashStr("Width", 0, ImHashStr(block.c_str(), 0, ImHashData(&actor, sizeof actor, window->ID)));
+    ImGui::ActivateItemByID(field);
+    ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+    Frame(app);
+    Frame(app);
+    Check(field != 0 && ImGui::GetActiveID() == field, "the cursor is in the width of a block");
+    for (char const digit : {'4', '7'})
+    {
+        ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(digit));
+        Frame(app);
+    }
+    app.RequestQuit();
+    Frame(app);
+    Frame(app);
+    std::string const asked = AppFrame(app);
+    Check(!app.QuitConfirmed() && app.Project()->Unsaved() && asked.find("[ Discard ]") != std::string::npos,
+        "closing the window with a width being typed asks what to do with it: " + asked);
+    if (app.QuitConfirmed()) return;
+    AppClick(app, LeaveButton("Save", {"Cancel", "Discard"}));
+    Check(app.QuitConfirmed() && ReadOrderedJson(folder / "network.json").dump().find("\"width\":47") != std::string::npos,
+        "and Save writes it: " + ReadText(folder / "network.json"));
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -4618,6 +4711,7 @@ int Run()
     NetworkIssueFollowsTheEdits(root / "network_issue");
     BrokenNetworkIsNeverSavedByALaunch(root / "broken_network");
     LeavingAsksAboutTheNetwork(root / "leaving");
+    ClosingTakesTheValueBeingTyped(root / "closing_while_typing");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

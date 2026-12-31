@@ -6,6 +6,7 @@
  */
 #include "studio_app.hpp"
 
+#include "page_keys.hpp"
 #include "studio_theme.hpp"
 
 #include "ppokit/editor/recent_projects.hpp"
@@ -107,6 +108,12 @@ bool StudioApp::StartDemo()
 
 bool StudioApp::RequestQuit()
 {
+    // The value being typed may be the only change: the page takes it first, while it draws the next frame.
+    if (project_ && LeaveField())
+    {
+        quitAfterField_ = true;
+        return false;
+    }
     if (project_ && project_->Unsaved())
     {
         pending_ = Pending::Quit;
@@ -165,6 +172,10 @@ void StudioApp::Draw()
     }
     if (desktopPosition_) project_->SetDesktopPosition(*desktopPosition_);
     project_->Draw();
+    if (std::exchange(quitAfterField_, false))
+    {
+        RequestQuit();
+    }
     if (stopping_ != Pending::None)
     {
         FinishClose(stopping_);

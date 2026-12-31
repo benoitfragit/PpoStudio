@@ -95,6 +95,8 @@ private:
     std::optional<ImVec2> desktopPosition_;
     Pending pending_ = Pending::None;
     Pending stopping_ = Pending::None;
+    /** @brief The window asked to close while a field had the cursor: asked again once its page took the value. */
+    bool quitAfterField_ = false;
     bool quitConfirmed_ = false;
 };
 

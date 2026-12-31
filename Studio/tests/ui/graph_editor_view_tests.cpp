@@ -1570,6 +1570,26 @@ void KeepsTheInputsInOrder(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(NodeCount(view) == 3 && WireCount(view) == 0, "Show selected the block with the free input");
 }
 
+/** @brief Ctrl+S while a field of the panel has the cursor: what was typed is taken, then the network is saved. */
+void SavesFromAField(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_field_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const graphPath = folder / "network.json";
+    studio::GraphEditorView view(task, Chain(), {graphPath, {}});
+    view.OpenSettings("dense_1");
+    Settle(imgui, view);
+    Check(EnterNumberField(imgui, view, "dense_1", "Width"), "the cursor is in the width of the block");
+    imgui.Type(view, "48");
+    imgui.Chord(view, ImGuiKey_S);
+    Check(CountOf(view, "dense_1", "width") == 48 && !view.Dirty() && ReadFile(graphPath).find("48") != std::string::npos,
+        "Ctrl+S takes the width being typed and saves it: " + ReadFile(graphPath));
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(CountOf(view, "dense_1", "width") != 48, "the width typed is one change, undone at once: the field was left");
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1630,6 +1650,7 @@ int main()
         TracksUnsavedChanges(imgui, blue);
         Saves(imgui, blue);
         KeepsTheInputsInOrder(imgui, blue);
+        SavesFromAField(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif
