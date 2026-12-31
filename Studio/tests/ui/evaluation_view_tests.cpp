@@ -267,6 +267,14 @@ void SavedFromTheKeyboard(fs::path const& root)
     Check(!view.Dirty() && fs::exists(root / "eval" / "landing_night.json") && !fs::exists(root / "eval" / "landing.json"),
         "Ctrl+S saves the name being typed: " + view.Status());
     Check(Has(saved, "Pass if"), "and stays on the settings: " + saved);
+
+    // Revert puts the values back where one looks at them.
+    view.Document().Suite(0).name = "other";
+    Frame(view, nullptr);
+    Click(view, nullptr, ppokit::studio::ViewActionCenter(1));
+    auto const reverted = Frame(view, nullptr);
+    Check(!view.Dirty() && view.Document().Suites()[0].name == "landing_night" && Has(reverted, "Pass if"),
+        "Revert stays on the settings: " + reverted);
 }
 
 /** @brief Exercise a real ImPlot context as well as the ImGui-only frames in Run. */

@@ -365,7 +365,9 @@ void EvaluationView::Revert()
         statusIsError_ = true;
         return;
     }
+    bool const settings = settingsShown_;
     RefreshResults();
+    settingsShown_ = settings;
     selected_ = std::min(selected_, document_.Suites().empty() ? 0 : document_.Suites().size() - 1);
     status_ = "Reloaded from the files.";
     statusIsError_ = false;
