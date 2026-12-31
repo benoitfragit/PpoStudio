@@ -15,6 +15,11 @@ add_executable(PPOKitRewardEstimateTests editor/analysis/reward_estimate_tests.c
 target_link_libraries(PPOKitRewardEstimateTests PRIVATE PPOKit::Editor)
 add_test(NAME PPOKitRewardEstimateTests COMMAND PPOKitRewardEstimateTests)
 
+# What the check of an environment says of the observations it saw.
+add_executable(PPOKitEnvironmentSamplesTests editor/analysis/environment_samples_tests.cpp)
+target_link_libraries(PPOKitEnvironmentSamplesTests PRIVATE PPOKit::Editor)
+add_test(NAME PPOKitEnvironmentSamplesTests COMMAND PPOKitEnvironmentSamplesTests)
+
 # "Try one change on several seeds": the sweep it writes and what its summary says, without a training.
 add_executable(PPOKitSeedTrialTests editor/documents/seed_trial_tests.cpp)
 target_link_libraries(PPOKitSeedTrialTests PRIVATE PPOKit::Editor)

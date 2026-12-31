@@ -148,7 +148,9 @@ EnvironmentReport EnvironmentSamples::Result(RewardProbe const& probe)
         {
             Range const& range = observations_[group.offset + i];
             if (!range.seen) continue;
-            if (!range.varies)
+            // A member of a set that is there in every game: its presence flag has no reason to change.
+            bool const alwaysThere = group.maskFeature && i % group.features == *group.maskFeature && range.first == 1.F;
+            if (!range.varies && !alwaysThere)
                 report_.findings.push_back({false, Name(group, i), "Never changed. Check where the game updates it."});
             if (range.large && (normalization.mode == core::ObservationNormalization::None
                 || (!normalization.excluded.empty() && normalization.excluded[i % group.features])))
