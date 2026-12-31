@@ -22,6 +22,7 @@
 
 #if !defined(_WIN32)
 #include <csignal>
+#include <cstdlib>
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -45,9 +46,10 @@ constexpr std::chrono::milliseconds ChildPoll(10);
  * @brief Starts the runner as a direct child, so that a signal reaches it and not a shell.
  * @param arguments Arguments of ppokit-run, one per element.
  * @param output File that receives its standard output and error.
+ * @param temporary Its folder of temporary files; the one of this test when empty.
  * @return Process id of the runner; -1 when it could not be started.
  */
-pid_t StartRunner(std::vector<std::string> const& arguments, fs::path const& output)
+pid_t StartRunner(std::vector<std::string> const& arguments, fs::path const& output, fs::path const& temporary = {})
 {
     std::string const runner = Runner();
     std::vector<char*> argv{const_cast<char*>(runner.c_str())};
@@ -63,6 +65,7 @@ pid_t StartRunner(std::vector<std::string> const& arguments, fs::path const& out
     // The test may itself run with these signals ignored (a background job): the runner must not inherit that.
     std::signal(SIGINT, SIG_DFL);
     std::signal(SIGTERM, SIG_DFL);
+    if (!temporary.empty()) setenv("TMPDIR", temporary.c_str(), 1);
     execv(runner.c_str(), argv.data());
     _exit(127);
 }
@@ -319,16 +322,12 @@ void SecondSignalEndsTheRun(fs::path const& root)
 
 namespace {
 
-/** @brief The bench copies of projects (ppokit-bench-*) in the temporary folder. */
-std::vector<fs::path> BenchCopies()
+/** @brief Whether `temporary` holds the copy of a project that a bench made (ppokit-bench-*). */
+bool HoldsBenchCopy(fs::path const& temporary)
 {
-    std::vector<fs::path> copies;
-    for (fs::directory_entry const& entry : fs::directory_iterator(fs::temp_directory_path()))
-    {
-        if (entry.path().filename().string().rfind("ppokit-bench-", 0) == 0) copies.push_back(entry.path());
-    }
-    std::sort(copies.begin(), copies.end());
-    return copies;
+    fs::directory_iterator const entries(temporary);
+    return std::any_of(begin(entries), end(entries),
+        [](fs::directory_entry const& entry) { return entry.path().filename().string().rfind("ppokit-bench-", 0) == 0; });
 }
 
 } // namespace
@@ -337,21 +336,23 @@ std::vector<fs::path> BenchCopies()
 void SignalEndsABenchWithoutLeftovers(fs::path const& root)
 {
     fs::path const project = MakeProject(root / "bench-signal", 100.0);
-    std::vector<fs::path> const before = BenchCopies();
+    // Not the shared one: other tests run a bench at the same time.
+    fs::path const temporary = root / "bench-temporary";
+    fs::create_directories(temporary);
     fs::path const output = root / "bench-signal.txt";
     pid_t const child = StartRunner({"bench", "--updates", "100000", "--threads", "1", "--project", project.string()},
-        output);
+        output, temporary);
     bool started = false;
     for (int poll = 0; poll < ChildPolls && !started; ++poll)
     {
-        started = BenchCopies().size() > before.size();
+        started = HoldsBenchCopy(temporary);
         if (!started) std::this_thread::sleep_for(ChildPoll);
     }
     Check(child > 0 && started, "a long bench starts");
     std::this_thread::sleep_for(SignalSettle);
     kill(child, SIGINT);
     Outcome const stopped = FinishRunner(child, output);
-    Check(stopped.code == 0 && Contains(stopped.output, "Bench stopped on request") && BenchCopies() == before,
+    Check(stopped.code == 0 && Contains(stopped.output, "Bench stopped on request") && !HoldsBenchCopy(temporary),
         "Ctrl+C ends a bench and leaves no copy of the project in the temporary folder: " + stopped.output);
 }
 
