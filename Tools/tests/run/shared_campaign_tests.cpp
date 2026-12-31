@@ -63,6 +63,8 @@ public:
         ++packets;
         for (Bytes& bytes : answer_(std::move(played))) answers_.push_back(std::move(bytes));
     }
+    std::uint64_t ArrivedBytes() const noexcept override { return 0; }
+
     std::optional<Bytes> Receive(std::chrono::milliseconds patience) override
     {
         if (answers_.empty() || !AllAsked(all_))

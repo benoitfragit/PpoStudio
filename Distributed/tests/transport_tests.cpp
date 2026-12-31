@@ -228,6 +228,27 @@ Tapped Listen(protection::Protection const& protection)
     return tapped;
 }
 
+/** @brief The bytes of a message count as they come, before it is whole; the signs of life do not. */
+void ALongMessageOnItsWay(protection::Protection const& protection)
+{
+    Tapped tapped = Listen(protection);
+    Channel& main = *tapped.ends.main;
+    Check(main.Traffic().receivedBytes > 0 && main.MessageBytes() == 0, "a sign of life is no message");
+    main.AllowMessages(200000);
+    Bytes const message(200000, 7);
+    auto sender = std::async(std::launch::async, [&] { tapped.ends.worker->Send(message); });
+    std::uint64_t seen = 0;
+    for (bool first = true; main.MessageBytes() < message.size(); first = false)
+    {
+        tapped.main.Give(tapped.worker.Frame());
+        Check(Await([&] { return main.MessageBytes() > seen; }, 5s), "each part of a message is seen when it comes");
+        seen = main.MessageBytes();
+        if (first) Check(seen < message.size() && !main.Receive(0ms), "long before the message is whole");
+    }
+    sender.get();
+    Check(main.Receive(5s) == message && main.MessageBytes() == message.size(), "each byte counts once");
+}
+
 void SomeoneInTheMiddle(protection::Protection const& protection)
 {
     std::string const altered = "what came from the network was altered: the connection is closed";
@@ -527,6 +548,7 @@ int main()
         Messages(*protection);
         SizeLimits(*protection);
         WrongCodes(*protection);
+        ALongMessageOnItsWay(*protection);
         SomeoneInTheMiddle(*protection);
         Strangers(*protection);
         Silence(*protection);

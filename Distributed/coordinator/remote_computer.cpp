@@ -129,6 +129,8 @@ public:
         }
     }
 
+    std::uint64_t ArrivedBytes() const noexcept override { return link_->channel->MessageBytes(); }
+
 private:
     void RequireRunning() const
     {

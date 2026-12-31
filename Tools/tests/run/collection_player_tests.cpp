@@ -39,9 +39,10 @@ public:
 
     std::optional<Bytes> Receive(std::chrono::milliseconds) override
     {
-        if (answers_.empty())
+        if (answers_.empty() || std::chrono::steady_clock::now() < whole_)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (!answers_.empty()) ++arrived_;
             return std::nullopt;
         }
         Bytes message = std::move(answers_.front());
@@ -51,9 +52,15 @@ public:
         return message;
     }
 
+    /** @brief What comes takes `time` from now: its bytes arrive one after the other. */
+    void ArriveIn(std::chrono::milliseconds time) { whole_ = std::chrono::steady_clock::now() + time; }
+    std::uint64_t ArrivedBytes() const noexcept override { return arrived_; }
+
 private:
     Answer answer_;
     std::deque<Bytes> answers_;
+    std::chrono::steady_clock::time_point whole_{};
+    std::uint64_t arrived_ = 0;
 };
 
 /** @brief A rollout in which nobody ends an episode and every reward is 0.5. */
@@ -198,6 +205,18 @@ void DropsWhatIsLate(Game const& game)
     Check(player.Collect(game.order, game.nobodyStops).size() == 4, "and the next one is played");
 }
 
+/** @brief A message that takes longer than the silence allowed: its bytes keep coming. */
+void WaitsForASlowNetwork(Game const& game)
+{
+    auto const program = std::make_shared<ScriptedPlayer>(game.Well([&](tools::CollectionMessageHead head, Bytes const&) { return game.Rollouts(head.number); }));
+    tools::RemotePlayer player(game.setup, program, 2, {}, Silence);
+    player.Prepare(game.start);
+    program->ArriveIn(3 * Silence);
+    std::size_t played = 0;
+    std::string const lost = FailureOf([&] { played = player.Collect(game.order, game.nobodyStops).size(); });
+    Check(played == 4, "a slow network is not a program that hangs: " + lost);
+}
+
 void LosesWhoAnswersBadly(Game const& game)
 {
     Check(Contains(game.LossWith([](tools::CollectionMessageHead, Bytes const&) -> std::vector<Bytes> { throw std::length_error("too long"); }), "too long"),
@@ -274,6 +293,7 @@ int main()
         PlaysASpan(game);
         KeepsUnsafeBlocksToOneThread(game.setup);
         DropsWhatIsLate(game);
+        WaitsForASlowNetwork(game);
         LosesWhoAnswersBadly(game);
         KnowsWhatIsNotSound(game);
     }

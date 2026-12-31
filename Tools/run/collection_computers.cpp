@@ -4,19 +4,18 @@
 
 #include "campaign_messages.hpp"
 #include "collection_messages.hpp"
+#include "program_silence.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/distributed/environment_shares.hpp"
 #include "ppokit/distributed/paired_computers.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
-#include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <ostream>
 #include <stdexcept>
-#include <string_view>
 #include <utility>
 
 namespace ppokit::tools {
@@ -29,8 +28,7 @@ using distributed::ComputerRefused;
 using distributed::scheduling::ComputerSpeed;
 using Clock = std::chrono::steady_clock;
 
-/** @brief A program that plays says so twice a second; loading a game may take longer. */
-constexpr std::chrono::milliseconds DefaultSilence = 60s;
+/** @brief A program that loads or measures a game says nothing meanwhile: it may take longer than between two words. */
 constexpr int LoadingPatience = 5;
 /** @brief A worker that is there announces itself each second, then connects. */
 constexpr std::chrono::milliseconds LookingPatience = 3s;
@@ -38,19 +36,6 @@ constexpr std::chrono::milliseconds LookingPatience = 3s;
 constexpr std::uint32_t MeasuredBytes = 1U << 20U;
 
 double Seconds(Clock::duration duration) { return std::chrono::duration<double>(duration).count(); }
-
-/** @brief PPOKIT_COMPUTERS_SILENCE, in seconds: for the tests. */
-std::chrono::milliseconds Silence()
-{
-    char const* const text = std::getenv("PPOKIT_COMPUTERS_SILENCE");
-    if (text == nullptr) return DefaultSilence;
-    std::string_view const value(text);
-    unsigned seconds = 0;
-    auto const read = std::from_chars(value.data(), value.data() + value.size(), seconds);
-    if (read.ec != std::errc() || read.ptr != value.data() + value.size() || seconds == 0)
-        throw std::runtime_error("PPOKIT_COMPUTERS_SILENCE must be a number of seconds");
-    return std::chrono::seconds(seconds);
-}
 
 std::string ReadFile(std::filesystem::path const& file)
 {
@@ -124,17 +109,12 @@ std::uint64_t RemotePlayer::Order(EncodeOrder&& encode)
 std::optional<Bytes> RemotePlayer::Answer(std::uint64_t number, std::chrono::milliseconds silence, std::atomic<bool> const* abandoned)
 {
     constexpr auto Look = 100ms;
-    auto heard = Clock::now();
+    ProgramSilence program(*program_, silence);
     for (;;)
     {
         if (abandoned != nullptr && *abandoned) return std::nullopt;
-        std::optional<Bytes> message = program_->Receive(Look);
-        if (!message)
-        {
-            if (Clock::now() - heard < silence) continue;
-            throw PlayerLost("it has said nothing for " + std::to_string(std::chrono::duration_cast<std::chrono::seconds>(silence).count()) + " s");
-        }
-        heard = Clock::now();
+        std::optional<Bytes> message = program.Receive(Look);
+        if (!message) continue;
         if (IsCampaignMessage(*message)) continue; // Seeds of an evaluation that is over.
         CollectionMessageHead const head = HeadOf(*message);
         if (head.number > number) throw PlayerLost("it answered an order that it was not given");
@@ -271,7 +251,7 @@ std::vector<std::string> TrainingComputers::Welcome(std::vector<Helper> const& p
             auto one = std::make_unique<Known>();
             one->helper = helper;
             one->player = std::make_unique<RemotePlayer>(setup_, helper.computer->Start(helper.project, "serve-collection", {}),
-                helper.computer->Threads(), setup_.project.Checkpoints() / "opponents", Silence());
+                helper.computer->Threads(), setup_.project.Checkpoints() / "opponents", AllowedSilence());
             helpers_.push_back(std::move(one));
             names.push_back(helper.Name());
             lost_.erase(std::remove_if(lost_.begin(), lost_.end(), [&](auto const& gone) { return gone.id == helper.computer->Description().id; }),

@@ -355,6 +355,7 @@ bool Channel::TakeRecord(Bytes const& record)
         // Twice what came at most, and never more than announced: in 32 bits, a long message fills a good part of the memory.
         if (partial_.size() + size > partial_.capacity()) partial_.reserve(std::min(expected_, 2 * (partial_.size() + size)));
         partial_.insert(partial_.end(), bytes, bytes + size);
+        messageBytes_ += size;
         if (partial_.size() != expected_) return true;
         std::unique_lock<std::mutex> lock(mutex_);
         changed_.wait(lock, [this] { return queued_ < settings_.queued || closed_; });

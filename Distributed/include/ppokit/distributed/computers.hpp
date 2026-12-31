@@ -89,6 +89,11 @@ public:
      *         left (what() then holds the last lines it wrote on its error output).
      */
     virtual std::optional<Bytes> Receive(std::chrono::milliseconds patience) = 0;
+    /**
+     * @brief Bytes of messages that came so far, with those of a message still on its way: on a slow network, they tell a
+     *        program that speaks from one that hangs. What only says that the computer is there does not count.
+     */
+    virtual std::uint64_t ArrivedBytes() const noexcept = 0;
 };
 
 /** @brief One computer that accepted to help. Calls come from one thread at a time. */

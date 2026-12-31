@@ -91,6 +91,8 @@ public:
     void Close(std::string const& reason) noexcept;
     bool Closed() const noexcept { return closed_; }
     TrafficReport Traffic() const noexcept;
+    /** @brief Of the messages received, whole or not yet: what keeps the channel alive does not count. */
+    std::uint64_t MessageBytes() const noexcept { return messageBytes_; }
 
 private:
     enum class Record : std::uint8_t;
@@ -108,6 +110,7 @@ private:
     std::atomic<bool> closed_{false};
     std::atomic<std::uint64_t> sent_{0};
     std::atomic<std::uint64_t> received_{0};
+    std::atomic<std::uint64_t> messageBytes_{0};
     std::atomic<std::int64_t> latency_{0};
 
     std::timed_mutex sending_;

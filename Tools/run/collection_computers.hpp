@@ -39,7 +39,7 @@ public:
     /**
      * @param threads Of that computer: they give the spans it plays apart (SpansOf).
      * @param opponents Folder of the frozen policies on this computer: those the other one lacks are sent before a rollout.
-     * @param silence Without a word for so long, it is lost.
+     * @param silence Without a word for so long, it is lost (ProgramSilence).
      */
     RemotePlayer(RunSetup const& setup, std::shared_ptr<distributed::RemoteProgram> program, std::size_t threads,
         std::filesystem::path opponents, std::chrono::milliseconds silence);
