@@ -1281,6 +1281,14 @@ public:
     /** @brief Rows of the last Forward. */
     std::size_t Rows() const noexcept { return rows_; }
 
+    /** @brief Values of one row in the outputs of all the nodes: how the storage of a pass grows with its rows. */
+    std::size_t RowSize() const noexcept
+    {
+        std::size_t size = 0;
+        for (Entry const& entry : nodes_) size += entry.outputSize;
+        return size;
+    }
+
     std::size_t NodeCount() const noexcept { return nodes_.size(); }
     std::size_t InputCount() const noexcept { return inputs_.size(); }
     /** @brief Shape of input `input`, in AddInput order. */

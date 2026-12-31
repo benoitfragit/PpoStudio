@@ -18,11 +18,13 @@
  *     actionSize);
  * @endcode
  *
- * The rows the trainer passes go through the graphs in batches of at most BatchRows rows,
- * the padding rows left out. A batch computes what its rows compute one by one, bit for bit
- * (ppokit/graph/graph.hpp), so the batches change the speed and nothing else. The graphs
- * keep the state of one batch: a training backward runs each batch forward again before
- * differentiating it. Not thread-safe.
+ * The rows the trainer passes go through the graphs in batches, the padding rows left out. A
+ * batch computes what its rows compute one by one, bit for bit (ppokit/graph/graph.hpp), so the
+ * batches change the speed and nothing else. A graph holds its last batch, a whole minibatch
+ * unless that takes too much memory (HeldRows): a training backward differentiates the batch
+ * the training forward left there, when the graph still holds it, and runs it again when not.
+ * It is held as long as the weights are the same (ForgetPasses) and serves only for the same
+ * rows, compared bit for bit. Not thread-safe.
  *
  * An actor with a memory (a gru block, ActorStateSize() above zero) is run from states the
  * caller holds, one per row: ActorMeansFromStates and ActorMeansAndFeaturesFromStates for the
@@ -45,6 +47,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -123,8 +126,10 @@ public:
             std::make_unique<Adam>(critic_.Parameters(), AdamFor(settings_, settings_.criticLearningRate));
     }
 
-    /** @brief Rows the graphs run at once: enough to share the per-pass work, small enough for the cache. */
+    /** @brief Rows the graphs run at once at least: enough to share the per-pass work. */
     static constexpr std::size_t BatchRows = 64;
+    /** @brief Node outputs of a minibatch that a graph takes whole (HeldRows): some 30 MiB with its other buffers. */
+    static constexpr std::size_t HeldValues = std::size_t{1} << 20;
 
     std::size_t ObservationSize() const noexcept { return observationSize_; }
     std::size_t CriticSize() const noexcept { return criticSize_; }
@@ -133,6 +138,16 @@ public:
     std::size_t OutputSize() const noexcept { return outputSize_; }
     /** @brief Action component of each actor head output. */
     heads::ActionHeads const& Heads() const noexcept { return heads_; }
+
+    /** @brief Passes the graphs ran, for tests and measurements: a pass that was still held is not counted again. */
+    std::uint64_t Passes() const noexcept { return passes_; }
+    /**
+     * @brief The weights change, or may: the graphs hold no pass any more.
+     * @details The one place that forgets. The steps, a rollback and new storage call it, and so does every accessor
+     * that hands out the weights (Actor, Critic and their optimizers: a load goes through them). What a pass reads
+     * besides the weights (rows, states, normalization) needs no call: it is compared (Run).
+     */
+    void ForgetPasses() noexcept { actorHolds_ = criticHolds_ = 0; }
 
     /** @brief Learned log standard deviation of a Gaussian component (head order). */
     float LogStd(std::size_t component) const { return head_->LogStd().value.at(component); }
@@ -209,18 +224,8 @@ public:
         {
             throw std::invalid_argument("PPOKit team models: a sequence holds at least one step");
         }
-        sequenceRows_ = std::max(BatchRows, length);
-        actor_.Reserve(sequenceRows_);
-        actorInputs_.Reserve(sequenceRows_);
-        batchRows_.assign(sequenceRows_, nullptr);
-        ReserveNormalizedRows();
-        batchSlots_.assign(sequenceRows_, 0);
-        batchStates_.assign(sequenceRows_, nullptr);
-        for (std::size_t head = 0; head < headWidths_.size(); ++head)
-        {
-            batchHeadGradients_[head].assign(sequenceRows_ * headWidths_[head], 0.F);
-            headGradients_[head] = batchHeadGradients_[head].data();
-        }
+        sequenceRows_ = std::max(HeldRows(actor_), length);
+        ReserveActor(sequenceRows_);
     }
 
     /**
@@ -288,6 +293,7 @@ public:
         ActorGradient(meanGradients, logStdGradients, actorProbes_);
         if (actorProbes_ != nullptr) actorProbes_->ObserveGradients();
         actorSteps_.Add(ClipGradients(*actorOptimizer_));
+        ForgetPasses();
         actorOptimizer_->Step();
         if (head_ == nullptr)
         {
@@ -338,6 +344,7 @@ public:
             criticProbes_->ObserveGradients();
         }
         criticSteps_.Add(ClipGradients(*criticOptimizer_));
+        ForgetPasses();
         criticOptimizer_->Step();
     }
 
@@ -376,6 +383,7 @@ public:
      */
     void RollbackUpdate() noexcept
     {
+        ForgetPasses();
         actorBackup_.Restore();
         criticBackup_.Restore();
         if (published_)
@@ -396,8 +404,21 @@ public:
         criticProbes_ = critic;
     }
 
-    Graph& Actor() noexcept { return actor_; }
-    Graph& Critic() noexcept { return critic_; }
+    /**
+     * @brief The graphs, for checkpoints, probes and tests.
+     * @details The caller may write their weights: the passes they hold are forgotten. One that keeps the graph or a
+     * Parameter and writes a weight later calls ForgetPasses.
+     */
+    Graph& Actor() noexcept
+    {
+        ForgetPasses();
+        return actor_;
+    }
+    Graph& Critic() noexcept
+    {
+        ForgetPasses();
+        return critic_;
+    }
     /**
      * @brief The actor reads its observations through `spec` (task.json "normalize", see
      *        ppokit/core/observation_normalizer.hpp); call before any pass.
@@ -449,9 +470,17 @@ public:
         observationNormalizer_.Publish();
     }
 
-    /** @brief Optimizers, for checkpoints. */
-    Adam& ActorOptimizer() noexcept { return *actorOptimizer_; }
-    Adam& CriticOptimizer() noexcept { return *criticOptimizer_; }
+    /** @brief Optimizers, for checkpoints; as Actor and Critic, whose weights they step. */
+    Adam& ActorOptimizer() noexcept
+    {
+        ForgetPasses();
+        return *actorOptimizer_;
+    }
+    Adam& CriticOptimizer() noexcept
+    {
+        ForgetPasses();
+        return *criticOptimizer_;
+    }
 
 private:
     /**
@@ -509,36 +538,122 @@ private:
         // An update reads the gradients of the parameters only.
         actor_.SkipInputGradients();
         critic_.SkipInputGradients();
-        actor_.Reserve(BatchRows);
-        critic_.Reserve(BatchRows);
-        actorInputs_.Reserve(BatchRows);
-        criticInputs_.Reserve(BatchRows);
-        batchRows_.assign(BatchRows, nullptr);
-        ReserveNormalizedRows();
-        batchSlots_.assign(BatchRows, 0);
-        batchStates_.assign(BatchRows, nullptr);
-        batchValueGradients_.assign(BatchRows, 0.F);
+        std::size_t const rows = HeldRows(critic_);
+        critic_.Reserve(rows);
+        criticInputs_.Reserve(rows);
+        batchValueGradients_.assign(rows, 0.F);
         batchHeadGradients_.resize(headWidths_.size());
         headGradients_.assign(headWidths_.size(), nullptr);
+        ReserveActor(HeldRows(actor_));
+    }
+
+    /** @brief Storage of the actor for batches of `rows` rows, and of the rows gathered for either network. */
+    void ReserveActor(std::size_t rows)
+    {
+        ForgetPasses();
+        actor_.Reserve(rows);
+        actorInputs_.Reserve(rows);
+        std::size_t const gathered = std::max(rows, critic_.ReservedRows());
+        batchRows_.assign(gathered, nullptr);
+        ReserveNormalizedRows();
+        batchSlots_.assign(gathered, 0);
+        batchStates_.assign(rows, nullptr);
+        heldStates_.assign(rows * actor_.StateSize(), 0.F);
+        heldStarts_.assign(rows, 0);
         for (std::size_t head = 0; head < headWidths_.size(); ++head)
         {
-            batchHeadGradients_[head].assign(BatchRows * headWidths_[head], 0.F);
+            batchHeadGradients_[head].assign(rows * headWidths_[head], 0.F);
             headGradients_[head] = batchHeadGradients_[head].data();
         }
     }
 
     /**
-     * @brief Forward pass of the next batch of `rows`: its non-null rows from `next` on, at
-     *        most BatchRows of them.
+     * @brief Rows of the batches of `network`: a whole minibatch, which then goes forward once, or BatchRows when the
+     *        outputs of its nodes would exceed HeldValues (thousands of rows, or convolutions).
+     */
+    std::size_t HeldRows(Graph const& network) const noexcept
+    {
+        return settings_.minibatch <= HeldValues / network.RowSize() ? std::max(BatchRows, settings_.minibatch)
+                                                                     : BatchRows;
+    }
+
+    /** @brief Whether Run may leave the pass its graph holds as it is, when it would read the same again. */
+    enum class Reuse : std::uint8_t
+    {
+        No,
+        SamePass,
+    };
+
+    /**
+     * @brief Runs `network` on the `batch` rows gathered in batchRows_, unless it holds that very pass and `reuse`
+     *        allows to keep it: then its outputs and all that its backward needs are already there.
+     * @param states Actor with memory: what each row starts from (batchStates_). Null for a network without.
+     */
+    void Run(Graph& network, InputBinder& inputs, std::size_t batch, float const* const* states, Reuse reuse)
+    {
+        bool const actor = &network == &actor_;
+        std::size_t& holds = actor ? actorHolds_ : criticHolds_;
+        float const* const* const rows = actor ? ActorBatch(batch) : batchRows_.data();
+        if (reuse == Reuse::SamePass && holds == batch && inputs.Holds(rows, batch)
+            && (states == nullptr || HoldsStates(batch)))
+        {
+            return;
+        }
+        // A pass that throws leaves nothing to hold.
+        holds = 0;
+        if (states != nullptr)
+        {
+            network.BindStates(states);
+            KeepStates(batch);
+        }
+        network.Forward(inputs.BindRows(rows, batch), batch);
+        ++passes_;
+        // An actor with memory given no states started from those of an earlier call: nothing to compare them with.
+        holds = states != nullptr || network.StateSize() == 0 ? batch : 0;
+    }
+
+    /** @brief Copies what each row of batchStates_ starts from: a state, or (null) the row before it. */
+    void KeepStates(std::size_t batch) noexcept
+    {
+        std::size_t const size = actor_.StateSize();
+        for (std::size_t row = 0; row < batch; ++row)
+        {
+            heldStarts_[row] = batchStates_[row] != nullptr ? 1 : 0;
+            if (batchStates_[row] != nullptr)
+            {
+                std::copy_n(batchStates_[row], size, &heldStates_[row * size]);
+            }
+        }
+    }
+
+    /** @brief Whether each row of batchStates_ starts from what KeepStates copied, bit for bit. */
+    bool HoldsStates(std::size_t batch) const noexcept
+    {
+        std::size_t const size = actor_.StateSize();
+        for (std::size_t row = 0; row < batch; ++row)
+        {
+            bool const starts = batchStates_[row] != nullptr;
+            if (starts != (heldStarts_[row] != 0)
+                || (starts && std::memcmp(batchStates_[row], &heldStates_[row * size], size * sizeof(float)) != 0))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @brief Forward pass of the next batch of `rows`: its non-null rows from `next` on, as
+     *        many as the network reserved.
      * @param next First row to read; moved past the rows this batch read, null ones included.
      * @return The rows of the batch (none when only null rows were left); batchSlots_ tells
      *         which of `rows` each one is.
      */
     std::size_t ForwardBatch(Graph& network, InputBinder& inputs, float const* const* rows, std::size_t count,
-        std::size_t& next)
+        std::size_t& next, Reuse reuse = Reuse::No)
     {
         std::size_t batch = 0;
-        for (; next < count && batch < BatchRows; ++next)
+        for (; next < count && batch < network.ReservedRows(); ++next)
         {
             if (rows[next] != nullptr)
             {
@@ -549,8 +664,7 @@ private:
         }
         if (batch != 0)
         {
-            network.Forward(inputs.BindRows(&inputs == &actorInputs_ ? ActorBatch(batch) : batchRows_.data(), batch),
-                batch);
+            Run(network, inputs, batch, nullptr, reuse);
         }
         return batch;
     }
@@ -590,7 +704,7 @@ private:
         }
     }
 
-    /** @brief Runs each batch of the remembered actor rows again, then backward with the gradients of its heads. */
+    /** @brief Backward of the remembered actor rows with the gradients of their heads; a batch not held runs again. */
     void BackpropagateActor(float const* gradients, GraphProbes* probes)
     {
         // The rows remembered by ActorForwardSequences run again as whole sequences.
@@ -599,8 +713,8 @@ private:
         while (next < actorRows_.size())
         {
             std::size_t const batch = sequences
-                ? ForwardSequenceBatch(next)
-                : ForwardBatch(actor_, actorInputs_, actorRows_.data(), actorRows_.size(), next);
+                ? ForwardSequenceBatch(next, Reuse::SamePass)
+                : ForwardBatch(actor_, actorInputs_, actorRows_.data(), actorRows_.size(), next, Reuse::SamePass);
             if (batch == 0)
             {
                 continue;
@@ -632,7 +746,7 @@ private:
         while (next < rows)
         {
             std::size_t batch = 0;
-            for (; next < rows && batch < BatchRows; ++next)
+            for (; next < rows && batch < actor_.ReservedRows(); ++next)
             {
                 if (observations[next] != nullptr)
                 {
@@ -646,8 +760,7 @@ private:
             {
                 continue;
             }
-            actor_.BindStates(batchStates_.data());
-            actor_.Forward(actorInputs_.BindRows(ActorBatch(batch), batch), batch);
+            Run(actor_, actorInputs_, batch, batchStates_.data(), Reuse::No);
             float const* const captured = node == nullptr ? nullptr : actor_.OutputOf(*node).values;
             for (std::size_t row = 0; row < batch; ++row)
             {
@@ -696,7 +809,7 @@ private:
      *        no sequence is left).
      * @return The rows of the batch; batchSlots_ tells which remembered row each one is.
      */
-    std::size_t ForwardSequenceBatch(std::size_t& next)
+    std::size_t ForwardSequenceBatch(std::size_t& next, Reuse reuse = Reuse::No)
     {
         std::size_t const count = actorRows_.size();
         std::size_t batch = 0;
@@ -725,19 +838,18 @@ private:
             next = count;
             return 0;
         }
-        actor_.BindStates(batchStates_.data());
-        actor_.Forward(actorInputs_.BindRows(ActorBatch(batch), batch), batch);
+        Run(actor_, actorInputs_, batch, batchStates_.data(), reuse);
         return batch;
     }
 
-    /** @brief Runs each batch of the remembered critic rows again, then backward with its value gradients. */
+    /** @brief Backward of the remembered critic rows with their value gradients; a batch not held runs again. */
     void BackpropagateCritic(float const* gradients)
     {
         std::size_t next = 0;
         while (next < criticRows_.size())
         {
             std::size_t const batch =
-                ForwardBatch(critic_, criticInputs_, criticRows_.data(), criticRows_.size(), next);
+                ForwardBatch(critic_, criticInputs_, criticRows_.data(), criticRows_.size(), next, Reuse::SamePass);
             if (batch == 0)
             {
                 continue;
@@ -819,6 +931,13 @@ private:
     std::vector<float const*> actorStates_;
     /** @brief Actor with memory: the state of each row of the batch in the graph. */
     std::vector<float const*> batchStates_;
+    /** @brief Rows of the pass each graph holds, 0 for none (ForgetPasses). Its InputBinder still has what it read. */
+    std::size_t actorHolds_ = 0;
+    std::size_t criticHolds_ = 0;
+    /** @brief Actor with memory: what the rows of its pass started from (KeepStates). */
+    std::vector<float> heldStates_;
+    std::vector<std::uint8_t> heldStarts_;
+    std::uint64_t passes_ = 0;
     /** @brief Rows of a batch of sequences (ReserveSequences); 0 without sequences. */
     std::size_t sequenceRows_ = 0;
     GraphProbes* actorProbes_ = nullptr;

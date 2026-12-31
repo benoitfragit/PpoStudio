@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -177,6 +178,24 @@ public:
             signals_[input].mask = isSet ? masks_[input].data() : nullptr;
         }
         return signals_;
+    }
+
+    /** @brief Whether the last BindRows read these `rows` observations: the same values in every slice, bit for bit. */
+    bool Holds(float const* const* observations, std::size_t rows) const noexcept
+    {
+        for (std::size_t input = 0; input < slices_.size(); ++input)
+        {
+            std::size_t const size = slices_[input].shape.Size();
+            for (std::size_t row = 0; row < rows; ++row)
+            {
+                if (std::memcmp(observations[row] + slices_[input].offset, &values_[input][row * size],
+                        size * sizeof(float)) != 0)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
 private:

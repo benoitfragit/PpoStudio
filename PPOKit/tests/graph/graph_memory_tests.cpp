@@ -1336,6 +1336,65 @@ void TeamRefusals()
         "a team learner refuses sequences longer than a minibatch");
 }
 
+/**
+ * @brief The models keep the pass of a batch of sequences for its backward, and run it again when a state it started
+ *        from has changed or when the same rows went through the actor from other states since.
+ */
+void HeldSequencesAreNeverStale()
+{
+    TeamNetworks const networks;
+    constexpr std::size_t Rows = 6;
+    constexpr std::size_t Length = 3;
+    for (std::string const between : {"nothing", "another first state", "the same rows, each from a state of its own"})
+    {
+        std::array<std::vector<std::vector<float>>, 2> gradients;
+        std::array<std::uint64_t, 2> passes{};
+        for (std::size_t run = 0; run < 2; ++run)
+        {
+            graph::TeamGraphLearner learner(networks.task, networks.graphs, Settings(), 8, 1, Length);
+            graph::TeamGraphModels& models = learner.Models();
+            std::size_t const stateSize = models.ActorStateSize();
+            std::mt19937 random(5);
+            std::uniform_real_distribution<float> uniform(-1.F, 1.F);
+            std::vector<float> observations(Rows * models.ObservationSize());
+            std::vector<float> states(Rows * stateSize);
+            for (float& value : observations) value = uniform(random);
+            for (float& value : states) value = uniform(random);
+            std::vector<float const*> rows(Rows);
+            std::vector<float const*> ownStates(Rows);
+            std::vector<float const*> sequenceStates(Rows, nullptr);
+            for (std::size_t row = 0; row < Rows; ++row)
+            {
+                rows[row] = &observations[row * models.ObservationSize()];
+                ownStates[row] = &states[row * stateSize];
+                if (row % Length == 0) sequenceStates[row] = ownStates[row];
+            }
+            std::vector<float> outputs(Rows * models.OutputSize());
+            std::vector<float> nextStates(states.size());
+            std::vector<float> const outputGradients(outputs.size(), 0.5F);
+            std::vector<float> const logStdGradients(models.ActionSize(), 0.1F);
+            models.ActorForwardSequences(rows.data(), sequenceStates.data(), Rows, outputs.data());
+            if (between == "another first state") states[Length * stateSize] += 0.5F;
+            if (between == "the same rows, each from a state of its own")
+            {
+                models.ActorMeansFromStates(rows.data(), ownStates.data(), Rows, outputs.data(), nextStates.data());
+            }
+            // The second models run the pass of the backward again.
+            if (run == 1) models.ForgetPasses();
+            models.ActorBackwardAndStep(outputGradients.data(), logStdGradients.data());
+            passes[run] = models.Passes();
+            for (graph::Parameter const* const parameter : models.Actor().Parameters())
+            {
+                gradients[run].push_back(parameter->gradient);
+            }
+        }
+        Check(gradients[0] == gradients[1], "between a forward of sequences and its backward, no stale gradient after "
+                + between);
+        Check((passes[0] == 1) == (between == "nothing") && passes[0] + (between == "nothing" ? 1 : 0) == passes[1],
+            "a pass of sequences is held for its backward only: " + between);
+    }
+}
+
 
 int main()
 {
@@ -1350,6 +1409,7 @@ int main()
         ResumeIsExact();
         PolicyRemembersAndForgets();
         Refusals();
+        HeldSequencesAreNeverStale();
         MemoryIsLearned();
         TeamReplayIsExact();
         TeamSequencePadding();

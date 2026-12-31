@@ -171,7 +171,8 @@ float EvaluatePolicy(Models& models, std::uint32_t seed)
 }
 
 /** @brief Graph models of the team reach task, the same for the same seed. */
-Models MakeModels(std::uint32_t seed, double maximumGradientNorm = 0.0)
+Models MakeModels(std::uint32_t seed, double maximumGradientNorm = 0.0,
+    std::size_t minibatch = ppokit::core::PpoSettings{}.minibatch)
 {
     auto const task = ppokit::schema::LoadTaskSchema(PPOKIT_TEAM_REACH_TASK);
     auto const graphs = ppokit::schema::LoadBlockGraph(PPOKIT_TEAM_REACH_GRAPH, task);
@@ -179,6 +180,7 @@ Models MakeModels(std::uint32_t seed, double maximumGradientNorm = 0.0)
     modelSettings.actorLearningRate = 3e-3;
     modelSettings.criticLearningRate = 3e-3;
     modelSettings.maxGradientNorm = maximumGradientNorm;
+    modelSettings.minibatch = minibatch;
     modelSettings.seed = seed;
     return Models(ppokit::schema::BuildGraph(graphs.actor), ppokit::schema::BuildGraph(graphs.critic),
         ppokit::schema::MakeInputSlices(graphs.actor, "actor", task),
@@ -255,14 +257,15 @@ bool SameGradients(ppokit::graph::Graph& left, ppokit::graph::Graph& right)
 }
 
 /**
- * @brief More rows than the models run at once, padding rows among them: the outputs and
- *        the accumulated gradients are those of the same rows passed one by one through
- *        the graphs, bit for bit.
+ * @brief Padding rows among the rows, whether the models run them at once (a minibatch of that size) or in several
+ *        batches: the outputs and the accumulated gradients are those of the same rows passed one by one through the
+ *        graphs, bit for bit.
+ * @param passes Passes of the two networks: one each when the rows are held, two per batch when they are not.
  */
-void TeamBatchesAreRowsOneByOne()
+void TeamBatchesAreRowsOneByOne(std::size_t minibatch, std::uint64_t passes)
 {
     constexpr std::size_t Rows = 2 * Models::BatchRows + 7;
-    Models batched = MakeModels(11);
+    Models batched = MakeModels(11, 0.0, minibatch);
     Models reference = MakeModels(11);
     auto const task = ppokit::schema::LoadTaskSchema(PPOKIT_TEAM_REACH_TASK);
     auto const graphs = ppokit::schema::LoadBlockGraph(PPOKIT_TEAM_REACH_GRAPH, task);
@@ -300,6 +303,7 @@ void TeamBatchesAreRowsOneByOne()
     batched.ActorBackwardAndStep(meanGradients.data(), &logStdGradient);
     batched.CriticForward(criticRows.data(), Rows, values.data());
     batched.CriticBackwardAndStep(valueGradients.data());
+    Check(batched.Passes() == passes, "team models: a minibatch goes forward once in each network");
 
     // The twin still has the initial weights: its graphs run the same rows one by one.
     ppokit::graph::Graph& actor = reference.Actor();
@@ -322,6 +326,178 @@ void TeamBatchesAreRowsOneByOne()
     Check(same, "team models: batches give the outputs of their rows one by one, zeros for padding rows");
     Check(SameGradients(batched.Actor(), actor) && SameGradients(batched.Critic(), critic),
         "team models: batches accumulate the gradients of their rows one by one, bit for bit");
+}
+
+/** @brief Rows for each network of the team reach task, drawn from `seed`, with what a loss would send back. */
+struct TeamRows final
+{
+    TeamRows(std::size_t rows, std::uint32_t seed)
+        : observations(rows), critics(rows), gradients(rows), actorOutputs(rows), values(rows)
+    {
+        std::mt19937 rng(seed);
+        std::uniform_real_distribution<float> uniform(-1.F, 1.F);
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            for (float& value : observations[row]) value = uniform(rng);
+            for (float& value : critics[row]) value = uniform(rng);
+            gradients[row] = uniform(rng);
+            observationRows.push_back(observations[row].data());
+            criticRows.push_back(critics[row].data());
+        }
+    }
+
+    void Forward(Models& models, bool critic)
+    {
+        if (critic) models.CriticForward(criticRows.data(), criticRows.size(), values.data());
+        else models.ActorForward(observationRows.data(), observationRows.size(), actorOutputs.data());
+    }
+
+    void Backward(Models& models, bool critic) const
+    {
+        float const logStdGradient = 0.1F;
+        if (critic) models.CriticBackwardAndStep(gradients.data());
+        else models.ActorBackwardAndStep(gradients.data(), &logStdGradient);
+    }
+
+    std::vector<Observation> observations;
+    std::vector<CriticInput> critics;
+    std::vector<float> gradients;
+    std::vector<float> actorOutputs;
+    std::vector<float> values;
+    std::vector<float const*> observationRows;
+    std::vector<float const*> criticRows;
+};
+
+/**
+ * @brief The models keep the pass of a minibatch for its backward. Whatever comes between the two (the weights change,
+ *        the rows change, other rows are evaluated), the gradients are those of models that run every pass again.
+ */
+void HeldPassesAreNeverStale()
+{
+    constexpr std::size_t Rows = 9;
+    struct Case final
+    {
+        char const* what;
+        void (*between)(Models& models, TeamRows& rows, bool critic);
+        /** @brief Rows of zeros: they look like storage that was just reserved. */
+        bool zeros = false;
+    };
+    std::array<Case, 10> const cases{{
+        {"nothing", [](Models&, TeamRows&, bool) {}},
+        {"a step", [](Models& models, TeamRows& rows, bool critic) { rows.Backward(models, critic); }},
+        {"a rollback", [](Models& models, TeamRows&, bool) { models.RollbackUpdate(); }},
+        {"weights written by a load",
+            [](Models& models, TeamRows&, bool critic)
+            {
+                for (auto* const parameter : (critic ? models.Critic() : models.Actor()).Parameters())
+                    for (float& weight : parameter->value) weight += 0.25F;
+            }},
+        {"a step of the optimizer alone",
+            [](Models& models, TeamRows&, bool critic)
+            { (critic ? models.CriticOptimizer() : models.ActorOptimizer()).Step(); }},
+        {"new statistics of the observations",
+            [](Models& models, TeamRows& rows, bool)
+            { models.PublishObservationStatistics(rows.observationRows.data(), rows.observationRows.size()); }},
+        {"other values in one of the rows",
+            [](Models&, TeamRows& rows, bool)
+            {
+                rows.observations[Rows - 1][1] += 0.5F;
+                rows.critics[Rows - 1][5] += 0.5F;
+            }},
+        {"the evaluation of other rows",
+            [](Models& models, TeamRows& rows, bool)
+            {
+                TeamRows other(Rows, 77);
+                models.ActorMeans(other.observationRows.data(), Rows, rows.actorOutputs.data());
+                models.CriticValues(other.criticRows.data(), Rows, rows.values.data());
+            }},
+        {"the evaluation of the first rows",
+            [](Models& models, TeamRows& rows, bool)
+            {
+                models.ActorMeans(rows.observationRows.data(), Rows - 1, rows.actorOutputs.data());
+                models.CriticValues(rows.criticRows.data(), Rows - 1, rows.values.data());
+            }},
+        {"new storage", [](Models& models, TeamRows&, bool) { models.ReserveSequences(Rows); }, true},
+    }};
+    for (bool const critic : {false, true})
+    {
+        for (Case const& item : cases)
+        {
+            std::array<Models, 2> models{MakeModels(11), MakeModels(11)};
+            for (std::size_t run = 0; run < 2; ++run)
+            {
+                ppokit::core::ObservationNormalizationSpec spec;
+                spec.featureOf = {0, 1};
+                spec.presenceOf.assign(2, ppokit::core::ObservationNormalizationSpec::Raw);
+                spec.features.resize(2);
+                for (auto& feature : spec.features) feature.mode = ppokit::core::ObservationNormalization::Running;
+                models[run].NormalizeObservations(std::move(spec));
+                TeamRows rows(Rows, 3);
+                if (item.zeros) rows.observations.assign(Rows, Observation{});
+                models[run].BeginUpdate();
+                rows.Forward(models[run], critic);
+                rows.Backward(models[run], critic);
+                rows.Forward(models[run], critic);
+                item.between(models[run], rows, critic);
+                // The second models run the pass of the backward again.
+                if (run == 1) models[run].ForgetPasses();
+                rows.Backward(models[run], critic);
+            }
+            std::string const where = std::string(critic ? "critic: " : "actor: ") + item.what;
+            if (&item == &cases.front())
+            {
+                Check(models[0].Passes() == 2 && models[1].Passes() == 3, "a pass is held for its backward, " + where);
+            }
+            Check(SameGradients(models[0].Actor(), models[1].Actor())
+                    && SameGradients(models[0].Critic(), models[1].Critic())
+                    && SameParameters(models[0].Actor(), models[1].Actor())
+                    && SameParameters(models[0].Critic(), models[1].Critic()),
+                "no stale gradient when this comes between a forward and its backward, " + where);
+        }
+    }
+}
+
+/** @brief A pass that fails half way (a category that does not exist) is not held: asked again, it fails again. */
+void AFailedPassIsNotHeld()
+{
+    auto const task = ppokit::schema::LoadTaskSchema(PPOKIT_TEAM_REACH_TASK);
+    auto const graphs = ppokit::schema::ParseBlockGraph(R"({
+        "schema": "ppokit.graph/2",
+        "actor": {
+            "nodes": {
+                "agent": { "type": "input", "from": "observation.agent" },
+                "kind": { "type": "embedding", "categories": 3, "width": 2 },
+                "policy": { "type": "gaussian_head" }
+            },
+            "edges": [["agent", "kind"], ["kind", "policy"]]
+        },
+        "critic": {
+            "nodes": { "team": { "type": "input", "from": "critic.team" }, "value": { "type": "value" } },
+            "edges": [["team", "value"]]
+        }
+    })", "network.json", task);
+    Models models(ppokit::schema::BuildGraph(graphs.actor), ppokit::schema::BuildGraph(graphs.critic),
+        ppokit::schema::MakeInputSlices(graphs.actor, "actor", task),
+        ppokit::schema::MakeCriticInputSlices(graphs.critic, task), ppokit::core::PpoSettings{}, task.observation.size,
+        task.critic->size, task.actionSize);
+    TeamRows rows(2, 3);
+    rows.observations = {{0.F, 1.F}, {2.F, 1.F}};
+    rows.Forward(models, false);
+    rows.observations[1][1] = 3.F;
+    auto const fails = [](auto const& call)
+    {
+        try
+        {
+            call();
+        }
+        catch (std::exception const&)
+        {
+            return true;
+        }
+        return false;
+    };
+    Check(fails([&]() { rows.Forward(models, false); }) && fails([&]() { rows.Backward(models, false); }),
+        "a pass that failed is not held for a backward");
 }
 
 /**
@@ -1114,7 +1290,11 @@ int main()
         FailureAtEveryPhaseIsUndone();
         InvalidSettingsAreRefused();
         TeamGradientClipping();
-        TeamBatchesAreRowsOneByOne();
+        TeamBatchesAreRowsOneByOne(2 * Models::BatchRows + 7, 2);
+        // 108 rows besides the padding: two batches, forward for the outputs and again for the gradients.
+        TeamBatchesAreRowsOneByOne(1, 8);
+        HeldPassesAreNeverStale();
+        AFailedPassIsNotHeld();
         AbsentRowsTrainAsASmallerTeam();
         TeamLearnsToReach();
     }
