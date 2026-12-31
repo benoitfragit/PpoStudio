@@ -229,14 +229,6 @@ private:
  */
 RunLog ParseRunLog(std::string_view text, std::string_view sourceName);
 
-/**
- * @brief Adds one event line to a journal being received (live stream).
- * @details The first event must be `start`; a later `start` begins a new journal (the run
- * was restarted) and replaces `log`.
- * @throws std::exception on a malformed line; `log` keeps what it had.
- */
-void AppendRunLogLine(RunLog& log, std::string_view line);
-
 /** @brief Reads and parses a journal file. */
 RunLog LoadRunLog(std::filesystem::path const& path);
 

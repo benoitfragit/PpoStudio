@@ -31,16 +31,20 @@ void ReadJournal(std::string const& content)
     (void)editor::LearningAssistant(log, cards, editor::LearningQuestions(log));
 }
 
-/** @brief As Studio follows a training: line by line, the ones it cannot read left out. Every content is accepted. */
+/**
+ * @brief As Studio follows a training: each new line is read after the start event, the ones it cannot read left out.
+ *        Every content is accepted.
+ */
 void FollowJournal(std::string const& content)
 {
-    runtime::RunLog log;
     std::istringstream lines(content);
+    std::string start;
+    std::getline(lines, start);
     for (std::string line; std::getline(lines, line);)
     {
         try
         {
-            runtime::AppendRunLogLine(log, line);
+            (void)runtime::ParseRunLog(start + '\n' + line + '\n', "metrics.jsonl");
         }
         catch (std::bad_alloc const&)
         {

@@ -725,21 +725,6 @@ RunLog ParseRunLog(std::string_view text, std::string_view sourceName)
     return ParseEvents(text, sourceName, 0, nullptr);
 }
 
-void AppendRunLogLine(RunLog& log, std::string_view line)
-{
-    Json const event = Json::parse(line);
-    if (event.value("event", std::string()) == "start")
-    {
-        RunLog restarted;
-        ReadEvent(event, restarted, true);
-        log = std::move(restarted);
-        return;
-    }
-    RunLog next = log;
-    ReadEvent(event, next, log.header.task.empty());
-    log = std::move(next);
-}
-
 RunLog LoadRunLog(std::filesystem::path const& path)
 {
     std::optional<std::string> const text = ReadJournal(path);
