@@ -130,7 +130,8 @@ public:
     virtual ~Computers() = default;
     /**
      * @brief The enabled computers that are there now, waiting at most `patience` for the ones expected.
-     * @details A computer of another version or variant is left out, with a line in `notes` that says what to do.
+     * @details A computer of another version or variant is left out, with a line in `notes` that says what to do. One that
+     * says it cannot help is not waited for, nor for long one that says nothing.
      */
     virtual std::vector<std::shared_ptr<Computer>> Gather(std::chrono::milliseconds patience,
         std::vector<std::string>& notes) = 0;

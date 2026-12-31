@@ -43,7 +43,7 @@ struct Helper final
 class ComputersSession final
 {
 public:
-    /** @brief How long the first Gather waits for a computer that was added: a worker announces itself each second. */
+    /** @brief How long the first Gather waits at most for a computer that was added: a worker announces itself each second. */
     static constexpr std::chrono::milliseconds Patience{5000};
 
     /**
