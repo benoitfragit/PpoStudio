@@ -120,7 +120,7 @@ std::string MetricText(std::string const& metric, double value, std::vector<sche
     return ValueText(value);
 }
 
-/** @brief What was measured: a rate in whole percents, as on the other pages, with decimals only to tell it from its target. */
+/** @brief What was measured: a rate in whole percents, as on the other pages, with decimals only to tell it from its target, all or none. */
 std::string ScoreText(std::string const& metric, double value, std::vector<schema::EpisodeMetric> const& metrics,
     double target = std::numeric_limits<double>::quiet_NaN())
 {
@@ -130,10 +130,14 @@ std::string ScoreText(std::string const& metric, double value, std::vector<schem
         double const gap = percent - target * 100.;
         return std::abs(gap) < 1e-6 ? 0 : (gap > 0. ? 1 : -1);
     };
+    auto const untrue = [value, target, side](double percent) {
+        return (percent >= 100. && value < 1.) || (percent <= 0. && value > 0.)
+            || (std::isfinite(target) && side(percent) != side(value * 100.));
+    };
     constexpr int MostDecimals = 4;
     int decimals = 0;
     double shown = std::round(value * 100.);
-    for (double scale = 10.; std::isfinite(target) && side(shown) != side(value * 100.) && decimals < MostDecimals; scale *= 10.)
+    for (double scale = 10.; untrue(shown) && decimals < MostDecimals; scale *= 10.)
     {
         shown = std::round(value * 100. * scale) / scale;
         ++decimals;

@@ -597,6 +597,12 @@ int Run()
         Check(Has(missed, "1 failed out of 2") && Has(missed, "Episode 2") && Has(missed, "stopped")
                 && Has(missed, "50 %") && Has(missed, ">= 92 %")
                 && !Has(missed, "[ Watch ]"), "a task without a viewer lists the missed condition");
+        auto almostAll = standalone;
+        almostAll["episodes"] = nlohmann::json(256, standalone["episodes"][0]);
+        almostAll["episodes"][0]["metrics"][0] = 0;
+        almostAll["aggregates"]["stopped.rate"] = almostAll["gates"][0]["value"] = 255. / 256.;
+        auto const almost = show(almostAll);
+        Check(Has(almost, "99.6 %") && !Has(almost, "100 %"), "one failure in 256 is not every episode: " + almost);
         auto scores = standalone;
         scores["gates"][0]["metric"] = "mean_return";
         scores["gates"][0]["passed"] = false;
