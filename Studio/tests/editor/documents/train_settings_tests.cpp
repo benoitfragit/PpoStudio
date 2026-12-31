@@ -460,6 +460,62 @@ void KeepsTheSettingsOfBeforeACopy()
     std::filesystem::remove_all(folder);
 }
 
+/** @brief "random": "per_environment", which the other algorithms refuse in training.json, waits with the settings of PPO. */
+void KeepsTheGeneratorsOfPpo()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit-former-generators";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const file = folder / "training.json";
+    std::filesystem::path const waiting = folder / "training.ppo.json";
+    auto const load = [&file] { return TrainSettingsDocument::Load(file); };
+    auto const throughSac = [&](TrainSettingsDocument document) {
+        for (ppokit::editor::AlgorithmEntry const& entry : ppokit::editor::AlgorithmCatalog())
+            if (std::string_view(entry.name) == "sac") document.UseAlgorithm(&entry);
+        document.Save(file);
+        document = load();
+        document.UseAlgorithm(nullptr);
+        return document;
+    };
+
+    std::ofstream(file) << R"({"schema":"ppokit.train/1","ppo":{"seed":3}})";
+    Check(!throughSac(load()).RandomPerEnvironment() && !std::filesystem::exists(waiting), "one generator for all: nothing waits");
+    for (ppokit::editor::AlgorithmEntry const& entry : ppokit::editor::AlgorithmCatalog())
+    {
+        std::filesystem::remove(waiting);
+        std::ofstream(file) << R"({"schema":"ppokit.train/1","ppo":{"seed":3,"environments":8},"random":"per_environment"})";
+        auto document = load();
+        std::string const before = document.Text();
+        document.UseAlgorithm(&entry);
+        document.Save(file);
+        document = load();
+        Check(!document.Dirty() && !Contains(document.Text(), "random"), std::string(entry.name) + " does not read what PPO alone uses");
+        // Another save, the project closed in between, does not lose it.
+        document.SetProbeEvery(10);
+        document.Save(file);
+        document = load();
+        document.SetProbeEvery(0);
+        document.UseAlgorithm(nullptr);
+        Check(document.Text() == before, std::string("PPO finds its generators after ") + entry.name + ": " + document.Text());
+    }
+
+    // One generator for all again: what waited must not come back.
+    auto document = load();
+    document.UseAlgorithm(nullptr);
+    document.SetRandomPerEnvironment(false);
+    document = throughSac(document);
+    Check(!document.RandomPerEnvironment(), "a key taken away stays away");
+    document.SetRandomPerEnvironment(true);
+    document.Save(file);
+    std::ofstream(waiting) << "{ damaged";
+    std::string refusal;
+    try { (void)throughSac(document); }
+    catch (std::exception const& error) { refusal = error.what(); }
+    Check(Contains(refusal, "training.ppo.json") && Contains(refusal, "Correct the file or delete it") && load().RandomPerEnvironment(),
+        "a damaged file is named, never replaced: " + refusal);
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 int main()
@@ -476,6 +532,7 @@ int main()
         SharesTheRolloutBetweenEnvironments();
         EditsDqn();
         KeepsTheSettingsOfBeforeACopy();
+        KeepsTheGeneratorsOfPpo();
     }
     catch (std::exception const& error)
     {

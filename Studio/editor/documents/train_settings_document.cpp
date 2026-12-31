@@ -58,6 +58,29 @@ std::string NameOf(PpoParameter parameter)
     return core::SpecOf(parameter).name;
 }
 
+std::string ReadText(std::filesystem::path const& file)
+{
+    std::ifstream stream(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
+std::runtime_error UnreadableFormer(std::filesystem::path const& file, std::string const& algorithm)
+{
+    return std::runtime_error(file.string() + ": the settings of " + algorithm
+        + " kept in this file cannot be read. Correct the file or delete it, then save again");
+}
+
+/** @brief Whether the settings of PPO kept in `file` give each environment its generator. @throws std::runtime_error naming a file that cannot be read. */
+bool ReadFormerRandom(std::filesystem::path const& file)
+{
+    Json const root = Json::parse(ReadText(file), nullptr, false);
+    bool readable = root.is_object();
+    if (readable && root.contains("algorithm")) readable = root.at("algorithm") == "ppo" || root.at("algorithm") == "mappo";
+    bool const own = readable && root.contains("random");
+    if (!readable || (own && root.at("random") != "per_environment")) throw UnreadableFormer(file, "ppo");
+    return own;
+}
+
 } // namespace
 
 TrainSettingsDocument TrainSettingsDocument::Open(std::string_view text, std::string_view sourceName)
@@ -90,6 +113,7 @@ TrainSettingsDocument TrainSettingsDocument::Open(std::string_view text, std::st
     document.Render();
     document.savedText_ = text.empty() ? std::string() : document.text_;
     document.kept_ = document.own_;
+    document.keptRandom_ = document.RandomPerEnvironment();
     return document;
 }
 
@@ -99,9 +123,7 @@ TrainSettingsDocument TrainSettingsDocument::Load(std::filesystem::path const& p
     {
         return Open({}, path.filename().string());
     }
-    std::ifstream stream(path, std::ios::binary);
-    std::string const text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    TrainSettingsDocument document = Open(text, path.filename().string());
+    TrainSettingsDocument document = Open(ReadText(path), path.filename().string());
     document.RecallOthers(path);
     return document;
 }
@@ -113,9 +135,8 @@ std::filesystem::path FormerSettingsFile(std::filesystem::path const& training, 
 
 TrainSettingsDocument::OwnSettings TrainSettingsDocument::ReadFormer(std::filesystem::path const& file, AlgorithmEntry const& entry)
 {
-    std::ifstream stream(file, std::ios::binary);
     TrainSettingsDocument former;
-    former.others_ = Json::parse(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()), nullptr, false);
+    former.others_ = Json::parse(ReadText(file), nullptr, false);
     Json const& root = former.others_;
     bool readable = root.is_object() && root.contains("algorithm") && root.at("algorithm") == entry.name;
     // Settings that do not work together are read: they were left so, and are corrected once their algorithm is chosen.
@@ -136,11 +157,7 @@ TrainSettingsDocument::OwnSettings TrainSettingsDocument::ReadFormer(std::filesy
         Json const& improve = root.at("improve");
         readable = improve.is_object() && (!improve.contains("demonstrations") || improve.at("demonstrations").is_boolean());
     }
-    if (!readable)
-    {
-        throw std::runtime_error(file.string() + ": the settings of " + entry.name
-            + " kept in this file cannot be read. Correct the file or delete it, then save again");
-    }
+    if (!readable) throw UnreadableFormer(file, entry.name);
     former.ReadOwn();
     return former.own_;
 }
@@ -170,6 +187,19 @@ void TrainSettingsDocument::RecallOthers(std::filesystem::path const& path)
         }
     }
     kept_ = own_;
+    // PPO keeps its section in training.json, whatever the algorithm: only the key that the others refuse waits beside it.
+    std::filesystem::path const ppo = FormerSettingsFile(path, "ppo");
+    std::error_code unknown;
+    if (own_.algorithm == nullptr || !std::filesystem::is_regular_file(ppo, unknown)) return;
+    try
+    {
+        KeepRandom(ReadFormerRandom(ppo));
+    }
+    catch (std::exception const&)
+    {
+        // Save refuses to replace it.
+    }
+    keptRandom_ = RandomPerEnvironment();
 }
 
 /** @brief Whether the settings of an algorithm not chosen are to be written: a file that another window wrote is not undone. */
@@ -395,16 +425,30 @@ void TrainSettingsDocument::Save(std::filesystem::path const& path)
         std::filesystem::path const file = FormerSettingsFile(path, entry.name);
         if (own_.algorithm == &entry || !OtherChanged(entry, file)) continue;
         if (std::filesystem::exists(file)) (void)ReadFormer(file, entry); // What cannot be read is not replaced.
-        TrainSettingsDocument other = *this;
-        other.own_.algorithm = &entry;
-        other.Render();
-        artifacts::WriteFileAtomically(
-            file, [&other](std::ostream& out) { out << other.text_; }, artifacts::AtomicWriteOptions{}, "settings of another algorithm");
+        WriteFormer(file, &entry);
+    }
+    std::filesystem::path const ppo = FormerSettingsFile(path, "ppo");
+    bool const present = std::filesystem::exists(ppo);
+    if (own_.algorithm != nullptr && (kept_.algorithm == nullptr || RandomPerEnvironment() != keptRandom_) && (present || RandomPerEnvironment()))
+    {
+        if (present) (void)ReadFormerRandom(ppo);
+        WriteFormer(ppo, nullptr);
     }
     artifacts::WriteFileAtomically(
         path, [this](std::ostream& out) { out << text_; }, artifacts::AtomicWriteOptions{}, "PPOKit train.json");
     savedText_ = text_;
     kept_ = own_;
+    keptRandom_ = RandomPerEnvironment();
+}
+
+/** @brief Writes to `file` what training.json would hold with this algorithm. */
+void TrainSettingsDocument::WriteFormer(std::filesystem::path const& file, AlgorithmEntry const* algorithm) const
+{
+    TrainSettingsDocument other = *this;
+    other.own_.algorithm = algorithm;
+    other.Render();
+    artifacts::WriteFileAtomically(
+        file, [&other](std::ostream& out) { out << other.text_; }, artifacts::AtomicWriteOptions{}, "settings of another algorithm");
 }
 
 void TrainSettingsDocument::Render()
