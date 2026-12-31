@@ -89,13 +89,15 @@ struct ChannelAnalysis final
     std::vector<std::string> messages;
 };
 
-/** @brief The channels over a run of consecutive updates of one curriculum stage. */
+/** @brief The channels over the updates of one curriculum stage. */
 struct StageAnalysis final
 {
     /** @brief Curriculum stage, empty without curriculum. */
     std::string stage;
     std::uint64_t firstUpdate = 0;
     std::uint64_t lastUpdate = 0;
+    /** @brief How many they are: with rehearsals, updates of other stages come between the first and the last. */
+    std::size_t updates = 0;
     std::size_t steps = 0;
     std::size_t episodes = 0;
     /** @brief Updates of the stage journaled before the analyzer's figures: left out of everything. */
@@ -105,7 +107,7 @@ struct StageAnalysis final
 };
 
 /**
- * @brief Analysis of each run of consecutive updates of one stage, in journal order.
+ * @brief Analysis of each stage, in the order in which the journal names them first.
  * @param lastUpdates Only the last updates of the journal (0: all).
  */
 std::vector<StageAnalysis> AnalyzeRewards(runtime::RunLog const& log, std::size_t lastUpdates = 0);

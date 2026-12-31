@@ -162,14 +162,16 @@ void Judge(StageAnalysis& stage)
     }
 }
 
-StageAnalysis Analyze(runtime::RunLog const& log, std::size_t first, std::size_t last)
+/** @param updates Places of the updates of one stage in the journal, in order; at least one. */
+StageAnalysis Analyze(runtime::RunLog const& log, std::vector<std::size_t> const& updates)
 {
     StageAnalysis stage;
-    stage.stage = log.updates[first].stage;
-    stage.firstUpdate = log.updates[first].update;
-    stage.lastUpdate = log.updates[last - 1].update;
+    stage.stage = log.updates[updates.front()].stage;
+    stage.firstUpdate = log.updates[updates.front()].update;
+    stage.lastUpdate = log.updates[updates.back()].update;
+    stage.updates = updates.size();
     std::vector<ChannelSums> sums(log.header.channels.size());
-    for (std::size_t index = first; index < last; ++index)
+    for (std::size_t const index : updates)
     {
         runtime::UpdateRecord const& update = log.updates[index];
         if (!update.rewards.analyzed)
@@ -192,7 +194,7 @@ StageAnalysis Analyze(runtime::RunLog const& log, std::size_t first, std::size_t
     {
         if (change.fromUpdate <= stage.lastUpdate && change.weights.size() == weights.size()) weights = change.weights;
     }
-    if (stage.unanalyzedUpdates == last - first)
+    if (stage.unanalyzedUpdates == stage.updates)
     {
         return stage;
     }
@@ -244,16 +246,18 @@ char const* RewardVerdictName(RewardVerdict verdict) noexcept
 
 std::vector<StageAnalysis> AnalyzeRewards(runtime::RunLog const& log, std::size_t lastUpdates)
 {
-    std::vector<StageAnalysis> stages;
+    // With rehearsals the updates of a stage do not follow each other: they are gathered by name.
+    std::vector<std::vector<std::size_t>> updates;
     std::size_t const count = log.updates.size();
-    std::size_t first = lastUpdates == 0 || lastUpdates >= count ? 0 : count - lastUpdates;
-    while (first < count)
+    for (std::size_t index = lastUpdates == 0 || lastUpdates >= count ? 0 : count - lastUpdates; index < count; ++index)
     {
-        std::size_t last = first + 1;
-        while (last < count && log.updates[last].stage == log.updates[first].stage) ++last;
-        stages.push_back(Analyze(log, first, last));
-        first = last;
+        auto const played = std::find_if(updates.begin(), updates.end(),
+            [&](std::vector<std::size_t> const& stage) { return log.updates[stage.front()].stage == log.updates[index].stage; });
+        if (played == updates.end()) updates.push_back({index});
+        else played->push_back(index);
     }
+    std::vector<StageAnalysis> stages;
+    for (std::vector<std::size_t> const& stage : updates) stages.push_back(Analyze(log, stage));
     return stages;
 }
 
@@ -262,7 +266,9 @@ std::string FormatRewardAnalysis(std::vector<StageAnalysis> const& stages)
     std::ostringstream text;
     for (StageAnalysis const& stage : stages)
     {
-        text << "Updates " << stage.firstUpdate << "-" << stage.lastUpdate;
+        bool const interrupted = stage.updates <= stage.lastUpdate - stage.firstUpdate;
+        text << (interrupted ? std::to_string(stage.updates) + " of the updates " : "Updates ") << stage.firstUpdate << "-"
+             << stage.lastUpdate;
         if (!stage.stage.empty()) text << ", stage '" << stage.stage << "'";
         text << ": " << stage.steps << " steps, " << stage.episodes << " episodes\n";
         if (stage.unanalyzedUpdates > 0)

@@ -718,7 +718,7 @@ void AnalyzerGivesItsVerdicts()
     }
     auto const stages = ppokit::editor::AnalyzeRewards(log);
     Check(stages.size() == 2 && stages[0].stage == "easy" && stages[1].firstUpdate == 3 && stages[0].steps == 200,
-        "analyzer: one analysis per run of updates of a curriculum stage");
+        "analyzer: one analysis per curriculum stage");
     auto const has = [](ppokit::editor::ChannelAnalysis const& channel, ppokit::editor::RewardVerdict verdict) {
         return std::find(channel.verdicts.begin(), channel.verdicts.end(), verdict) != channel.verdicts.end();
     };
@@ -737,7 +737,19 @@ void AnalyzerGivesItsVerdicts()
     Check(ppokit::editor::AnalyzeRewards(log, 1).size() == 1 && ppokit::editor::AnalyzeRewards(log, 1)[0].firstUpdate == 4,
         "analyzer: --last keeps the last updates");
     std::string const text = ppokit::editor::FormatRewardAnalysis(stages);
-    Check(Contains(text, "stage 'easy'") && Contains(text, "Goal (dominant)"), "analyzer: the text report: " + text);
+    Check(Contains(text, "Updates 1-2, stage 'easy': 200 steps, 20 episodes") && Contains(text, "Goal (dominant)"),
+        "analyzer: the text report: " + text);
+
+    // Rehearsals make the stages alternate: each still has one analysis, over all its updates.
+    ppokit::runtime::RunLog rehearsed = log;
+    for (auto& update : rehearsed.updates) update.stage = update.update % 2 == 1 ? "easy" : "hard";
+    auto const alternating = ppokit::editor::AnalyzeRewards(rehearsed);
+    Check(alternating.size() == 2 && alternating[0].stage == "easy" && alternating[0].episodes == 20 && alternating[0].lastUpdate == 3
+            && alternating[1].firstUpdate == 2 && has(alternating[1].channels[3], RewardVerdict::NonFinite),
+        "analyzer: one analysis per stage when they alternate, got " + std::to_string(alternating.size()));
+    std::string const interrupted = ppokit::editor::FormatRewardAnalysis(alternating);
+    Check(Contains(interrupted, "2 of the updates 1-3, stage 'easy': 200 steps, 20 episodes"),
+        "analyzer: the text says that other updates come between: " + interrupted);
 
     // A journal written before the analyzer: its zeros are not measurements.
     ppokit::runtime::RunLog old = log;
