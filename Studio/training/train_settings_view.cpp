@@ -538,8 +538,8 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     }
     else if (parameter == PpoParameter::Environments)
     {
-        // A useful comparison: more environments than threads do not collect faster.
-        std::string const threads = "this PC has " + std::to_string(std::thread::hardware_concurrency()) + " threads";
+        // A useful comparison: more environments than threads do not collect faster. Asked once: the system reads a file.
+        static std::string const threads = "this PC has " + std::to_string(std::thread::hardware_concurrency()) + " threads";
         SettingState(SettingMark::Default, threads.c_str());
     }
     else

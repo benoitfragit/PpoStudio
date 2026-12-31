@@ -21,6 +21,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/** @brief Time between two looks at the file of the computers added, which another program may change. */
+constexpr std::chrono::seconds ListPeriod{1};
 /** @brief What the help of a ppokit-run built with the command says of it. */
 constexpr std::string_view OfferedInHelp = "ppokit-run computers ";
 
@@ -166,15 +168,16 @@ void ComputersSession::PollWatch()
 
 void ComputersSession::ReadList()
 {
+    listDue_ = std::chrono::steady_clock::now() + ListPeriod;
     FileTexts text = TextsOnDisk({listFile_});
     if (text == listText_) return;
     listText_ = std::move(text);
     seen_.computers = listText_.empty() ? std::vector<Computer>{} : ListedIn(listText_.begin()->second);
 }
 
-bool ComputersSession::OthersEnabled()
+bool ComputersSession::OthersEnabled(bool now)
 {
-    if (!heard_) ReadList();
+    if (!heard_ && (now || std::chrono::steady_clock::now() >= listDue_)) ReadList();
     return std::any_of(seen_.computers.begin(), seen_.computers.end(), [](Computer const& computer) { return computer.added && computer.enabled; });
 }
 

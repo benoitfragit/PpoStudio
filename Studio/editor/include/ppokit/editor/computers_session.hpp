@@ -13,6 +13,7 @@
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/process.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <deque>
 #include <filesystem>
@@ -59,8 +60,11 @@ public:
     ComputersSeen const& Seen() const noexcept { return seen_; }
     /** @brief Whether the program that watches has said what it sees. */
     bool Heard() const noexcept { return heard_; }
-    /** @brief Whether another computer is added and enabled. */
-    bool OthersEnabled();
+    /**
+     * @brief Whether another computer is added and enabled.
+     * @param now Looks at the file whatever the time, for a launch; else once a second, as the pages ask at every frame.
+     */
+    bool OthersEnabled(bool now = false);
 
     /** @brief Asks for a change (`computers` and these arguments). They are made one after the other. */
     void Request(std::vector<std::string> arguments);
@@ -108,6 +112,8 @@ private:
     bool heard_ = false;
     ComputersSeen seen_;
     FileTexts listText_;
+    /** @brief When OthersEnabled looks at the file again. */
+    std::chrono::steady_clock::time_point listDue_{};
 
     Process change_;
     std::deque<std::vector<std::string>> requests_;

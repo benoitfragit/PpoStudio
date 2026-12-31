@@ -368,7 +368,11 @@ std::string TimeMachineView::FilesStamp() const
 
 void TimeMachineView::ReadWhenChanged(TimeMachineContext const& context)
 {
-    std::string stamp = FilesStamp();
+    // The files are looked at once a second, what the project says at every frame.
+    double const now = ImGui::GetTime();
+    bool const look = !read_ || now >= lookAt_;
+    if (look) lookAt_ = now + 1.;
+    std::string stamp = look ? FilesStamp() : stamp_;
     if (read_ && stamp == stamp_ && context.suites == projectSuites_ && context.sources == sources_)
     {
         return;

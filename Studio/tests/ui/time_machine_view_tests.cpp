@@ -666,6 +666,11 @@ void HistoryThenTimeline(fs::path const& root)
             && page.view.LastHotspots().play.x == 0.F,
         "without replay the strip stays and Play is not drawn: " + text);
     Check(!page.view.Compared().has_value() || *page.view.Compared() < 4, "the comparison stays within the snapshots");
+
+    // Another program removes the timeline: the page looks at its files once a second, unasked.
+    fs::remove_all(runtime::TimelineFolder(checkpoints, "validation"));
+    for (int frame = 0; frame <= 61; ++frame) text = Frame(page);
+    Check(Has(text, "No timeline of 'validation' yet."), "what changes on the disk is seen within a second: " + text);
 }
 
 /** @brief A training started from a terminal keeps a snapshot at once after another: nothing but the files says so. */

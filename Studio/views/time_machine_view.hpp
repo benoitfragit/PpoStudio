@@ -296,6 +296,8 @@ private:
     std::vector<std::string> projectSuites_;
     editor::TimelineSources sources_;
     std::string stamp_;
+    /** @brief When the files are looked at again, on ImGui's clock. */
+    double lookAt_ = 0.;
     bool read_ = false;
     std::size_t selected_ = 0;
     std::optional<std::size_t> compared_;

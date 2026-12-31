@@ -197,7 +197,8 @@ void ComputersPanel::DrawRows(ComputersContext const& context, std::vector<edito
         NameWithDot(editor::ComputerDot::Green, "This computer", "It plays its part of the episodes, and does all the learning.");
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(MutedText, "%s", ThreadsText(std::thread::hardware_concurrency()).c_str());
+        static std::string const threads = ThreadsText(std::thread::hardware_concurrency()); // Once: the system reads a file.
+        ImGui::TextColored(MutedText, "%s", threads.c_str());
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(PartOf({}).c_str());

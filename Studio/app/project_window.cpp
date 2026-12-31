@@ -2540,7 +2540,7 @@ std::string ProjectWindow::ShareWithComputers(std::vector<std::string>& argument
     computers.StopEstimate();
     if (arguments.empty() || computers.Missing() || std::find(arguments.begin(), arguments.end(), "--computers") != arguments.end()) return {};
     bool const ready = AlgorithmShares() && training_->Document().RandomPerEnvironment();
-    switch (editor::UseOfComputers(arguments.front(), computers.OthersEnabled(), ready))
+    switch (editor::UseOfComputers(arguments.front(), computers.OthersEnabled(true), ready))
     {
     case editor::ComputersUse::Shared:
         arguments.emplace_back("--computers");
