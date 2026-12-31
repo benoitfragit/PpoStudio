@@ -1686,6 +1686,82 @@ void DeletesABlockJustDropped(HeadlessImGui& imgui, schema::TaskSchema const& ta
     Check(NodeCount(view) == 2 && Wired(view, "input_1", "dense_1"), "Del in the menu of a block removes this block");
 }
 
+/** @brief The text field at `rank` (from 0) of the panel, found as the mouse finds it: where the cursor becomes a text cursor. */
+ImVec2 PanelTextField(HeadlessImGui& imgui, studio::GraphEditorView& view, int rank)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 found(-1.F, -1.F);
+    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+    {
+        if (!window->Active || std::string(window->Name).find("block-panel") == std::string::npos)
+        {
+            continue;
+        }
+        bool inside = false;
+        ImVec2 const corner = window->Pos;
+        ImVec2 const size = window->Size;
+        for (float y = corner.y; y < corner.y + size.y && found.x < 0.F; y += 3.F)
+        {
+            io.AddMousePosEvent(corner.x + 40.F, y);
+            imgui.Frame(view);
+            bool const text = ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput;
+            if (text && !inside && rank-- == 0)
+            {
+                found = ImVec2(corner.x + 40.F, y + 6.F);
+            }
+            inside = text;
+        }
+        break;
+    }
+    return found;
+}
+
+/** @brief Clicks in a text field of the panel and types `text` in place of what it holds, without leaving it. */
+void Retype(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 field, char const* text)
+{
+    Click(imgui, view, field);
+    imgui.Chord(view, ImGuiKey_A);
+    imgui.Type(view, text);
+}
+
+/** @brief A name or a list of values is taken when its field is left, as a number is; Escape gives it up. */
+void TakesTheTextOfAFieldLeft(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document = Chain();
+    std::string const kept = document.AddNode(Network::Actor, schema::BlockType::Select, {910, 60});
+    document.Connect(Network::Actor, "dense_2", kept, "");
+    studio::GraphEditorView view(task, std::move(document), {});
+    Settle(imgui, view);
+    ImVec2 const empty(view.CanvasOrigin().x + 30.F, view.CanvasOrigin().y + 600.F);
+    view.OpenSettings("dense_1");
+    Settle(imgui, view);
+    ImVec2 const name = PanelTextField(imgui, view, 0);
+    Check(name.x > 0.F, "the settings start with the name of the block");
+    Retype(imgui, view, name, "body");
+    Click(imgui, view, empty);
+    Check(Wired(view, "input_1", "body") && view.SettingsNode() == "body",
+        "a name typed then a click elsewhere: the block has it: " + view.UnsavedChangesText());
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(Wired(view, "input_1", "dense_1") && !view.Dirty(), "one undo gives the former name back");
+
+    view.OpenSettings("dense_1");
+    Settle(imgui, view);
+    Retype(imgui, view, name, "other");
+    imgui.Press(view, ImGuiKey_Escape);
+    Click(imgui, view, empty);
+    Check(Wired(view, "input_1", "dense_1") && !view.Dirty(), "Escape gives the name up: " + view.UnsavedChangesText());
+
+    view.OpenSettings(kept);
+    Settle(imgui, view);
+    ImVec2 const indices = PanelTextField(imgui, view, 1);
+    Check(indices.x > 0.F, "the values kept are chosen by number");
+    Retype(imgui, view, indices, "0, 2");
+    Click(imgui, view, empty);
+    editor::EditorNode const& select = view.Document().At(Network::Actor).nodes.back();
+    Check(select.parameters.value("indices", nlohmann::ordered_json()) == nlohmann::ordered_json({0, 2}),
+        "a list typed then a click elsewhere: the block has it: " + select.parameters.dump());
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1749,6 +1825,7 @@ int main()
         SavesFromAField(imgui, blue);
         KeepsTheSelection(imgui, blue);
         DeletesABlockJustDropped(imgui, blue);
+        TakesTheTextOfAFieldLeft(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

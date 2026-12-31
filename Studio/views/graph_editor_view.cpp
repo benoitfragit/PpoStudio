@@ -137,6 +137,19 @@ std::vector<int> SelectedWireIds()
     return ids;
 }
 
+/**
+ * @brief A text setting of `node`: true once it is left (Enter, Tab, a click elsewhere), as a number is; Escape gives up.
+ *        The same field of another node is another widget: it never takes over the text being typed.
+ */
+bool TextSetting(char const* label, char* text, std::size_t size, editor::EditorNode const& node)
+{
+    ImGui::PushID(node.name.c_str());
+    ImGui::InputText(label, text, size);
+    bool const left = ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::PopID();
+    return left;
+}
+
 /** @brief Number of an input such as "in2" (a Concat, an Add); 0 for any other port. */
 std::size_t PortNumber(std::string const& port)
 {
@@ -1943,7 +1956,7 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
     {
         CopyToBuffer(renameBuffer_, node.name);
     }
-    if (ImGui::InputText("Name", renameBuffer_.data(), renameBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue))
+    if (TextSetting("Name", renameBuffer_.data(), renameBuffer_.size(), node) && renameBuffer_.data() != node.name)
     {
         std::string const oldName = node.name;
         std::string const newName = renameBuffer_.data();
@@ -1962,7 +1975,7 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
         }
         return;
     }
-    Explain("Identifier used in network.json and in error messages. Press Enter to rename.");
+    Explain("Identifier used in network.json and in error messages.");
     std::string const shape = ShapeText(validation_, network_, node.name);
     ImGui::Text("Output: %s", shape.empty() ? "(graph not valid yet)" : shape.c_str());
     std::string const layout = LayoutText(validation_, network_, node.name);
@@ -2130,7 +2143,7 @@ void GraphEditorView::DrawSelection(editor::EditorNode const& node)
     {
         CopyToBuffer(indicesBuffer_, current);
     }
-    if (ImGui::InputText("Indices", indicesBuffer_.data(), indicesBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue))
+    if (TextSetting("Indices", indicesBuffer_.data(), indicesBuffer_.size(), node) && indicesBuffer_.data() != current)
     {
         std::optional<nlohmann::ordered_json> const indices = ParseIndices(indicesBuffer_.data());
         if (indices)
@@ -2142,7 +2155,7 @@ void GraphEditorView::DrawSelection(editor::EditorNode const& node)
             message_ = "Indices: write non-negative integers separated by commas, e.g. 0, 3, 4";
         }
     }
-    Explain("Values kept from the input, in output order, e.g. 0, 3, 4. Of a set: columns. Press Enter to apply.");
+    Explain("Values kept from the input, in output order, e.g. 0, 3, 4. Of a set: columns.");
 }
 
 void GraphEditorView::DrawActivation(editor::EditorNode const& node)
@@ -2501,7 +2514,7 @@ void GraphEditorView::DrawLogStd(editor::EditorNode const& node)
     }
     DrawLogStdBound(node, "Log-std min", "log_std_min", DefaultLogStdMinimum);
     DrawLogStdBound(node, "Log-std max", "log_std_max", DefaultLogStdMaximum);
-    Explain("Clamp of the log-std; no gradient flows outside it. Min must be below max. Press Enter to apply.");
+    Explain("Clamp of the log-std; no gradient flows outside it. Min must be below max.");
 }
 
 void GraphEditorView::DrawShare(editor::EditorNode const& node)
