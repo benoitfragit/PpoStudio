@@ -374,7 +374,7 @@ struct TeamRows final
  */
 void HeldPassesAreNeverStale()
 {
-    constexpr std::size_t Rows = 9;
+    static constexpr std::size_t Rows = 9;
     struct Case final
     {
         char const* what;
