@@ -316,7 +316,7 @@ void Deterministic()
     std::string const html = editor::RunReportHtml(SmallJournal());
     // Returns 0.25, 1, 2.25 at updates 1, 2, 3: y = 184 - (value - 0.25) / 2 * 170.
     std::string const chart = Slice(html, "<svg", "</svg>");
-    Check(chart == "<svg viewBox=\"0 0 720.0 220.0\" role=\"img\" aria-label=\"Episode return by update\">"
+    Check(chart == "<svg viewBox=\"0 0 720.0 220.0\" role=\"img\" aria-label=\"Return per episode by update\">"
                    "<path class=\"axis\" d=\"M72.0 14.0 L72.0 184.0 L704.0 184.0\"/>"
                    "<text x=\"66.0\" y=\"18.0\" text-anchor=\"end\">2.25</text>"
                    "<text x=\"66.0\" y=\"188.0\" text-anchor=\"end\">0.25</text>"

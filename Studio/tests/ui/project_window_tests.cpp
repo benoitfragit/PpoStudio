@@ -1406,7 +1406,7 @@ void OverviewFigures()
     host.model.curriculum = line;
     std::string text;
     Frame(host, &text);
-    for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open progress", "Mean episode reward", "BEST", "0.875",
+    for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open progress", "Return per episode", "BEST", "0.875",
              "LATEST", "4210", "Train resumes here", "Last evaluation during training", "failed", "Curriculum", "Stage 3 of 6: downwind", "78 % / 92 %"})
     {
         Check(text.find(part) != std::string::npos, std::string("the Overview shows: ") + part);
@@ -1423,7 +1423,7 @@ void OverviewFigures()
     Frame(host, &text);
     Check(text.find("Trained") != std::string::npos && text.find("curves not on this computer") != std::string::npos
             && text.find("BEST") != std::string::npos && text.find("4210") != std::string::npos
-            && text.find("Open progress") == std::string::npos && text.find("Mean episode reward") == std::string::npos
+            && text.find("Open progress") == std::string::npos && text.find("Return per episode") == std::string::npos
             && text.find("Last evaluation") == std::string::npos,
         "trained elsewhere: its models, neither curve nor evaluation of a journal that is not here: [" + text + "]");
     host.model.trained = false;

@@ -161,7 +161,7 @@ void DrawFigure(char const* caption, OverviewFigure const& figure)
     ImGui::PopStyleColor();
 }
 
-/** @brief The curve of the mean episode reward, without legend: its caption says what it is. */
+/** @brief The curve of the return per episode, without legend: its caption says what it is. */
 void DrawCurve(editor::Series const& series, char const* title)
 {
     ImGui::TextColored(MutedText, "%s", title);

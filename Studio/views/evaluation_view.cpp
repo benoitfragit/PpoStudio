@@ -124,7 +124,7 @@ std::string MetricLabel(std::string const& name, std::vector<schema::EpisodeMetr
     if (name == "success_rate") return "Termination rate, including losses";
     if (name == "truncation_rate") return "Truncation rate";
     if (name == "mean_length") return "Mean episode length";
-    if (name == "mean_return") return "Mean episode return";
+    if (name == "mean_return") return "Return per episode";
     for (auto const& metric : metrics)
         if (metric.name + (metric.kind == schema::MetricKind::Flag ? ".rate" : ".mean") == name) return metric.label;
     return {};

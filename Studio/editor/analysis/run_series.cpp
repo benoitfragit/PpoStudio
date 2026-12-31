@@ -92,7 +92,7 @@ Series ReturnSeries(runtime::RunLog const& log)
 {
     Series curve;
     curve.name = "episode_return_mean";
-    curve.label = "Episode return";
+    curve.label = "Return per episode";
     for (runtime::UpdateRecord const& record : log.updates)
     {
         curve.updates.push_back(static_cast<double>(record.update));

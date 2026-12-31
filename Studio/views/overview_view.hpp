@@ -117,7 +117,7 @@ struct OverviewModel final
     /** @brief Mean episode return, update by update. */
     editor::Series meanReturn;
     /** @brief What that curve shows: the agreement with the teacher for imitation, which plays no episode. */
-    char const* curveTitle = "Mean episode reward";
+    char const* curveTitle = "Return per episode";
     OverviewFigure best;
     OverviewFigure latest;
     OverviewFigure evaluation;
