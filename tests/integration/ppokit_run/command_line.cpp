@@ -517,6 +517,13 @@ void ExportHeader(fs::path const& root)
     Check(kept.code == 1 && Contains(kept.output, "hand.h, which it did not write: move it, or choose another --output")
             && Snapshot(own) == mine,
         "export: a header that the user wrote is kept as well, and nothing is written: " + kept.output);
+    // An empty file holds nothing to keep.
+    std::ofstream(own / "empty.h", std::ios::binary).flush();
+    std::ofstream(own / "empty_test.c", std::ios::binary).flush();
+    Outcome const filled = Run("export" + at + " --output \"" + (own / "empty.h").string() + "\"");
+    Check(filled.code == 0 && Contains(Snapshot(own).at("empty.h"), "int policy_act(policy_state* state")
+            && Contains(Snapshot(own).at("empty_test.c"), "#include \"empty.h\""),
+        "export: an empty file is written: " + filled.output);
     Check(Run("export --name reach" + at + to).code == 0, "export: its own files are written again");
     Outcome const latest = Run("export --model LATEST" + at + " --output \"" + (root / "export-out" / "latest.h").string() + "\"");
     Check(latest.code == 0 && Contains(Snapshot(header.parent_path()).at("latest.h"), "int policy_act(policy_state* state"),
