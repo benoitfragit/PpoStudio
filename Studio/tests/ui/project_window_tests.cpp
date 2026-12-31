@@ -2879,7 +2879,7 @@ void BuildCurriculumInStudio(std::filesystem::path const& folder)
     {
         Click(window, more);
         Frame(window, &text);
-        for (auto action : {"Rename", "Earlier", "Later", "Delete"})
+        for (auto action : {"Rename", "Earlier", "Later", "Remove"})
             Check(text.find(action) != std::string::npos, std::string("stage menu offers ") + action);
         Click(window, ImVec2(1.F, 1.F));
         Check(!window.Unsaved(), "dismissing the stage menu changes nothing");

@@ -129,7 +129,7 @@ void ScenarioView::DrawStageTools(std::size_t index)
         if (ImGui::MenuItem("Earlier", nullptr, false, index > 0)) ChangeStage(StageEdit::Earlier, index);
         if (ImGui::MenuItem("Later", nullptr, false, index + 1 < count)) ChangeStage(StageEdit::Later, index);
         ImGui::Separator();
-        remove = ImGui::MenuItem("Delete", nullptr, false, count > 1);
+        remove = ImGui::MenuItem("Remove", nullptr, false, count > 1);
         ImGui::EndPopup();
     }
     // Both dialogs belong to the inspector. The menu closes as soon as an item is chosen.
@@ -149,8 +149,8 @@ void ScenarioView::DrawStageTools(std::size_t index)
         if (statusIsError_ && !status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
         ImGui::EndPopup();
     }
-    if (remove) ImGui::OpenPopup("Delete stage");
-    if (ImGui::BeginPopup("Delete stage"))
+    if (remove) ImGui::OpenPopup("Stage removal");
+    if (ImGui::BeginPopup("Stage removal"))
     {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.F);
         ImGui::Text("Remove '%s' and its rehearsal weights?", externalPlan_->stages[index].name.c_str());
