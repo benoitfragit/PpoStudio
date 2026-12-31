@@ -232,4 +232,7 @@ RunLog ParseRunLog(std::string_view text, std::string_view sourceName);
 /** @brief Reads and parses a journal file. */
 RunLog LoadRunLog(std::filesystem::path const& path);
 
+/** @brief The reward weights in force after update `update` of a journal: those of its start, then each change. */
+std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update);
+
 } // namespace ppokit::runtime

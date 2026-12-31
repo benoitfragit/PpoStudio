@@ -370,6 +370,30 @@ void TestCurriculumIsKeptPaused()
         "the progress of the curriculum is kept, paused");
 }
 
+/** @brief A run saved without its generation, as earlier versions did, resumes with the weights its journal had in force. */
+void TestWeightsOfTheJournal()
+{
+    ProjectFolder const folder("ppokit-host-journal");
+    schema::Project const project = folder.Project();
+    host::AgentOptions options = folder.Options();
+    options.updates = 2;
+    {
+        host::Agent agent(options);
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the run does not end");
+    }
+    fs::remove(project.Checkpoints() / "generation.json");
+    {
+        std::ofstream journal(project.Journal(), std::ios::binary | std::ios::app);
+        journal << R"({"event":"weights","from_update":3,"previous":[1.0,-1.0],"weights":[4.0,-1.0]})" << '\n'
+                << R"({"event":"weights","from_update":4,"previous":[4.0,-1.0],"weights":[9.0,-1.0]})" << '\n';
+    }
+    options.updates = 3;
+    host::Agent const agent(options);
+    Check(agent.Updates() == 2 && agent.RewardWeights()[0] == 4.0 && agent.RewardWeights()[1] == -1.0,
+        "the weights in force at the next update are those of the journal");
+}
+
 /** @brief Numbers as a French or German program writes them: a decimal comma, digits grouped by three. */
 class CommaNumbers final : public std::numpunct<char>
 {
@@ -579,6 +603,7 @@ int main()
         TestFinishInsideAStep();
         TestFailedUpdate();
         TestCurriculumIsKeptPaused();
+        TestWeightsOfTheJournal();
         TestLocaleOfTheProgram();
         TestBounds();
         TestSacCommands();

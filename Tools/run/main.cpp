@@ -161,6 +161,7 @@
 #include "ppokit/view/xray.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
+#include "ppokit/runtime/run_files.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/run_state.hpp"
 #include "ppokit/runtime/step_pool.hpp"
@@ -208,6 +209,8 @@ namespace {
 namespace fs = std::filesystem;
 using namespace ppokit;
 using namespace ppokit::tools;
+using runtime::HoldTraining;
+using runtime::WeightsInForce;
 
 /** @brief What an evaluation that has something to remove prints on standard error when the first stop signal arrives. */
 constexpr char EvaluationStopNotice[] = "Stopping the evaluation (Ctrl+C again to kill)...\n";
@@ -316,7 +319,7 @@ RunSetup Prepare(Options& options)
     if (setup.project.environmentRunProfile)
         setup.profile = setup.environment->RunProfile(setup.project.root, 0);
     setup.references = schema::LoadPolicyReferences(setup.project.root);
-    setup.suites = tools::ProjectSuites(setup.project, setup.task);
+    setup.suites = runtime::ProjectSuites(setup.project, setup.task);
     tools::RequireOneRanking(setup.project, setup.suites);
     for (eval::EvaluationSuite& suite : setup.suites)
     {
@@ -339,33 +342,6 @@ RunSetup Prepare(Options& options)
             + "' does not run during training: give it \"during_training\": {\"every_updates\": N}");
     }
     return setup;
-}
-
-/** @brief Weights in force at update `updates` of an earlier journal of this run, if any. */
-std::vector<double> WeightsInForce(fs::path const& journal, std::uint64_t updates, std::size_t channels)
-{
-    if (!fs::exists(journal))
-    {
-        return {};
-    }
-    runtime::RunLog const log = runtime::LoadRunLog(journal);
-    if (log.header.channels.size() != channels)
-    {
-        return {};
-    }
-    std::vector<double> weights;
-    for (runtime::RunChannel const& channel : log.header.channels)
-    {
-        weights.push_back(channel.weight);
-    }
-    for (runtime::WeightChange const& change : log.weightChanges)
-    {
-        if (change.fromUpdate <= updates + 1 && change.weights.size() == channels)
-        {
-            weights = change.weights;
-        }
-    }
-    return weights;
 }
 
 /** @brief The times of an update as journal metrics (seconds, environment steps per second). */
@@ -643,26 +619,6 @@ void AbandonEpisodes(Trainee& trainee, runtime::RewardLedger& ledger, TrainedEnv
 }
 
 /**
- * @brief The files of a training run: its checkpoint, policy, journal, environment states,
- *        and the BEST of each suite with its generations.
- */
-std::vector<fs::path> RunFiles(RunSetup const& setup)
-{
-    schema::Project const& project = setup.project;
-    fs::path const checkpoints = project.Checkpoints();
-    std::vector<fs::path> files{project.LatestCheckpoint(), project.TrainingPolicy(), project.Journal(),
-        runtime::TrainingStateFolder(checkpoints), checkpoints / "generation.json",
-        // The learning history of the run and the timelines made from it: a fresh run starts its own.
-        runtime::HistoryFolder(checkpoints), checkpoints / runtime::TimelineFolderName};
-    if (tools::Competition::Managed(checkpoints / "opponents")) files.push_back(checkpoints / "opponents");
-    auto const best = eval::BestRunFiles(checkpoints, setup.suites, project.TrainingPolicy());
-    files.insert(files.end(), best.begin(), best.end());
-    if (!project.externalCurriculumProgress.empty())
-        files.push_back(project.root / project.externalCurriculumProgress);
-    return files;
-}
-
-/**
  * @brief The former run of a project while a run that does not resume takes its place.
  * @details Such a run starts from nothing of an earlier one: Archive() moves the former
  * run's files to checkpoints/archive/run-..., never overwriting them. It is the point of no
@@ -675,7 +631,7 @@ class FormerRunArchive final
 {
 public:
     explicit FormerRunArchive(RunSetup const& setup)
-        : checkpoints_(setup.project.Checkpoints()), files_(RunFiles(setup))
+        : checkpoints_(setup.project.Checkpoints()), files_(runtime::RunFiles(setup.project, setup.suites))
     {
     }
     FormerRunArchive(FormerRunArchive const&) = delete;
@@ -1399,27 +1355,6 @@ void ScoreTeacher(RunSetup const& setup, bool resume, ipc::Worker* control)
             fs::remove(report, ignored);
             std::cerr << "The teacher could not play the test, so there is no score to compare the agent with: " << failure.what() << '\n';
         }
-    }
-}
-
-/** @brief Takes the writer lock: at once, or once an eval or a play has finished the interrupted save it holds it for. */
-runtime::WriterLock HoldTraining(schema::Project const& project)
-{
-    constexpr std::chrono::milliseconds patience{3000};
-    constexpr std::chrono::milliseconds release{200};
-    auto const started = std::chrono::steady_clock::now();
-    for (;;)
-    {
-        try
-        {
-            return runtime::WriterLock(tools::TrainingOutputs(project));
-        }
-        catch (runtime::WriterLockHeld const&)
-        {
-            auto const waited = std::chrono::steady_clock::now() - started;
-            if (waited >= (runtime::SaveInProgress(project) ? patience : release)) throw;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds{20});
     }
 }
 
@@ -2734,7 +2669,7 @@ std::unique_ptr<Actor> OpenSelectedPolicy(RunSetup const& setup, Options const& 
     try
     {
         bool const published = !options.best && (options.model.empty() || options.model == "LATEST");
-        if (published) runtime::ReadPublished(setup.project, tools::TrainingOutputs(setup.project), open);
+        if (published) runtime::ReadPublished(setup.project, runtime::TrainingOutputs(setup.project), open);
         else open();
     }
     catch (...)
@@ -3448,7 +3383,7 @@ std::unique_ptr<runtime::WriterLock> HoldHistory(schema::Project const& project)
 {
     try
     {
-        return std::make_unique<runtime::WriterLock>(tools::TrainingOutputs(project));
+        return std::make_unique<runtime::WriterLock>(runtime::TrainingOutputs(project));
     }
     catch (std::exception const& held)
     {

@@ -16,6 +16,7 @@
 #include "ppokit/runtime/history.hpp"
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
+#include "ppokit/runtime/run_files.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/run_state.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
@@ -94,13 +95,6 @@ schema::TrainingPlan LoadPlan(schema::Project const& project)
     return plan;
 }
 
-/** @brief The files whose writer lock says that a training runs in the project, as ppokit-run takes them. */
-std::vector<fs::path> TrainingOutputs(schema::Project const& project)
-{
-    return {project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
-        project.Journal()};
-}
-
 /** @brief The files of a run, archived together when another one starts from nothing. */
 std::vector<fs::path> RunFiles(schema::Project const& project)
 {
@@ -131,33 +125,6 @@ std::string StateToCarry(std::string const& state, std::uint64_t update)
     }
     envelope["curriculum_paused_since"] = update;
     return envelope.dump();
-}
-
-/** @brief Weights of a checkpoint saved without its generation: those its journal had in force; empty when unknown. */
-std::vector<double> WeightsOfJournal(fs::path const& journal, std::uint64_t updates, std::size_t channels)
-{
-    if (!fs::exists(journal))
-    {
-        return {};
-    }
-    runtime::RunLog const log = runtime::LoadRunLog(journal);
-    if (log.header.channels.size() != channels)
-    {
-        return {};
-    }
-    std::vector<double> weights;
-    for (runtime::RunChannel const& channel : log.header.channels)
-    {
-        weights.push_back(channel.weight);
-    }
-    for (runtime::WeightChange const& change : log.weightChanges)
-    {
-        if (change.fromUpdate <= updates + 1 && change.weights.size() == channels)
-        {
-            weights = change.weights;
-        }
-    }
-    return weights;
 }
 
 double Seconds(Clock::duration duration)
@@ -229,7 +196,7 @@ struct EngineAgent final
     void OpenRun()
     {
         fs::create_directories(project.Checkpoints());
-        writer = std::make_unique<runtime::WriterLock>(TrainingOutputs(project));
+        writer = std::make_unique<runtime::WriterLock>(runtime::TrainingOutputs(project));
         runtime::RecoverPublication(project);
         bool const saved = fs::is_regular_file(project.LatestCheckpoint());
         if (!saved && options.resume && fs::exists(project.Checkpoints() / "generation.json"))
@@ -251,7 +218,7 @@ struct EngineAgent final
             }
             std::vector<double> const weights = generation
                 ? generation->rewardWeights
-                : WeightsOfJournal(project.Journal(), learner->Updates(), ledger.Channels());
+                : runtime::WeightsInForce(project.Journal(), learner->Updates(), ledger.Channels());
             if (weights.size() == ledger.Channels())
             {
                 ledger.SetWeights(weights);

@@ -37,18 +37,8 @@ void RequireBuilt(schema::Project const& project);
 /** @brief Median of `values`: the mean of the two middle ones when their number is even; 0 without values. */
 double Median(std::vector<double> values);
 
-/** @brief The files a training run owns: whoever holds their writer lock holds the run of the project. */
-std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project);
-
 /** @brief ". Available: a, b", the names of `suites` for a message, or that there is none. */
 std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites);
-
-/**
- * @brief The suites of eval/, in file-name order, read with the episode metrics of the task.
- * @throws std::runtime_error for a suite that cannot be read, or for two of one name: the report, the
- *         replay and the BEST of a suite are named after it, so they would overwrite each other.
- */
-std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project, schema::TaskSchema const& task);
 
 /**
  * @brief Refuses a project of which two suites declare "best": it keeps one BEST, whose files have

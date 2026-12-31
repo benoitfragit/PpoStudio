@@ -500,24 +500,6 @@ bool SameChannels(RunHeader const& a, RunHeader const& b)
     return true;
 }
 
-/** @brief Weights in force after update `update` of a journal. */
-std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update)
-{
-    std::vector<double> weights;
-    for (RunChannel const& channel : log.header.channels)
-    {
-        weights.push_back(channel.weight);
-    }
-    for (WeightChange const& change : log.weightChanges)
-    {
-        if (change.fromUpdate <= update + 1)
-        {
-            weights = change.weights;
-        }
-    }
-    return weights;
-}
-
 /** @brief The header setting that says how many environments collect the updates that follow. */
 constexpr char const* EnvironmentsSetting = "environments";
 
@@ -733,6 +715,23 @@ RunLog LoadRunLog(std::filesystem::path const& path)
         throw schema::SchemaError(path.filename().string(), "", "cannot open the journal");
     }
     return ParseRunLog(*text, path.filename().string());
+}
+
+std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update)
+{
+    std::vector<double> weights;
+    for (RunChannel const& channel : log.header.channels)
+    {
+        weights.push_back(channel.weight);
+    }
+    for (WeightChange const& change : log.weightChanges)
+    {
+        if (change.fromUpdate <= update + 1)
+        {
+            weights = change.weights;
+        }
+    }
+    return weights;
 }
 
 } // namespace ppokit::runtime

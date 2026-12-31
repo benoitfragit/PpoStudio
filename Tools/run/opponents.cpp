@@ -162,16 +162,13 @@ int Opponent::Result(environment::Environment& game) const
 
 namespace {
 using Json = nlohmann::json;
-constexpr char StateSchema[] = "ppokit.matchmaking/1";
-/** @brief The file that says that ppokit-run made a folder of opponents. */
-constexpr char MarkerName[] = ".ppokit-pool";
 
 /** @brief Whether a folder holds the marker at most, maybe cut: what a run killed while it made the folder leaves there. */
 bool HoldsNoOpponent(fs::path const& folder)
 {
     if (!fs::is_directory(fs::symlink_status(folder))) return false;
     return std::all_of(fs::directory_iterator(folder), fs::directory_iterator(), [](fs::directory_entry const& entry) {
-        return entry.path().filename() == MarkerName && fs::is_regular_file(entry.symlink_status());
+        return entry.path().filename() == runtime::OpponentPoolMarker && fs::is_regular_file(entry.symlink_status());
     });
 }
 
@@ -257,7 +254,7 @@ Competition::Competition(schema::Project const& project, environment::Environmen
 {
     // Only a new run may take a folder without opponents: a published one needs those it left there.
     if (fs::is_symlink(folder_)
-        || (fs::exists(folder_) && !Managed(folder_) && !(state.is_null() && HoldsNoOpponent(folder_))))
+        || (fs::exists(folder_) && !runtime::IsOpponentPool(folder_) && !(state.is_null() && HoldsNoOpponent(folder_))))
         throw std::runtime_error("unmanaged opponents directory: move it before using self-play");
     contract_ = artifacts::Sha256Hex(runtime::CompetitionText(plan_) + artifacts::Sha256OfFile(project.Task())
         + artifacts::Sha256OfFile(project.Network()) + std::to_string(seed_) + "/" + std::to_string(count));
@@ -278,23 +275,14 @@ bool Competition::Due(std::uint64_t update) const noexcept
     return update % static_cast<std::uint64_t>(plan_.every) == 0;
 }
 
-bool Competition::Managed(fs::path const& folder)
-{
-    auto const path = folder / MarkerName;
-    if (fs::is_symlink(folder) || !fs::is_regular_file(fs::symlink_status(path))) return false;
-    std::ifstream input(path);
-    std::string marker;
-    return std::getline(input, marker) && marker == StateSchema;
-}
-
 void Competition::Start(std::function<void(fs::path const&)> const& save)
 {
     if (!fs::create_directory(folder_) && !HoldsNoOpponent(folder_))
         throw std::runtime_error("opponent directory already exists");
     try
     {
-        std::ofstream marker(folder_ / MarkerName);
-        marker << StateSchema << '\n';
+        std::ofstream marker(folder_ / runtime::OpponentPoolMarker);
+        marker << runtime::MatchmakingSchema << '\n';
         marker.close();
         if (!marker) throw std::runtime_error("could not mark opponent directory");
         Snapshot(0, save);
@@ -309,7 +297,7 @@ void Competition::Start(std::function<void(fs::path const&)> const& save)
 
 void Competition::Snapshot(std::uint64_t update, std::function<void(fs::path const&)> const& save)
 {
-    if (!Managed(folder_)) throw std::runtime_error("lost opponent directory");
+    if (!runtime::IsOpponentPool(folder_)) throw std::runtime_error("lost opponent directory");
     auto const staging = folder_ / "incoming.ppokit";
     save(staging);
     auto const digest = artifacts::Sha256OfFile(staging);
@@ -335,7 +323,7 @@ void Competition::Snapshot(std::uint64_t update, std::function<void(fs::path con
 // Only after the generation pointing at the new pool has been committed. In-flight actors own their weights.
 void Competition::Prune() const
 {
-    if (!Managed(folder_)) throw std::runtime_error("lost opponent directory");
+    if (!runtime::IsOpponentPool(folder_)) throw std::runtime_error("lost opponent directory");
     for (auto const& item : fs::directory_iterator(folder_))
     {
         auto const& path = item.path();
@@ -412,7 +400,7 @@ Json Competition::State() const
     Json history = Json::array();
     for (auto const& p : pool_)
         history.push_back({{"sha256", p->digest}, {"update", p->update}, {"record", RecordJson(p->record)}});
-    Json state{{"schema", StateSchema}, {"contract", contract_}, {"starts", draws_},
+    Json state{{"schema", runtime::MatchmakingSchema}, {"contract", contract_}, {"starts", draws_},
         {"total", RecordJson(total_)}, {"script", RecordJson(script_)}, {"history", std::move(history)}};
     if (!environmentDraws_.empty()) state["environment_starts"] = environmentDraws_;
     return state;
@@ -420,7 +408,7 @@ Json Competition::State() const
 
 void Competition::Restore(Json const& state, std::uint64_t generation)
 {
-    if (state.at("schema") != StateSchema || state.at("contract") != contract_)
+    if (state.at("schema") != runtime::MatchmakingSchema || state.at("contract") != contract_)
         throw std::runtime_error("the self-play settings, the task, the network, the seed or the parallel environments changed: "
                                  "start from scratch (--fresh)");
     draws_ = Count(state, "starts");

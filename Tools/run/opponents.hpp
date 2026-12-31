@@ -160,7 +160,6 @@ public:
         std::shared_ptr<network::NetworkLibrary const> network, std::size_t count,
         runtime::CompetitionPlan plan, std::uint64_t seed, nlohmann::json const& state,
         std::uint64_t generation, std::size_t spare);
-    static bool Managed(std::filesystem::path const& folder);
     void Start(std::function<void(std::filesystem::path const&)> const& save);
     void Begin(std::size_t index, environment::Environment& game);
     void Decide(std::size_t index, environment::Environment& game);

@@ -48,6 +48,7 @@
 #include "ppokit/environment/python_game.hpp"
 #include "ppokit/eval/evaluation.hpp"
 #include "ppokit/runtime/publication.hpp"
+#include "ppokit/runtime/run_files.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/eval/best_store.hpp"
@@ -101,32 +102,6 @@ std::string AvailableSuites(std::vector<eval::EvaluationSuite> const& suites)
     return ". Available: " + names;
 }
 
-std::vector<eval::EvaluationSuite> ProjectSuites(schema::Project const& project, schema::TaskSchema const& task)
-{
-    std::vector<std::filesystem::path> files;
-    if (std::filesystem::is_directory(project.Evaluations()))
-    {
-        for (std::filesystem::directory_entry const& entry : std::filesystem::directory_iterator(project.Evaluations()))
-        {
-            if (entry.path().extension() == ".json") files.push_back(entry.path());
-        }
-    }
-    std::sort(files.begin(), files.end());
-    std::vector<eval::EvaluationSuite> suites;
-    for (std::filesystem::path const& file : files)
-    {
-        eval::EvaluationSuite suite = eval::LoadEvaluationSuite(file, task.metrics);
-        for (std::size_t former = 0; former < suites.size(); ++former)
-        {
-            if (suites[former].name != suite.name) continue;
-            throw std::runtime_error(files[former].string() + " and " + file.filename().string()
-                + " both name their suite '" + suite.name + "': give each its own \"suite\" name, or remove one");
-        }
-        suites.push_back(std::move(suite));
-    }
-    return suites;
-}
-
 void RequireOneRanking(schema::Project const& project, std::vector<eval::EvaluationSuite> const& suites)
 {
     std::string ranking;
@@ -140,12 +115,6 @@ void RequireOneRanking(schema::Project const& project, std::vector<eval::Evaluat
         }
         ranking = suite.name;
     }
-}
-
-std::vector<std::filesystem::path> TrainingOutputs(schema::Project const& project)
-{
-    return {project.Checkpoints() / "generation.json", project.LatestCheckpoint(), project.TrainingPolicy(),
-        project.Journal()};
 }
 
 double Median(std::vector<double> values)
@@ -219,7 +188,7 @@ void RequireSuite(schema::Project const& a, schema::Project const& b, std::strin
         std::vector<eval::EvaluationSuite> suites;
         try
         {
-            suites = ProjectSuites(*project, schema::LoadTaskSchema(project->Task()));
+            suites = runtime::ProjectSuites(*project, schema::LoadTaskSchema(project->Task()));
         }
         catch (std::exception const&)
         {
@@ -989,7 +958,7 @@ std::string ChangedSince(fs::path const& base, fs::path const& project, std::str
     auto const identity = [&suite](schema::Project const& of) -> std::string {
         try
         {
-            return eval::SuiteSha256(RankingSuite(ProjectSuites(of, schema::LoadTaskSchema(of.Task())), suite));
+            return eval::SuiteSha256(RankingSuite(runtime::ProjectSuites(of, schema::LoadTaskSchema(of.Task())), suite));
         }
         catch (std::exception const&)
         {
@@ -1285,7 +1254,7 @@ void ResolveRanking(fs::path const& project, SweepSpec& spec)
 {
     schema::Project const source = schema::LoadProject(project);
     schema::TaskSchema const task = schema::LoadTaskSchema(source.Task());
-    std::vector<eval::EvaluationSuite> const suites = ProjectSuites(source, task);
+    std::vector<eval::EvaluationSuite> const suites = runtime::ProjectSuites(source, task);
     if (suites.empty()) throw std::runtime_error("sweep: the project has no evaluation suite in eval/");
     RequireOneRanking(source, suites);
     eval::EvaluationSuite const suite = RankingSuite(suites, spec.suite);
@@ -1833,7 +1802,7 @@ TuneSubject ReadTuneSubject(schema::Project const& project, TuneOptions const& o
             + (plan.Dqn() ? "DQN" : plan.Sac() ? "SAC" : "imitation") + ": compare its settings with ppokit-run sweep");
     }
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
-    std::vector<eval::EvaluationSuite> const suites = ProjectSuites(project, task);
+    std::vector<eval::EvaluationSuite> const suites = runtime::ProjectSuites(project, task);
     RequireOneRanking(project, suites);
     TuneSubject subject;
     subject.ranking = ChooseRanking(RankingSuite(suites, options.suite), options.rankBy, eval::MetricNames(task.metrics));
@@ -1997,7 +1966,7 @@ void RequirePublishedPolicy(schema::Project const& project, SelectedPolicy& poli
 {
     fs::path const latest = project.TrainingPolicy();
     if (!fs::is_regular_file(latest) || !fs::equivalent(policy.file, latest)) return;
-    runtime::ReadPublished(project, TrainingOutputs(project), [&project, &latest, &policy] {
+    runtime::ReadPublished(project, runtime::TrainingOutputs(project), [&project, &latest, &policy] {
         auto const generation = runtime::ReadPublicationManifest(project);
         if (!generation) return;
         if (artifacts::Sha256OfFile(latest) != generation->policyDigest)
