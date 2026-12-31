@@ -78,6 +78,8 @@ private:
     std::string withoutDemonstrations_;
     /** @brief Where the settings come from, when they are not the defaults of the algorithm. */
     std::string settings_;
+    /** @brief A file with other settings of the algorithm, which were not taken; empty in general. */
+    std::filesystem::path aside_;
     bool kept_ = false;
 };
 

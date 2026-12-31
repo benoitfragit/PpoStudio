@@ -59,20 +59,38 @@ std::string WithPolicy(std::string const& text)
     return settings.dump();
 }
 
+/** @brief Whether training.json, which keeps the settings of PPO whatever the algorithm, gives it others than `former`. */
+bool GivesPpoOthers(std::string const& training, std::string const& former)
+{
+    // Not Json, for which the order of the keys counts.
+    auto const current = nlohmann::json::parse(training);
+    return current.contains("ppo") && current.at("ppo") != nlohmann::json::parse(former).value("ppo", nlohmann::json::object());
+}
+
 /**
  * @brief The file with the settings the project had for this algorithm: those Studio kept when it was left, else those
  *        of before the copy, which may be older. Empty without any.
+ * @param training The text of training.json.
+ * @param aside Receives a file of PPO that training.json contradicts: its settings were changed since, or it is somebody's
+ *        own. It is neither taken nor changed.
  */
-fs::path FormerSettings(schema::Project const& project, std::string const& algorithm)
+fs::path FormerSettings(schema::Project const& project, std::string const& algorithm, std::string const& training, fs::path& aside)
 {
-    for (fs::path const& file : {editor::FormerSettingsFile(project.Training(), algorithm), project.root / demonstrations::FormerTrainingFile})
+    fs::path const left = editor::FormerSettingsFile(project.Training(), algorithm);
+    for (fs::path const& file : {left, project.root / demonstrations::FormerTrainingFile})
     {
         if (!fs::exists(file)) continue;
         std::string const text = ReadFile(file);
         if (!Json::accept(text))
             throw std::runtime_error(file.string() + ": this file of former settings is not valid JSON. Correct it or delete it");
-        if (schema::ParseTrainingPlan(text, file.lexically_relative(project.root).generic_string()).AlgorithmFor(false) == algorithm)
-            return file;
+        if (schema::ParseTrainingPlan(text, file.lexically_relative(project.root).generic_string()).AlgorithmFor(false) != algorithm)
+            continue;
+        if (algorithm == "ppo" && file == left && GivesPpoOthers(training, text))
+        {
+            aside = file;
+            return {};
+        }
+        return file;
     }
     return {};
 }
@@ -120,7 +138,7 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
         written = Json::parse(text);
         settings_ = request.settings.string();
     }
-    else if (fs::path const former = FormerSettings(project, algorithm_); !former.empty())
+    else if (fs::path const former = FormerSettings(project, algorithm_, current, aside_); !former.empty())
     {
         written = Json::parse(ReadFile(former));
         settings_ = former.lexically_relative(project.root).generic_string();
@@ -129,6 +147,7 @@ PreparedImprovement::PreparedImprovement(schema::Project const& project, schema:
     {
         for (char const* const key : {"ppo", "optimizer", "probes"})
             if (copied.contains(key)) written[key] = copied.at(key);
+        if (algorithm_ == "ppo" && copied.contains("ppo")) settings_ = project.Training().filename().string();
     }
     written["algorithm"] = algorithm_;
     // How far to try and how long the critic learns alone are settings too: they are kept.
@@ -216,6 +235,7 @@ void PreparedImprovement::Describe(std::ostream& stream) const
         stream << "Its settings are the defaults of " << (algorithm_ == "sac" ? "SAC" : "PPO")
                << ". If you have better ones for this project in a file, give it with --settings FILE.\n";
     }
+    if (!aside_.empty()) stream << "To take those of " << aside_.filename().string() << " instead, give it with --settings FILE.\n";
     stream << "The settings of the copy are kept in " << CopyTrainingFile << ".\n";
 }
 

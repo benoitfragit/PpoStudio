@@ -83,6 +83,32 @@ void ImprovesACopy(fs::path const& root)
             && ReadJson(project / "training.json").at("ppo").at("gamma") == 0.8,
         "the settings left in Studio are found again: " + recalled.output);
     Check(ReadText(project / "training.imitation.json") == before, "and those of the copy wait for Studio");
+
+    // PPO keeps its settings in training.json too. A file that gives others was left behind when they were changed, or is
+    // somebody's own: it is not taken, and it stays as it is.
+    Json changed = copying;
+    changed["ppo"] = {{"gamma", 0.7}};
+    WriteJson(project / "training.json", changed);
+    Json const left{{"schema", "ppokit.train/1"}, {"ppo", {{"gamma", 0.8}}}, {"random", "per_environment"}, {"probes", {{"every", 3}}}};
+    WriteJson(project / "training.ppo.json", left);
+    Outcome const aside = Run("improve" + at);
+    Json const taken = ReadJson(project / "training.json");
+    Check(aside.code == 0 && taken.at("ppo") == changed.at("ppo") && !taken.contains("random") && !taken.contains("probes")
+            && ReadJson(project / "training.ppo.json") == left,
+        "the settings of PPO that training.json gives are taken: " + taken.dump());
+    Check(Contains(aside.output, "Its settings are those of training.json.\n")
+            && Contains(aside.output, "To take those of training.ppo.json instead, give it with --settings FILE.\n"),
+        "and the other file is named: " + aside.output);
+    // Studio leaves both with the same settings: the file also has what the copy cannot say.
+    changed["ppo"] = {{"seed", 5}, {"gamma", 0.8}};
+    WriteJson(project / "training.json", changed);
+    Json same = left;
+    same["ppo"] = {{"gamma", 0.8}, {"seed", 5}};
+    WriteJson(project / "training.ppo.json", same);
+    Outcome const together = Run("improve" + at);
+    Check(together.code == 0 && ReadJson(project / "training.json").value("random", "") == "per_environment"
+            && Contains(together.output, "Its settings are those of training.ppo.json.\n") && !Contains(together.output, "instead"),
+        "the generators of PPO come back with its settings: " + together.output);
     WriteText(project / "training.json", before);
     WriteText(project / "training.ppo.json", "{ damaged");
     Outcome const damaged = Run("improve" + at);
