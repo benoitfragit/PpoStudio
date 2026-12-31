@@ -30,6 +30,8 @@ using Clock = std::chrono::steady_clock;
 
 /** @brief A program that loads or measures a game says nothing meanwhile: it may take longer than between two words. */
 constexpr int LoadingPatience = 5;
+/** @brief The same once the user asked to stop: enough for a computer that is about to answer. */
+constexpr std::chrono::milliseconds StopPatience = 2s;
 /** @brief A worker that is there announces itself each second, then connects. */
 constexpr std::chrono::milliseconds LookingPatience = 3s;
 /** @brief Bytes a measure asks for in return: enough for a second of a slow network at most. */
@@ -92,9 +94,9 @@ double RolloutBytes(RunSetup const& setup)
 } // namespace
 
 RemotePlayer::RemotePlayer(RunSetup const& setup, std::shared_ptr<distributed::RemoteProgram> program, std::size_t threads,
-    std::filesystem::path opponents, std::chrono::milliseconds silence)
+    std::filesystem::path opponents, std::chrono::milliseconds silence, std::function<bool()> stopping)
     : shape_(ShapeOf(setup)), program_(std::move(program)), threads_(PlayingThreads(setup, threads)),
-      opponents_(std::move(opponents)), silence_(silence)
+      opponents_(std::move(opponents)), silence_(silence), stopping_(std::move(stopping))
 {
 }
 
@@ -110,9 +112,16 @@ std::optional<Bytes> RemotePlayer::Answer(std::uint64_t number, std::chrono::mil
 {
     constexpr auto Look = 100ms;
     ProgramSilence program(*program_, silence);
+    std::optional<Clock::time_point> stopped;
     for (;;)
     {
         if (abandoned != nullptr && *abandoned) return std::nullopt;
+        // A rollout is part of the update in progress, which a stop finishes.
+        if (abandoned == nullptr && stopping_ && stopping_())
+        {
+            if (!stopped) stopped = Clock::now();
+            if (Clock::now() - *stopped > StopPatience) throw PlayerLost("it had not answered yet when the stop was asked");
+        }
         std::optional<Bytes> message = program.Receive(Look);
         if (!message) continue;
         if (IsCampaignMessage(*message)) continue; // Seeds of an evaluation that is over.
@@ -251,7 +260,7 @@ std::vector<std::string> TrainingComputers::Welcome(std::vector<Helper> const& p
             auto one = std::make_unique<Known>();
             one->helper = helper;
             one->player = std::make_unique<RemotePlayer>(setup_, helper.computer->Start(helper.project, "serve-collection", {}),
-                helper.computer->Threads(), setup_.project.Checkpoints() / "opponents", AllowedSilence());
+                helper.computer->Threads(), setup_.project.Checkpoints() / "opponents", AllowedSilence(), listener_.stopping);
             helpers_.push_back(std::move(one));
             names.push_back(helper.Name());
             lost_.erase(std::remove_if(lost_.begin(), lost_.end(), [&](auto const& gone) { return gone.id == helper.computer->Description().id; }),
@@ -352,8 +361,9 @@ std::string TrainingComputers::Lose(RolloutPlayer& player, std::string const& re
     // The network already names the computer it speaks of.
     std::string const named = description.name + ": ";
     std::string const why = reason.compare(0, named.size(), named) == 0 ? reason.substr(named.size()) : reason;
-    message_ = description.name + " no longer helps: " + why + ". The training goes on from the last completed update without it, with new episodes. "
-        "It is used again once ppokit-worker connects again.";
+    message_ = description.name + " no longer helps: " + why + ".";
+    if (!listener_.Stopping())
+        message_ += " The training goes on from the last completed update without it, with new episodes. It is used again once ppokit-worker connects again.";
     return message_;
 }
 

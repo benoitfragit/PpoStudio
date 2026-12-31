@@ -2305,7 +2305,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                          "that changes, such as one random generator, the result depends on who plays them.\n";
         stopSignals.emplace(tools::TrainingStopNotice);
         helpers = std::make_unique<TrainingComputers>(setup, CollectionThreads(setup, options), checkpoints / "computers.json",
-            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
+            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; },
+                [control] { return tools::StopGate<ipc::Worker>(control).Stopping(); }});
     }
 #endif
     std::uint64_t const environmentSeed = EnvironmentSeedAt(setup, startUpdate);
@@ -3354,7 +3355,8 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
     {
         stopSignals.emplace(EvaluationStopNotice);
         helpers = std::make_unique<EvaluationComputers>(setup.project.root,
-            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; }, &tools::StopSignals::Requested});
+            distributed::ProgressListener{[](std::string const& line) { std::cout << line << std::endl; },
+                [control] { return tools::StopGate<ipc::Worker>(control).Stopping(); }});
     }
 #endif
     bool passed = true;

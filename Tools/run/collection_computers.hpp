@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <limits>
 #include <memory>
@@ -40,9 +41,10 @@ public:
      * @param threads Of that computer: they give the spans it plays apart (SpansOf).
      * @param opponents Folder of the frozen policies on this computer: those the other one lacks are sent before a rollout.
      * @param silence Without a word for so long, it is lost (ProgramSilence).
+     * @param stopping Whether the user asked to stop: what is loaded or measured there is then not waited for.
      */
     RemotePlayer(RunSetup const& setup, std::shared_ptr<distributed::RemoteProgram> program, std::size_t threads,
-        std::filesystem::path opponents, std::chrono::milliseconds silence);
+        std::filesystem::path opponents, std::chrono::milliseconds silence, std::function<bool()> stopping = {});
 
     CollectionState Prepare(CollectionStart const& start) override;
     CollectionState State() const override { return state_; }
@@ -72,6 +74,7 @@ private:
     std::size_t threads_;
     std::filesystem::path opponents_;
     std::chrono::milliseconds silence_;
+    std::function<bool()> stopping_;
     std::uint64_t number_ = 0;
     std::vector<EnvironmentSpan> spans_;
     CollectionState state_;
