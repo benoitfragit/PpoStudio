@@ -544,6 +544,11 @@ void OneChange(fs::path const& folder)
     Check(Has(text, "Value to try") && Has(text, "now 0.0003")
             && Has(text, "Try it on 8 seeds") && Has(text, "16 trainings of 150 updates"),
         "opened, it gives the current value and the cost: " + text);
+    Click(page, page.view.Trial()->LastHotspots().cancel);
+    text = Frame(page);
+    Check(Has(text, "[ Try a change... ]") && !Has(text, "Value to try"), "Cancel closes it again: " + text);
+    Click(page, page.view.Trial()->LastHotspots().open);
+    text = Frame(page);
     Click(page, page.view.Trial()->LastHotspots().start);
     editor::SeedTrial const& asked = page.view.Trial()->Trial();
     Check(page.asked == std::optional<TuneAction>(TuneAction::TryChange) && asked.current == 0.0003

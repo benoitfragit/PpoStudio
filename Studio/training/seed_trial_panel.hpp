@@ -70,6 +70,7 @@ public:
     {
         ImVec2 open;
         ImVec2 start;
+        ImVec2 cancel;
         ImVec2 use;
         ImVec2 confirm;
     };

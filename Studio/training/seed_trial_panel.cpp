@@ -212,6 +212,9 @@ bool SeedTrialPanel::DrawStart(TuneContext const& context)
     bool const clicked = AccentButton((label + "###start").c_str());
     ImGui::EndDisabled();
     hotspots_.start = LastItemCenter();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) open_ = false;
+    hotspots_.cancel = LastItemCenter();
     std::string const cost = std::to_string(2 * trial_.seeds) + " trainings of " + std::to_string(trial_.updates) + " updates.";
     MutedWrapped(blocked.empty() ? cost.c_str() : blocked.c_str());
     return clicked;
