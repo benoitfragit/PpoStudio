@@ -62,10 +62,12 @@ std::string WithActionKind(std::string const& taskText, std::string const& sourc
 
 /**
  * @brief Changes the kind of an action group in the task.json of `project` (atomically).
+ * @param expectedTask Optional task snapshot to check before replacing the file.
  * @throws std::runtime_error as WithActionKind, or when the file cannot be read or written;
  *         the file is then unchanged.
  */
-void SaveActionKind(schema::Project const& project, std::string const& group, ActionKind const& kind);
+void SaveActionKind(schema::Project const& project, std::string const& group, ActionKind const& kind,
+    std::string const* expectedTask = nullptr);
 
 /** @brief "map" of a continuous action group of task.json, "clip" when absent. */
 std::string ActionMapOf(std::string_view taskText, std::string const& group);
@@ -85,10 +87,12 @@ std::string WithActionMap(std::string const& taskText, std::string const& source
 
 /**
  * @brief Changes the "map" of continuous action groups in the task.json of `project` (atomically).
+ * @param expectedTask Optional task snapshot to check before replacing the file.
  * @return The text the file held, to put it back.
  * @throws std::runtime_error as WithActionMap; the file is then unchanged.
  */
-std::string SaveActionMap(schema::Project const& project, std::vector<std::string> const& groups, std::string const& map);
+std::string SaveActionMap(schema::Project const& project, std::vector<std::string> const& groups, std::string const& map,
+    std::string const* expectedTask = nullptr);
 
 /**
  * @brief Puts `before` back in task.json, when the file still holds what `SaveActionMap` wrote over it.

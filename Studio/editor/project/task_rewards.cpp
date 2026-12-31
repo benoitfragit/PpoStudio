@@ -6,8 +6,12 @@
  */
 #include "ppokit/editor/task_rewards.hpp"
 
+#include "task_update.hpp"
+
 #include "ppokit/artifacts/atomic_file.hpp"
+#include "ppokit/editor/task_edit.hpp"
 #include "ppokit/runtime/publication.hpp"
+#include "ppokit/schema/task_codegen.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -48,9 +52,9 @@ std::string ReadText(fs::path const& file)
 
 void WriteText(fs::path const& file, std::string const& text)
 {
-    fs::create_directories(file.parent_path());
-    artifacts::WriteFileAtomically(
-        file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions::Binary(), "reward weights");
+    auto options = artifacts::AtomicWriteOptions::Binary();
+    options.backupPolicy = artifacts::BackupPolicy::LeaveBackupAlone;
+    artifacts::WriteFileAtomically(file, [&text](std::ostream& out) { out << text; }, options, "Task");
 }
 
 /** @brief The names that wait; a file that does not read is as good as absent. */
@@ -91,6 +95,7 @@ std::string WithRewardWeight(std::string const& taskText, std::string const& sou
     {
         throw std::runtime_error(source + ": the weight of '" + channel + "' must be a finite number");
     }
+    if (document.at("rewards").at(channel).value("weight", 1.0) == weight) return taskText;
     document.at("rewards").at(channel)["weight"] = weight;
     std::string text = document.dump(2) + "\n";
     // The parser of ppokit-run decides: a task it refuses is never returned.
@@ -98,21 +103,67 @@ std::string WithRewardWeight(std::string const& taskText, std::string const& sou
     return text;
 }
 
-void SaveRewardWeight(schema::Project const& project, std::string const& channel, double weight)
+void detail::WriteTaskChange(schema::Project const& project, std::string const& before, std::string const& after,
+    std::string const& pendingWeight)
 {
     fs::path const file = project.Task();
-    std::string const current = ReadText(file);
-    std::string const source = file.filename().u8string();
-    std::string const changed = WithRewardWeight(current, source, channel, weight);
-    std::error_code error;
-    if (fs::exists(project.LatestCheckpoint(), error))
+    auto const task = schema::ParseTaskSchema(after, file.filename().u8string());
+    if (before == after)
     {
-        // First: a change that no training would take is worse than none.
-        OrderedJson waiting = ReadWaiting(project);
-        if (std::find(waiting.begin(), waiting.end(), OrderedJson(channel)) == waiting.end()) waiting.push_back(channel);
-        WriteText(WaitingFile(project), waiting.dump() + "\n");
+        // Pressing Enter can explicitly restore the file weight over a different live weight.
+        auto const changes = RewardWeightChanges(project, task, false);
+        if (std::none_of(changes.begin(), changes.end(), [&](RewardWeightChange const& change) {
+                return change.channel == pendingWeight && !change.taken;
+            })) return;
     }
-    WriteText(file, changed);
+    else if (TaskUsesCppLayout(project)) (void)schema::GenerateTaskLayoutHeader(task, file.filename().u8string());
+
+    // Serialize the snapshot check and both replacements between Studio instances.
+    artifacts::detail::ScopedPathLock const lock(fs::canonical(file.parent_path()), "Task");
+    auto const check = [&] {
+        if (ReadText(file) != before)
+            throw std::runtime_error("The task changed on disk. Cancel and reopen the entry to edit the latest version.");
+    };
+    check();
+    fs::path const waitingFile = WaitingFile(project);
+    bool queued = false;
+    std::optional<std::string> previous;
+    if (!pendingWeight.empty() && fs::exists(project.LatestCheckpoint()))
+    {
+        if (fs::exists(waitingFile)) previous = ReadText(waitingFile);
+        OrderedJson waiting = previous ? OrderedJson::parse(*previous, nullptr, false) : OrderedJson::array();
+        if (!waiting.is_array()) waiting = OrderedJson::array();
+        if (std::find(waiting.begin(), waiting.end(), OrderedJson(pendingWeight)) == waiting.end())
+        {
+            waiting.push_back(pendingWeight);
+            WriteText(waitingFile, waiting.dump() + "\n");
+            queued = true;
+        }
+    }
+    try
+    {
+        if (queued) check();
+        if (before != after) WriteText(file, after);
+    }
+    catch (...)
+    {
+        // A failed save must not cause Resume to take a weight the user never committed.
+        if (queued)
+        {
+            if (previous) WriteText(waitingFile, *previous);
+            else fs::remove(waitingFile);
+        }
+        throw;
+    }
+}
+
+void SaveRewardWeight(schema::Project const& project, std::string const& channel, double weight,
+    std::string const* expectedTask)
+{
+    fs::path const file = project.Task();
+    std::string const current = expectedTask ? *expectedTask : ReadText(file);
+    std::string const changed = WithRewardWeight(current, file.filename().u8string(), channel, weight);
+    detail::WriteTaskChange(project, current, changed, channel);
 }
 
 std::vector<RewardWeightChange> RewardWeightChanges(schema::Project const& project, schema::TaskSchema const& task, bool fresh)

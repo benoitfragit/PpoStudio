@@ -16,6 +16,7 @@ add_library(ppokit_editor STATIC
     project/training_lock.cpp
     project/algorithm_readiness.cpp
     project/task_actions.cpp
+    project/task_edit.cpp
     project/task_rewards.cpp
     documents/feature_names.cpp
     documents/graph_document.cpp

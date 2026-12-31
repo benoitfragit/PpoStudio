@@ -306,16 +306,10 @@ constexpr float ActionKindSelectorWidthInEms = 9.F;
 constexpr float ActionMapSelectorWidthInEms = 5.F;
 /** @brief Width, in font sizes, of the selector of the environment the viewer watches. */
 constexpr float WatchedEnvironmentWidthInEms = 6.F;
-/** @brief Title, and identifier, of the confirmation of a change of kind. */
-constexpr char ActionKindPopup[] = "Change action kind";
 /** @brief Title, and identifier, of the confirmation of a change of map. */
 constexpr char ActionMapPopup[] = "Change action map";
 /** @brief The maps of a continuous action, in the order of the selector. */
 constexpr char const* ActionMaps[] = {"clip", "tanh", "none"};
-/** @brief The kinds an action can take, in the order of the selector. */
-constexpr schema::ActionHead ActionKinds[] = {
-    schema::ActionHead::Gaussian, schema::ActionHead::Bernoulli, schema::ActionHead::Categorical};
-
 /** @brief The launch buttons of the top bar, in this order. */
 struct CommandButton final
 {
@@ -457,7 +451,27 @@ ProjectWindow::ProjectWindow(std::filesystem::path const& folder, std::vector<st
     scenario_.ReloadCurriculumStatus();
 }
 
-ProjectWindow::~ProjectWindow() = default;
+ProjectWindow::~ProjectWindow()
+{
+    TaskKeyboard(false);
+}
+
+// ImGui reads the navigation flags at NewFrame. Restore the host's setting on leaving Task.
+void ProjectWindow::TaskKeyboard(bool enabled)
+{
+    if (!ImGui::GetCurrentContext()) return;
+    auto& flags = ImGui::GetIO().ConfigFlags;
+    if (enabled && !(flags & ImGuiConfigFlags_NavEnableKeyboard))
+    {
+        flags |= ImGuiConfigFlags_NavEnableKeyboard;
+        taskKeyboardEnabled_ = true;
+    }
+    else if (!enabled && taskKeyboardEnabled_)
+    {
+        flags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+        taskKeyboardEnabled_ = false;
+    }
+}
 
 void ProjectWindow::Open()
 {
@@ -582,6 +596,8 @@ bool ProjectWindow::DropPagesOfChangedFiles()
             dropped = true;
         }
     }
+    // A modal owns the bytes the user started from, including if an external editor removes the task.
+    if (taskDialog_ || !actionMapSource_.empty()) return dropped;
     if (ReadChangedProject()) return true;
     if (task_ && editor::TextsOnDisk({project_.Task()}) != taskOnDisk_ && !scenario_.Dirty() && !SameTaskOnDisk())
     {
@@ -640,19 +656,19 @@ bool ProjectWindow::SameTaskOnDisk()
     editor::FileTexts texts = editor::TextsOnDisk({project_.Task()});
     try
     {
-        (void)schema::LoadTaskSchema(project_.Task());
-        // ReadRewardWeights takes the weights alone; anything else is another task for the pages.
         if (texts.empty() || taskOnDisk_.empty()
-            || WithoutRewardWeights(texts.begin()->second) != WithoutRewardWeights(taskOnDisk_.begin()->second))
+            || WithoutRewardWeights(texts.begin()->second) != WithoutRewardWeights(TaskText()))
         {
             return false;
         }
+        // Keep the draft and its conflict snapshot in sync even when a writer restored the timestamp.
+        task_->rewards = schema::ParseTaskSchema(texts.begin()->second, project_.Task().filename().u8string()).rewards;
+        trainStartReadAt_.reset();
     }
     catch (std::exception const&)
     {
         return false;
     }
-    ReadRewardWeights();
     taskOnDisk_ = std::move(texts);
     return true;
 }
@@ -699,6 +715,7 @@ void ProjectWindow::ForgetPages()
     training_.reset();
     evaluation_.reset();
     task_.reset();
+    InvalidateRewardProbe();
 }
 
 bool ProjectWindow::Unsaved() const noexcept
@@ -943,7 +960,9 @@ bool ProjectWindow::ChangeRewardWeight(std::string const& channel, double weight
     }
     try
     {
-        editor::SaveRewardWeight(project_, channel, weight);
+        editor::SaveRewardWeight(project_, channel, weight, weightBefore_.empty() ? &TaskText() : &weightBefore_);
+        taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
+        taskWrittenAt_ = {};
         ReadRewardWeights();
         trainStartReadAt_.reset();
     }
@@ -2227,6 +2246,7 @@ void ProjectWindow::Draw()
     ImGui::BeginChild("section", ImVec2(-player, height), ImGuiChildFlags_AlwaysUseWindowPadding, flags);
     ImGui::PopStyleVar();
     DrawSection();
+    TaskKeyboard(section_ == Section::Task);
     ImGui::EndChild();
     if (evaluation_)
     {
@@ -3603,6 +3623,7 @@ void ProjectWindow::Repair(editor::ReadinessFix fix)
 
 void ProjectWindow::TakeTask()
 {
+    InvalidateRewardProbe();
     environmentCheck_.Stop();
     taskOnDisk_ = editor::TextsOnDisk({project_.Task()});
     task_ = schema::LoadTaskSchema(project_.Task());
@@ -3691,7 +3712,8 @@ bool ProjectWindow::ChangeActionMap(std::vector<std::string> const& groups, std:
     try
     {
         NoteCompiledContract();
-        std::string before = editor::SaveActionMap(project_, groups, map);
+        std::string before = editor::SaveActionMap(project_, groups, map,
+            actionMapSource_.empty() ? &TaskText() : &actionMapSource_);
         TakeTask();
         if (before == TaskText()) return true;
         actionMapBefore_ = std::move(before);
@@ -3745,6 +3767,7 @@ void ProjectWindow::DrawActionMapUndo()
 
 void ProjectWindow::AskActionMap(std::vector<std::string> groups, std::string map)
 {
+    actionMapSource_ = TaskText();
     actionMapGroups_ = std::move(groups);
     actionMap_ = std::move(map);
     actionMapAsked_ = !actionMapGroups_.empty();
@@ -3753,41 +3776,30 @@ void ProjectWindow::AskActionMap(std::vector<std::string> groups, std::string ma
 void ProjectWindow::DrawActionMapConfirmation()
 {
     if (std::exchange(actionMapAsked_, false)) ImGui::OpenPopup(ActionMapPopup);
+    ImVec2 const area = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowSize({std::min(32.F * ImGui::GetFontSize(), area.x * 0.94F), 0.F});
     if (!ImGui::BeginPopupModal(ActionMapPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
         return;
     }
     std::string names;
     for (std::string const& group : actionMapGroups_) names += (names.empty() ? "'" : ", '") + group + "'";
-    ImGui::Text("%s mapped with %s.", names.c_str(), actionMap_.c_str());
+    ImGui::TextWrapped("Apply %s to %s?", actionMap_.c_str(), names.c_str());
     ImGui::SeparatorText("What this changes");
-    std::vector<std::filesystem::path> const models = editor::ModelsBoundToTask(project_);
-    if (models.empty())
-    {
-        ImGui::BulletText("This project has no saved model yet: nothing is lost.");
-    }
-    else
-    {
-        ImGui::BulletText("The saved models no longer fit the task and cannot be loaded any more:");
-        ImGui::Indent();
-        for (std::filesystem::path const& model : models)
-        {
-            ImGui::TextUnformatted(model.lexically_relative(project_.root).generic_string().c_str());
-        }
-        ImGui::Unindent();
-    }
-    ImGui::BulletText("%s", CompiledEnvironment().empty() ? "task.json is written now."
-                                                          : "task.json is written now. The environment must then be built "
-                                                            "again: Studio gives the command.");
+    ImGui::TextWrapped("The task file will be updated. You can undo this change.");
+    if (!CompiledEnvironment().empty()) ImGui::TextWrapped("Rebuild the environment before running the project.");
+    DrawTaskModelImpact(project_);
     ImGui::Separator();
     if (ImGui::Button("Change"))
     {
         ChangeActionMap(actionMapGroups_, actionMap_);
+        actionMapSource_.clear();
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Cancel"))
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
     {
+        actionMapSource_.clear();
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -3809,15 +3821,32 @@ void ProjectWindow::DrawTask()
             Report("No program opens " + project_.Task().u8string() + ".", true);
         }
         // Without a task the first line of the view says why (DrawSectionIssues).
-        if (task_)
+        bool const compact = ImGui::GetContentRegionAvail().x < 19.F * ImGui::GetFontSize();
+        if (compact) ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding, 2.F);
+        // ImGui remembers the selected tab. Never inherit it from another open project.
+        std::string const tabs = "task-tabs##" + project_.Task().generic_u8string();
+        if (task_ && ImGui::BeginTabBar(tabs.c_str(), ImGuiTabBarFlags_FittingPolicyScroll))
         {
-            DrawTaskObservation();
-            DrawActionKinds();
+            if (ImGui::BeginTabItem("Observations"))
+            {
+                DrawTaskObservation();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Actions"))
+            {
+                DrawActionKinds();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Rewards"))
+            {
+                DrawTaskRewards();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
         }
-        // A change of kind reloads the project: the task may have to be read again.
+        if (compact) ImGui::PopStyleVar();
         if (task_)
         {
-            DrawTaskRewards();
             DrawTaskMetrics();
             ImGui::Spacing();
             if (ImGui::TextLink(taskDetailsShown_ ? "Hide details###task-details" : "Show details###task-details"))
@@ -3855,66 +3884,108 @@ void ProjectWindow::DrawTask()
         }
     }
     EndViewColumn();
+    if (taskScrollTo_)
+    {
+        ImGui::SetScrollFromPosY(*taskScrollTo_ - ImGui::GetWindowPos().y, 0.5F);
+        taskScrollTo_.reset();
+    }
+    // A successful submission can invalidate every reference held by a row. Do it last.
+    DrawTaskDialog();
 }
 
 namespace {
 
-/** @brief One muted line, cut at the width it has; the whole text is its tooltip. */
-void MutedLine(std::string const& text)
+constexpr char TaskLocked[] = "Stop the running program to edit this task.";
+
+void TaskRowName(std::string const& name)
 {
-    float const available = ImGui::GetContentRegionAvail().x;
-    if (ImGui::CalcTextSize(text.c_str()).x <= available)
-    {
-        ImGui::TextColored(MutedText, "%s", text.c_str());
-        return;
-    }
-    constexpr char Ellipsis[] = ", \xE2\x80\xA6";
-    std::string shown = text;
-    // Cut between two names, never inside one.
-    for (std::size_t comma = shown.rfind(", "); comma != std::string::npos; comma = shown.rfind(", "))
-    {
-        shown.resize(comma);
-        if (ImGui::CalcTextSize((shown + Ellipsis).c_str()).x <= available) break;
-    }
-    ImGui::TextColored(MutedText, "%s%s", shown.c_str(), Ellipsis);
-    ItemTooltip(text.c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextWrapped("%s", name.c_str());
 }
 
 } // namespace
 
+void ProjectWindow::DrawTaskAdd(editor::TaskSection section, char const* label)
+{
+    bool const locked = ConfigurationLocked();
+    ImGui::BeginDisabled(locked);
+    if (AccentButton(label)) taskDialog_.emplace(editor::EditTaskEntry(*task_, section), TaskText());
+    ImGui::EndDisabled();
+    if (locked) ItemTooltip(TaskLocked);
+}
+
+void ProjectWindow::DrawTaskControls(editor::TaskSection section, std::string const& name, bool last)
+{
+    if (taskSavedRow_ == name)
+    {
+        taskScrollTo_ = ImGui::GetCursorScreenPos().y;
+        taskSavedRow_.clear();
+    }
+    bool const locked = ConfigurationLocked();
+    ImGui::PushID(name.c_str());
+    ImGui::BeginDisabled(locked);
+    if (ImGui::Button("Edit")) taskDialog_.emplace(editor::EditTaskEntry(*task_, section, name), TaskText());
+    if (locked) ItemTooltip(TaskLocked);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(last);
+    if (ImGui::Button("Delete"))
+    {
+        auto edit = editor::EditTaskEntry(*task_, section, name);
+        edit.remove = true;
+        taskDialog_.emplace(std::move(edit), TaskText());
+    }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    if (last || locked) ItemTooltip(locked ? TaskLocked : "Keep at least one entry. Add another first.");
+    ImGui::PopID();
+}
+
+void ProjectWindow::DrawTaskDialog()
+{
+    if (!taskDialog_ || !task_) return;
+    char const* blocked = ConfigurationLocked() ? TaskLocked : Unsaved()
+        ? "Save or revert the other changes in this project before editing the task." : nullptr;
+    auto const result = taskDialog_->Draw(project_, *task_, blocked);
+    if (result == TaskDialog::Result::Editing) return;
+    if (result == TaskDialog::Result::Saved)
+    {
+        auto const& entry = taskDialog_->Entry();
+        if (!entry.remove) taskSavedRow_ = entry.name;
+        if (editor::ChangesTaskContract(entry)) NoteCompiledContract();
+        Reload();
+        trainStartReadAt_.reset();
+        overviewReadAt_.reset();
+        Report(std::string(entry.remove ? "Deleted '" : "Saved '") + entry.name + "'.", false);
+    }
+    taskDialog_.reset();
+    readAgainAt_.reset();
+}
+
 void ProjectWindow::DrawTaskObservation()
 {
-    std::size_t const groups = task_->observation.groups.size();
-    std::string const count = std::to_string(task_->observation.size) + " values in " + std::to_string(groups)
-        + (groups == 1 ? " group" : " groups");
+    auto const& groups = task_->observation.groups;
+    std::string const count = CountText(task_->observation.size, "value") + " in " + CountText(groups.size(), "group");
+    DrawTaskAdd(editor::TaskSection::Observation, "+ Add observation");
     SectionHeader("The agent sees", count.c_str());
-    if (!ImGui::BeginTable("observation", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
-    {
-        return;
-    }
-    ImGui::TableSetupColumn("Group", ImGuiTableColumnFlags_WidthFixed);
-    ImGui::TableSetupColumn("Values", ImGuiTableColumnFlags_WidthFixed);
-    ImGui::TableSetupColumn("Contents", ImGuiTableColumnFlags_WidthStretch);
-    for (schema::ObservationGroup const& group : task_->observation.groups)
+    bool const narrow = ImGui::GetContentRegionAvail().x < 30.F * ImGui::GetFontSize();
+    if (!ImGui::BeginTable("observation", narrow ? 1 : 2, ImGuiTableFlags_BordersInnerH)) return;
+    ImGui::TableSetupColumn("Observation", ImGuiTableColumnFlags_WidthStretch);
+    if (!narrow) ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed);
+    for (auto const& group : groups)
     {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        MonoText(group.name.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
-        ImGui::TableNextColumn();
+        TaskRowName(group.name);
         std::string const size = group.isSet ? "up to " + std::to_string(group.capacity) + " x " + std::to_string(group.features)
-                                             : std::to_string(group.features);
-        MonoText(size.c_str(), FaintText);
-        if (group.isSet)
-        {
-            ItemTooltip("A set of entities (tracks, team mates): some places may be empty.");
-        }
-        ImGui::TableNextColumn();
+                                             : CountText(group.features, "value");
+        ContinueLine(ImGui::CalcTextSize(size.c_str()).x);
+        ImGui::TextColored(FaintText, "%s", size.c_str());
+        if (group.isSet) ItemTooltip("Maximum number of items and values per item.");
         std::string names;
-        for (std::string const& name : group.featureNames)
-        {
-            names += (names.empty() ? "" : ", ") + name;
-        }
-        MutedLine(names);
+        for (auto const& field : group.featureNames) names += (names.empty() ? "" : ", ") + field;
+        if (!names.empty()) MutedWrapped(names.c_str());
+        if (!narrow) ImGui::TableNextColumn();
+        DrawTaskControls(editor::TaskSection::Observation, group.name, groups.size() == 1);
     }
     ImGui::EndTable();
 }
@@ -3926,24 +3997,32 @@ void ProjectWindow::DrawTaskMetrics()
         return;
     }
     SectionHeader("It is judged on");
-    if (ImGui::BeginTable("metrics", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    bool const narrow = ImGui::GetContentRegionAvail().x < 38.F * ImGui::GetFontSize();
+    if (ImGui::BeginTable("metrics", narrow ? 1 : 3, ImGuiTableFlags_BordersInnerH))
     {
         ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Metric", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Unit", ImGuiTableColumnFlags_WidthFixed);
-        for (schema::EpisodeMetric const& metric : task_->metrics)
+        if (!narrow)
+        {
+            ImGui::TableSetupColumn("Metric", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Unit", ImGuiTableColumnFlags_WidthFixed);
+        }
+        for (auto const& metric : task_->metrics)
         {
             bool const flag = metric.kind == schema::MetricKind::Flag;
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(metric.label.empty() ? metric.name.c_str() : metric.label.c_str());
-            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", metric.label.empty() ? metric.name.c_str() : metric.label.c_str());
+            if (!narrow) ImGui::TableNextColumn();
             // The name the conditions of an evaluation use.
+            ImGui::PushTextWrapPos(0.F);
             MonoText((metric.name + (flag ? ".rate" : ".mean")).c_str(), FaintText);
+            ImGui::PopTextWrapPos();
             ItemTooltip(flag ? "Yes or no in each episode: the evaluation uses the share of episodes."
                              : "A number in each episode: the evaluation uses the mean.");
-            ImGui::TableNextColumn();
-            ImGui::TextColored(FaintText, "%s", flag ? "yes/no" : metric.unit.c_str());
+            char const* unit = flag ? "yes/no" : metric.unit.c_str();
+            if (narrow) ContinueLine(ImGui::CalcTextSize(unit).x);
+            else ImGui::TableNextColumn();
+            ImGui::TextColored(FaintText, "%s", unit);
         }
         ImGui::EndTable();
     }
@@ -4012,6 +4091,16 @@ double ProjectWindow::TrainingGamma() const
     }
 }
 
+void ProjectWindow::InvalidateRewardProbe()
+{
+    if (rewardProbeRuns_) rewardProbeProcess_.Kill();
+    rewardProbeRuns_ = false;
+    rewardProbeLines_.clear();
+    rewardProbe_.reset();
+    rewardProbeOf_.clear();
+    rewardProbeCheckedAt_.reset();
+}
+
 void ProjectWindow::PollRewardProbe()
 {
     if (!rewardProbeRuns_) return;
@@ -4038,7 +4127,7 @@ void ProjectWindow::PollRewardProbe()
 void ProjectWindow::ProbeRewards()
 {
     auto const now = std::chrono::steady_clock::now();
-    if (rewardProbeRuns_ || (rewardProbeCheckedAt_ && now - *rewardProbeCheckedAt_ < ReadAgainPeriod)) return;
+    if (rewardProbeRuns_ || rewardProbeProcess_.Running() || (rewardProbeCheckedAt_ && now - *rewardProbeCheckedAt_ < ReadAgainPeriod)) return;
     rewardProbeCheckedAt_ = now;
     if (!TrainsWithRunner() || Running()) return;
     if (notBuilt_)
@@ -4127,6 +4216,7 @@ void DrawEstimate(double value, double largest, ImVec4 const& color)
 
 void ProjectWindow::DrawTaskRewards()
 {
+    DrawTaskAdd(editor::TaskSection::Reward, "+ Add reward");
     ProbeRewards();
     double const gamma = TrainingGamma();
     std::size_t const longest = static_cast<std::size_t>(std::max(1.0, longestEpisode_));
@@ -4140,6 +4230,8 @@ void ProjectWindow::DrawTaskRewards()
     // A program of its own reads its weights where it wants.
     bool const editable = TrainsWithRunner();
     std::string changed;
+    bool activated = false;
+    bool deactivated = false;
     std::vector<editor::RewardEstimate> estimates;
     double largest = 0.0;
     for (std::size_t index = 0; estimated && index < task_->rewards.size(); ++index)
@@ -4149,43 +4241,46 @@ void ProjectWindow::DrawTaskRewards()
         estimates.push_back(editor::EstimateReward(rewardProbe_->channels[index], weight, gamma, longest));
         if (!channel.potential) largest = std::max(largest, std::abs(estimates.back().fromStart));
     }
-    if (ImGui::BeginTable("rewards", estimated ? 4 : 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    bool const narrow = ImGui::GetContentRegionAvail().x < (estimated ? 48.F : 34.F) * ImGui::GetFontSize();
+    if (ImGui::BeginTable("rewards", narrow ? 1 : estimated ? 4 : 3, ImGuiTableFlags_BordersInnerH))
     {
         ImGui::TableSetupColumn("Reward", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed);
-        if (estimated) ImGui::TableSetupColumn(RewardEstimateTitle, ImGuiTableColumnFlags_WidthFixed);
-        // Named: "1" beside a penalty would read as a point won.
-        ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
-        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-        for (int column = 0; column < ImGui::TableGetColumnCount(); ++column)
+        if (!narrow)
         {
-            ImGui::TableNextColumn();
-            ImGui::TableHeader(ImGui::TableGetColumnName(column));
+            ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed);
+            if (estimated) ImGui::TableSetupColumn(RewardEstimateTitle, ImGuiTableColumnFlags_WidthFixed);
+            ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
+            ImGui::TableHeadersRow();
+            ImGui::PopStyleColor();
+            if (estimated) ItemTooltip("Estimate over the longest episode, seen from the first step.");
         }
-        ImGui::PopStyleColor();
-        if (estimated) ItemTooltip("Estimate over the longest episode: points k steps ahead count gamma^k.");
         for (schema::RewardChannel const& channel : task_->rewards)
         {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            if (editable) ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(channel.label.empty() ? channel.name.c_str() : channel.label.c_str());
-            ImGui::TableNextColumn();
-            if (editable) ImGui::AlignTextToFramePadding();
-            MonoText(channel.name.c_str(), FaintText);
-            ImGui::TableNextColumn();
+            TaskRowName(channel.label);
+            if (channel.label != channel.name) MutedWrapped(("ID: " + channel.name).c_str());
+            if (!narrow) ImGui::TableNextColumn();
+            else
+            {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Weight");
+                ImGui::SameLine();
+            }
             if (editable)
             {
                 ImGui::PushID(channel.name.c_str());
                 double weight = rewardBeingEdited_ == channel.name ? rewardWeight_ : channel.weight;
-                ImGui::BeginDisabled(Running());
+                ImGui::BeginDisabled(ConfigurationLocked());
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * RewardWeightWidthInEms);
                 if (NumberField("##weight", weight, "%g"))
                 {
                     rewardBeingEdited_ = channel.name;
                     rewardWeight_ = weight;
                 }
+                if (ImGui::IsItemActivated()) activated = true;
+                if (ImGui::IsItemDeactivated()) deactivated = true;
                 // Enter on the value already there asks for it too, when the training keeps another one.
                 bool const entered = ImGui::IsItemDeactivated()
                     && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
@@ -4203,9 +4298,12 @@ void ProjectWindow::DrawTaskRewards()
                 std::snprintf(weight, sizeof weight, "%g", channel.weight);
                 MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
             }
-            ItemTooltip("The game gives the points of this reward, positive or negative; the weight multiplies them.");
+            ItemTooltip(ConfigurationLocked() ? TaskLocked : "The weight multiplies the points for this reward.");
+            if (!narrow) ImGui::TableNextColumn();
+            DrawTaskControls(editor::TaskSection::Reward, channel.name, channels == 1);
             if (!estimated) continue;
-            ImGui::TableNextColumn();
+            if (narrow) MutedWrapped(RewardEstimateTitle);
+            else ImGui::TableNextColumn();
             std::size_t const index = static_cast<std::size_t>(&channel - task_->rewards.data());
             editor::RewardEstimate const& estimate = estimates[index];
             editor::RewardSample const& sample = rewardProbe_->channels[index];
@@ -4261,11 +4359,11 @@ void ProjectWindow::DrawTaskRewards()
                 ? "The time limit of the game, seen in random play. Another value changes the estimates, not the game."
                 : "The longest episode of random play, which never reached the time limit of the game: type that limit. "
                   "It changes the estimates, not the game.");
-        ImGui::SameLine();
+        ContinueLine(10.F * ImGui::GetFontSize());
         ImGui::TextColored(MutedText, "steps, gamma %g", gamma);
         if (!measured && !typed)
         {
-            ImGui::SameLine();
+            ContinueLine(ImGui::CalcTextSize("Reset").x);
             if (ImGui::TextLink("Reset###reset-longest-episode"))
             {
                 longestEpisode_ = static_cast<double>(played);
@@ -4275,13 +4373,16 @@ void ProjectWindow::DrawTaskRewards()
         }
         if (typed) KeepLongestEpisode();
     }
-    if (!changed.empty())
+    // A click can deactivate one weight and activate the next in either row order.
+    // Commit against the outgoing snapshot before recording the new field's starting point.
+    if (!changed.empty()) ChangeRewardWeight(changed, rewardWeight_);
+    if (deactivated)
     {
         rewardBeingEdited_.clear();
-        // Reads the task again: nothing of it is used after this line in the frame.
-        ChangeRewardWeight(changed, rewardWeight_);
-        return;
+        weightBefore_.clear();
     }
+    if (activated) weightBefore_ = TaskText();
+    if (!changed.empty()) return;
     if (editable && !Running())
     {
         if (!waitingWeights_.empty()) MutedWrapped(waitingWeights_.c_str());
@@ -4326,155 +4427,64 @@ void ProjectWindow::DrawTaskDetails()
 
 void ProjectWindow::DrawActionKinds()
 {
-    bool const running = Running();
-    bool confirm = false;
-    std::string const count = std::to_string(task_->actionSize) + (task_->actionSize == 1 ? " output" : " outputs");
-    SectionHeader("The agent controls", count.c_str());
-    if (ImGui::BeginTable("actions", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    bool const locked = ConfigurationLocked();
+    DrawTaskAdd(editor::TaskSection::Action, "+ Add action");
+    SectionHeader("The agent controls", CountText(task_->actionSize, "output").c_str());
+    float const em = ImGui::GetFontSize();
+    bool const narrow = ImGui::GetContentRegionAvail().x < 38.F * em;
+    if (ImGui::BeginTable("actions", narrow ? 1 : 3, ImGuiTableFlags_BordersInnerH))
     {
-        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Components", ImGuiTableColumnFlags_WidthStretch);
-        for (schema::ActionGroup const& group : task_->actions)
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+        if (!narrow)
         {
-            ImGui::PushID(group.name.c_str());
+            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Controls", ImGuiTableColumnFlags_WidthFixed);
+        }
+        for (auto const& group : task_->actions)
+        {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            MonoText(group.name.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            ImGui::TableNextColumn();
-            if (!actionKindsShown_)
+            TaskRowName(group.name);
+            MutedWrapped(ActionComponentsText(group).c_str());
+            if (!narrow) ImGui::TableNextColumn();
+            ImGui::PushID(group.name.c_str());
+            ImGui::BeginDisabled(locked);
+            ImGui::SetNextItemWidth(em * ActionKindSelectorWidthInEms);
+            auto head = group.head;
+            if (TaskActionSelector(head))
             {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(editor::ActionKindLabel(group.head));
+                auto edit = editor::EditTaskEntry(*task_, editor::TaskSection::Action, group.name);
+                edit.kind.head = head;
+                taskDialog_.emplace(std::move(edit), TaskText());
             }
-            ImGui::BeginDisabled(running);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * ActionKindSelectorWidthInEms);
-            if (actionKindsShown_ && ImGui::BeginCombo("##kind", editor::ActionKindLabel(group.head)))
-            {
-                for (schema::ActionHead const head : ActionKinds)
-                {
-                    // A choice can be selected again to change its number of categories.
-                    bool const selectable = head != group.head || head == schema::ActionHead::Categorical;
-                    if (ImGui::Selectable(editor::ActionKindLabel(head), head == group.head) && selectable)
-                    {
-                        actionKindGroup_ = group.name;
-                        actionKindChoice_ = editor::ActionKindOf(group);
-                        actionKindChoice_.head = head;
-                        confirm = true;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            ImGui::EndDisabled();
-            ItemTooltip("The kind of an action: continuous (a value in its bounds, Gaussian head), on/off (Bernoulli "
-                        "head) or one choice among several (categorical head).");
-            if (actionKindsShown_ && group.head == schema::ActionHead::Gaussian)
+            if (locked) ItemTooltip(TaskLocked);
+            if (group.head == schema::ActionHead::Gaussian)
             {
                 std::string const current = editor::ActionMapOf(TaskText(), group.name);
-                ImGui::SameLine();
-                ImGui::BeginDisabled(running);
-                ImGui::SetNextItemWidth(ImGui::GetFontSize() * ActionMapSelectorWidthInEms);
+                if (narrow) ContinueLine(em * ActionMapSelectorWidthInEms);
+                else ImGui::SameLine();
+                ImGui::SetNextItemWidth(em * ActionMapSelectorWidthInEms);
                 if (ImGui::BeginCombo("##map", current.c_str()))
                 {
-                    for (char const* const map : ActionMaps)
-                    {
+                    for (char const* map : ActionMaps)
                         if (ImGui::Selectable(map, current == map) && current != map) AskActionMap({group.name}, map);
-                    }
                     ImGui::EndCombo();
                 }
-                ImGui::EndDisabled();
-                ItemTooltip("How the policy's value becomes a command: clip (cut at the bounds), tanh (squashed into "
-                            "them, needed by SAC) or none (passed as it is).");
+                ItemTooltip(locked ? TaskLocked : "Clip cuts off at the limits, tanh eases into them, none sends the value unchanged.");
             }
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            MutedWrapped(ActionComponentsText(group).c_str());
+            ImGui::EndDisabled();
             ImGui::PopID();
+            if (!narrow) ImGui::TableNextColumn();
+            DrawTaskControls(editor::TaskSection::Action, group.name, task_->actions.size() == 1);
         }
         ImGui::EndTable();
     }
-    if (ImGui::TextLink(actionKindsShown_ ? "Done###action-kinds" : "Change a kind###action-kinds"))
-    {
-        actionKindsShown_ = !actionKindsShown_;
-    }
-    if (CanUndoActionMap())
-    {
-        ImGui::SameLine();
-        DrawActionMapUndo();
-    }
-    if (actionKindsShown_)
-    {
-        // The confirmation lists what the change costs: the saved models, the library to rebuild.
-        StatusLine(editor::Health::Watch, "A new kind needs a rebuilt environment and a new training.");
-        if (running)
-        {
-            MutedWrapped("Stop the running process to change the kind of an action.");
-        }
-    }
-    // The popup is opened here, outside the identifiers of the rows, where it is drawn.
-    if (confirm)
-    {
-        ImGui::OpenPopup(ActionKindPopup);
-    }
-    DrawActionKindConfirmation();
-}
-
-void ProjectWindow::DrawActionKindConfirmation()
-{
-    if (!ImGui::BeginPopupModal(ActionKindPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
-    {
-        return;
-    }
-    ImGui::Text("Action '%s' becomes %s.", actionKindGroup_.c_str(), editor::ActionKindLabel(actionKindChoice_.head));
-    if (actionKindChoice_.head == schema::ActionHead::Categorical)
-    {
-        int categories = static_cast<int>(actionKindChoice_.categories);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * ActionKindSelectorWidthInEms);
-        ImGui::InputInt("Choices per component", &categories);
-        // The task parser asks for at least two; fewer is an on/off action.
-        actionKindChoice_.categories = static_cast<std::size_t>(std::max(categories, 2));
-    }
-    ImGui::SeparatorText("What this changes");
-    std::vector<std::filesystem::path> const models = editor::ModelsBoundToTask(project_);
-    if (models.empty())
-    {
-        ImGui::BulletText("This project has no saved model yet: nothing is lost.");
-    }
-    else
-    {
-        ImGui::BulletText("The saved models no longer fit the task and cannot be loaded any more:");
-        ImGui::Indent();
-        for (std::filesystem::path const& model : models)
-        {
-            ImGui::TextUnformatted(model.lexically_relative(project_.root).generic_string().c_str());
-        }
-        ImGui::Unindent();
-    }
-    ImGui::BulletText("The environment library '%s' was built with the current task.json:", project_.environmentLibrary.c_str());
-    ImGui::Indent();
-    ImGui::TextUnformatted("rebuild it so that it reads this action as its new kind.");
-    ImGui::TextUnformatted("Until then Train, Evaluate and Play refuse to start.");
-    ImGui::Unindent();
-    ImGui::BulletText("The actor needs a %s_head node for this action: see Network.",
-        schema::ActionHeadName(actionKindChoice_.head));
-    ImGui::Separator();
-    if (ImGui::Button("Change"))
-    {
-        ChangeActionKind(actionKindGroup_, actionKindChoice_);
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel"))
-    {
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
+    DrawActionMapUndo();
 }
 
 bool ProjectWindow::ChangeActionKind(std::string const& group, editor::ActionKind const& kind)
 {
-    if (Running())
+    if (ConfigurationLocked())
     {
         Report("Stop the running process before changing the task contract.", true);
         return false;
@@ -4486,7 +4496,8 @@ bool ProjectWindow::ChangeActionKind(std::string const& group, editor::ActionKin
     }
     try
     {
-        editor::SaveActionKind(project_, group, kind);
+        NoteCompiledContract();
+        editor::SaveActionKind(project_, group, kind, &TaskText());
     }
     catch (std::exception const& error)
     {

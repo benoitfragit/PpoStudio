@@ -7,6 +7,7 @@
  *        task ppokit-run accepts, and the task shapes change (former checkpoints no longer fit).
  */
 #include "ppokit/editor/task_actions.hpp"
+#include "ppokit/editor/task_edit.hpp"
 #include "ppokit/editor/task_rewards.hpp"
 
 #include "ppokit/runtime/publication.hpp"
@@ -190,6 +191,266 @@ void SavesInTheProject(fs::path const& root)
         "each kind has its label");
 }
 
+/** @brief Exercise each tab through a real save and reopen, including a rename between two other entries. */
+void EditTaskAndReopen(fs::path const& folder)
+{
+    using namespace ppokit::editor;
+    ppokit::schema::Project project;
+    project.root = folder;
+    auto const file = project.Task();
+    auto const load = [&] { return ppokit::schema::LoadTaskSchema(file); };
+    auto const save = [&](TaskEdit const& edit) { SaveTaskEdit(project, Read(file), edit); };
+    for (auto section : {TaskSection::Observation, TaskSection::Action, TaskSection::Reward})
+    {
+        Write(file, Task);
+        auto const key = section == TaskSection::Observation ? "observation" : section == TaskSection::Action ? "actions" : "rewards";
+        auto const entries = [&] { return Json::parse(Read(file)).at(key); };
+        auto const original = entries();
+        auto const add = EditTaskEntry(load(), section);
+        Check(ChangesTaskContract(add), "adding an entry changes the task contract");
+        save(add);
+        auto const more = EditTaskEntry(load(), section);
+        save(more);
+        auto edit = EditTaskEntry(load(), section, add.name);
+        edit.name = "renamed";
+        if (section == TaskSection::Reward)
+        {
+            edit.label = "Height held";
+            edit.weight = 2.5;
+        }
+        else
+        {
+            edit.names.push_back(UnusedTaskField(load(), edit));
+            Check(edit.names.size() == 2 && edit.names[0] != edit.names[1], "the added field or component starts with an unused name");
+            save(edit);
+            edit = EditTaskEntry(load(), section, edit.name);
+            edit.names = {"heading", "pitch"};
+        }
+        save(edit);
+        auto const changed = entries();
+        Check(changed.size() == original.size() + 2 && std::next(changed.begin(), original.size()).key() == edit.name
+                && std::prev(changed.end()).key() == more.name && !changed.contains(add.name),
+            "add at the end and rename in place");
+        auto const& value = changed.at(edit.name);
+        Check(section == TaskSection::Reward ? value.at("label") == edit.label && value.at("weight") == edit.weight
+                : value.at(section == TaskSection::Observation ? "fields" : "names") == Json(edit.names),
+            "saved values survive reopening");
+        auto remove = EditTaskEntry(load(), section, edit.name);
+        remove.remove = true;
+        save(remove);
+        remove = EditTaskEntry(load(), section, more.name);
+        remove.remove = true;
+        save(remove);
+        Check(entries() == original, "deleting both additions preserves every original entry in order");
+    }
+}
+
+/** @brief A set with a named mask, a masked choice and a control enabled by a named observation. */
+std::string const Linked = R"({
+    "schema":"ppokit.task/1", "name":"approach",
+    "observation":{
+        "state":{"fields":["airspeed","height"],"convention":"relative"},
+        "available":{"size":3},
+        "tracks":{"set":{"capacity":2,"fields":["bearing","visible"],"mask":"visible"},"normalize":"running"}
+    },
+    "actions":{
+        "controls":{"head":"gaussian","names":["throttle","rudder"],"map":"tanh",
+                    "active":{"rudder":{"when":"airspeed","above":0.1}}},
+        "target":{"head":"categorical","size":1,"categories":3,"mask":"available"},
+        "gear":{"head":"bernoulli","names":["gear"],"on_zero":true}
+    },
+    "rewards":{"Distance":{"potential":true},"Landing":{}}
+})";
+
+void PreservesTaskDetails()
+{
+    using namespace ppokit::editor;
+    auto const task = ppokit::schema::ParseTaskSchema(Linked, "task.json");
+    auto const before = Json::parse(Linked);
+    auto const apply = [](TaskEdit const& change) { return Json::parse(WithTaskEdit(Linked, change)); };
+    for (auto const& group : task.observation.groups)
+        Check(WithTaskEdit(Linked, EditTaskEntry(task, TaskSection::Observation, group.name)) == Linked,
+            "an unchanged observation preserves every byte");
+    for (auto const& group : task.actions)
+        Check(WithTaskEdit(Linked, EditTaskEntry(task, TaskSection::Action, group.name)) == Linked,
+            "an unchanged action preserves counts and omitted keys byte for byte");
+    for (auto const& channel : task.rewards)
+        Check(WithTaskEdit(Linked, EditTaskEntry(task, TaskSection::Reward, channel.name)) == Linked,
+            "an unchanged reward does not materialize implicit labels or weights");
+
+    // Already valid large layouts must round-trip even when new input is limited by the editor.
+    std::string const large = R"({"schema":"ppokit.task/1","name":"video","observation":{"image":{"size":6220800}},
+        "actions":{"select":{"head":"categorical","names":["pixel"],"categories":1048577}},"rewards":{"Score":{}}})";
+    auto const video = ppokit::schema::ParseTaskSchema(large, "task.json");
+    Check(WithTaskEdit(large, EditTaskEntry(video, TaskSection::Observation, "image")) == large
+            && WithTaskEdit(large, EditTaskEntry(video, TaskSection::Action, "select")) == large,
+        "an unchanged large image or choice keeps its original bytes");
+
+    auto set = EditTaskEntry(task, TaskSection::Observation, "tracks");
+    set.capacity = 4;
+    set.names[0] = "range";
+    auto expected = before;
+    expected["observation"]["tracks"]["set"]["capacity"] = 4;
+    expected["observation"]["tracks"]["set"]["fields"][0] = "range";
+    Check(apply(set) == expected, "edit one field and capacity without touching normalization, mask or other groups");
+    auto count = EditTaskEntry(task, TaskSection::Observation);
+    count.names.clear();
+    count.features = 7;
+    Check(apply(count).at("observation").at(count.name) == Json{{"size", 7}}, "a flat anonymous group uses size");
+    count.isSet = true;
+    count.capacity = 2;
+    Check(apply(count).at("observation").at(count.name).at("set") == Json{{"capacity", 2}, {"features", 7}},
+        "a repeated anonymous group uses capacity and features");
+
+    auto control = EditTaskEntry(task, TaskSection::Action, "controls");
+    control.names[0] = "power";
+    expected = before;
+    expected["actions"]["controls"]["names"][0] = "power";
+    Check(apply(control) == expected, "one component changes without adding bounds or dropping map and active");
+    control.lower = -2.0;
+    control.upper = 3.0;
+    auto const continuous = apply(control).at("actions").at("controls");
+    Check(continuous.at("bounds") == Json::array({-2, 3}) && continuous.at("map") == "tanh",
+        "continuous bounds can be changed independently of mapping");
+    control.kind = {ActionHead::Bernoulli};
+    auto const toggle = apply(control).at("actions").at("controls");
+    Check(toggle.at("head") == "bernoulli" && !toggle.contains("bounds") && !toggle.contains("map")
+            && toggle.at("active") == continuous.at("active"), "a switch keeps its activity and loses continuous settings");
+    control.kind = {ActionHead::Categorical, 4};
+    auto const choice = apply(control).at("actions").at("controls");
+    Check(choice.at("categories") == 4 && !choice.contains("bounds") && !choice.contains("map"),
+        "a choice only keeps settings valid for a categorical group");
+    auto gear = EditTaskEntry(task, TaskSection::Action, "gear");
+    gear.name = "landingGear";
+    Check(apply(gear).at("actions").at(gear.name) == before.at("actions").at("gear"), "a switch keeps on_zero");
+    auto target = EditTaskEntry(task, TaskSection::Action, "target");
+    target.name = "aim";
+    Check(apply(target).at("actions").at(target.name) == before.at("actions").at("target"),
+        "renaming a counted choice keeps size and mask");
+
+    auto reward = EditTaskEntry(task, TaskSection::Reward, "Distance");
+    reward.label = "Distance to go";
+    auto const labeled = apply(reward).at("rewards").at("Distance");
+    Check(labeled.at("potential") == true && !labeled.contains("weight") && !ChangesTaskContract(reward),
+        "a display name preserves implicit weight and potential shaping");
+    reward.weight = -0.5;
+    auto const saved = ppokit::schema::ParseTaskSchema(WithTaskEdit(Linked, reward), "task.json");
+    Check(!ChangesTaskContract(reward) && saved.shapeHash == task.shapeHash && saved.rewards[0].weight == -0.5
+            && saved.rewards[0].potential, "a new weight preserves the model contract");
+}
+
+void RejectsInvalidTaskEdits()
+{
+    using namespace ppokit::editor;
+    auto const task = ppokit::schema::ParseTaskSchema(Linked, "task.json");
+    auto const refuses = [&](TaskEdit const& edit) { return Throws([&] { WithTaskEdit(Linked, edit); }, ""); };
+    auto state = EditTaskEntry(task, TaskSection::Observation, "state");
+    state.names[0] = "speed";
+    Check(refuses(state), "an active condition cannot lose its named observation");
+    state.names = {"airspeed", "airspeed"};
+    Check(refuses(state), "duplicate fields are refused");
+    auto set = EditTaskEntry(task, TaskSection::Observation, "tracks");
+    set.capacity = 0;
+    Check(refuses(set), "capacity must be positive");
+    set.capacity = std::numeric_limits<std::size_t>::max();
+    Check(refuses(set), "capacity times field count must be representable");
+    set.capacity = 2;
+    set.names.pop_back();
+    Check(refuses(set), "a named presence mask cannot be removed");
+    auto flags = EditTaskEntry(task, TaskSection::Observation, "available");
+    flags.name = "renamed";
+    Check(refuses(flags), "a mask must still name a group");
+    flags.name = flags.original;
+    flags.features = 2;
+    Check(refuses(flags), "the mask length must still match all choices");
+
+    auto action = EditTaskEntry(task, TaskSection::Action, "controls");
+    action.lower = action.upper;
+    Check(refuses(action), "bounds must be ordered");
+    action.lower = -std::numeric_limits<double>::infinity();
+    Check(refuses(action), "bounds must be finite");
+    action.lower = -1;
+    action.kind = {ActionHead::Categorical, 1};
+    Check(refuses(action), "one choice is not enough");
+    action.kind.categories = std::numeric_limits<std::size_t>::max();
+    Check(refuses(action), "the choice layout must fit before computing the number of logits");
+    action.kind = {ActionHead::Bernoulli};
+    action.names = {"throttle"};
+    Check(refuses(action), "an active condition cannot lose its component");
+    action.names = {"rudder", "gear"};
+    Check(refuses(action), "component names are unique across groups");
+    auto reward = EditTaskEntry(task, TaskSection::Reward, "Distance");
+    reward.weight = std::numeric_limits<double>::quiet_NaN();
+    Check(refuses(reward), "reward weight must be finite");
+    reward.weight = 1;
+    reward.name = "count";
+    Check(refuses(reward) && !WithTaskEdit(Linked, reward, false).empty(),
+        "C++ rejects a generated reserved name, a Python environment has no such restriction");
+
+    std::string const one = R"({"schema":"ppokit.task/1","name":"game","observation":{"input":{"size":1}},
+        "actions":{"jump":{"head":"bernoulli","names":["jump"]}},"rewards":{"Score":{}}})";
+    auto const minimal = ppokit::schema::ParseTaskSchema(one, "task.json");
+    for (auto section : {TaskSection::Observation, TaskSection::Action, TaskSection::Reward})
+    {
+        auto const name = section == TaskSection::Observation ? "input" : section == TaskSection::Action ? "jump" : "Score";
+        auto duplicate = EditTaskEntry(minimal, section);
+        duplicate.name = name;
+        Check(Throws([&] { WithTaskEdit(one, duplicate); }, "already used"), "cannot add over an existing entry");
+        auto last = EditTaskEntry(minimal, section, name);
+        last.remove = true;
+        Check(Throws([&] { WithTaskEdit(one, last); }, ""), "cannot delete the last required entry");
+    }
+}
+
+void ProtectsTaskOnDisk(fs::path const& folder)
+{
+    using namespace ppokit::editor;
+    ppokit::schema::Project project;
+    project.root = folder;
+    auto const file = project.Task();
+    Write(file, Linked);
+    auto const task = ppokit::schema::LoadTaskSchema(file);
+    auto const stamp = fs::last_write_time(file);
+    auto edit = EditTaskEntry(task, TaskSection::Reward, "Landing");
+    SaveTaskEdit(project, Linked, edit);
+    Check(Read(file) == Linked && fs::last_write_time(file) == stamp, "accept without changes does not rewrite task.json");
+    edit.weight = 3;
+    auto external = Linked;
+    external.replace(external.find("approach"), 8, "external");
+    Write(file, external);
+    fs::last_write_time(file, stamp);
+    Check(Throws([&] { SaveTaskEdit(project, Linked, edit); }, "changed on disk") && Read(file) == external,
+        "an external edit wins even at identical timestamp and length");
+
+    Check(Throws([&] { SaveActionMap(project, {"controls"}, "clip", &Linked); }, "changed on disk")
+            && Throws([&] { SaveActionKind(project, "gear", ActionKind{ActionHead::Gaussian}, &Linked); }, "changed on disk")
+            && Throws([&] { SaveRewardWeight(project, "Landing", 3, &Linked); }, "changed on disk")
+            && Read(file) == external, "inline edits cannot overwrite an external change either");
+
+    Write(file, Linked);
+    Write(project.LatestCheckpoint(), "saved model");
+    auto const waiting = project.Checkpoints() / "reward_weights.json";
+    Write(waiting / "occupied", "protected");
+    Check(Throws([&] { SaveTaskEdit(project, Linked, edit); }, "") && Read(file) == Linked
+            && Read(waiting / "occupied") == "protected", "failure writing a pending weight leaves the original intact");
+    fs::remove_all(waiting);
+#if !defined(_WIN32)
+    // The marker can be written but the task itself cannot. Administrators may still have write access.
+    auto const permissions = fs::status(folder).permissions();
+    fs::permissions(folder, fs::perms::owner_read | fs::perms::owner_exec);
+    if (!std::ofstream(folder / "probe"))
+        Check(Throws([&] { SaveTaskEdit(project, Linked, edit); }, "") && Read(file) == Linked && !fs::exists(waiting),
+            "a failed replacement also rolls back the pending weight");
+    fs::permissions(folder, permissions);
+#endif
+    Write(folder / "task.json.bak", "user file");
+    SaveTaskEdit(project, Linked, edit);
+    auto const saved = ppokit::schema::LoadTaskSchema(file);
+    Check(saved.rewards.at(1).weight == 3 && Json::parse(Read(waiting)) == Json::array({"Landing"})
+            && Read(project.LatestCheckpoint()) == "saved model" && Read(folder / "task.json.bak") == "user file",
+        "only the requested weight waits for resume and existing user files survive");
+}
+
 /** @brief A weight changed in task.json waits for the next training, which takes it once. */
 void RewardWeightsWaitForATraining(fs::path const& folder)
 {
@@ -219,6 +480,10 @@ void RewardWeightsWaitForATraining(fs::path const& folder)
     Check(changes().empty() && given(false).is_null() && given(true) == Json({{"Hit", 1.0}, {"Miss", 0.5}}),
         "without a checkpoint nothing differs, and a training from zero takes the weights the file declares: " + given(true).dump());
     train({1.0, 0.5, 1.0});
+    auto const before = Read(project.Task());
+    editor::SaveRewardWeight(project, "Hit", 1.0);
+    Check(Read(project.Task()) == before && !fs::exists(project.Checkpoints() / "reward_weights.json"),
+        "entering an unchanged weight already in use leaves no pending file");
     Check(changes().empty() && given(false).is_null(), "a resumed training with the weights of the file is given nothing");
     editor::SaveRewardWeight(project, "Hit", 2.0);
     Check(changes().size() == 1 && changes()[0].label == "Ball returned" && changes()[0].trained == 1.0
@@ -262,6 +527,10 @@ int main()
         ChangesTheGroup();
         RefusesAndNoOps();
         SavesInTheProject(root);
+        EditTaskAndReopen(root / "edit");
+        PreservesTaskDetails();
+        RejectsInvalidTaskEdits();
+        ProtectsTaskOnDisk(root / "conflicts");
         RewardWeightsWaitForATraining(root / "rewards");
     }
     catch (std::exception const& error)

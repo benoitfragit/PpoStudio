@@ -1,0 +1,54 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#pragma once
+/**
+ * @file task_edit.hpp
+ * @brief An independent draft of one row of the Task page. No references into the open project.
+ */
+#include "ppokit/editor/task_actions.hpp"
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace ppokit::editor {
+
+enum class TaskSection { Observation, Action, Reward };
+
+struct TaskEdit final
+{
+    TaskSection section = TaskSection::Observation;
+    std::string original; // Empty for an addition.
+    std::string name;
+    bool remove = false;
+    /** Named fields or action components. An unnamed observation has a count instead. */
+    std::vector<std::string> names;
+    bool isSet = false;
+    std::size_t capacity = 1;
+    std::size_t features = 1;
+    ActionKind kind;
+    double lower = -1.0;
+    double upper = 1.0;
+    std::string label;
+    double weight = 1.0;
+};
+
+/** @brief Empty name for a new entry with unused names, otherwise copy the values the schema read. */
+TaskEdit EditTaskEntry(schema::TaskSchema const& task, TaskSection section, std::string const& name = {});
+
+/** @brief A field or component name that is free both in the project and in the current draft. */
+std::string UnusedTaskField(schema::TaskSchema const& task, TaskEdit const& edit);
+
+/** @brief Python environments read task.json directly, without generated C++ names. */
+bool TaskUsesCppLayout(schema::Project const& project);
+
+/** @brief For a changed draft, labels and weights alone leave the contract intact. */
+bool ChangesTaskContract(TaskEdit const& edit) noexcept;
+
+/** @brief Validated candidate in the original order, or the exact input bytes if nothing changed. */
+std::string WithTaskEdit(std::string const& text, TaskEdit const& edit, bool cppLayout = true);
+
+/** @brief Save only if the task still matches the snapshot taken when editing began. Throws on failure. */
+void SaveTaskEdit(schema::Project const& project, std::string const& before, TaskEdit const& edit);
+
+} // namespace ppokit::editor

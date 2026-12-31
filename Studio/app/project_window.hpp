@@ -25,6 +25,7 @@
 #include "scenario_view.hpp"
 #include "launch_settings.hpp"
 #include "studio_icons.hpp"
+#include "task_dialog.hpp"
 #include "time_machine_view.hpp"
 #include "train_settings_view.hpp"
 #include "training_dashboard_view.hpp"
@@ -630,8 +631,11 @@ private:
     void DrawTaskDetails();
     /** @brief The actions of the task, each with the selector of its kind. */
     void DrawActionKinds();
-    /** @brief The confirmation of a change of kind: what it invalidates, then Change or Cancel. */
-    void DrawActionKindConfirmation();
+    void DrawTaskAdd(editor::TaskSection section, char const* label);
+    void DrawTaskControls(editor::TaskSection section, std::string const& name, bool last);
+    void DrawTaskDialog();
+    void InvalidateRewardProbe();
+    void TaskKeyboard(bool enabled);
     void DrawRun();
     /** @brief The Time machine page, and what it asks to start (a timeline, the viewer on replays). */
     void DrawTimeMachine();
@@ -932,11 +936,13 @@ private:
     bool closeRequested_ = false;
     /** @brief Whether the Task view shows its details (file, modules, scenario parameters). */
     bool taskDetailsShown_ = false;
-    /** @brief Whether the Task page offers to change the kind of the actions. */
-    bool actionKindsShown_ = false;
-    /** @brief The change of kind waiting for its confirmation: the action group and what it becomes. */
-    std::string actionKindGroup_;
-    editor::ActionKind actionKindChoice_;
+    std::optional<TaskDialog> taskDialog_;
+    bool taskKeyboardEnabled_ = false;
+    std::string taskSavedRow_;
+    std::optional<float> taskScrollTo_;
+    /** @brief Snapshots from activation, independent of automatic reads of the open project. */
+    std::string weightBefore_;
+    std::string actionMapSource_;
     /** @brief The change of an action map that waits for its confirmation, and whether to open it. */
     std::vector<std::string> actionMapGroups_;
     std::string actionMap_;
