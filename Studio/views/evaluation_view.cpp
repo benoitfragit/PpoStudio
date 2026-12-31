@@ -49,8 +49,12 @@ std::filesystem::file_time_type FileTime(std::filesystem::path const& file) noex
     return std::filesystem::last_write_time(file, error);
 }
 
-/** A match may come from an earlier training. Name both policies instead of claiming it is the current one. */
-std::string MatchSummary(std::filesystem::path const& file, std::string const& suite)
+/**
+ * A match may come from an earlier training. Name both policies instead of claiming it is the current one.
+ * @param passed Whether the conditions of the suite were met; nothing when it has none.
+ * @param played Update of the agent, left as it is when it is not recorded.
+ */
+std::string MatchSummary(std::filesystem::path const& file, std::string const& suite, std::optional<bool>& passed, std::uint64_t& played)
 {
     std::ifstream input(file);
     if (!input) throw std::runtime_error("Check that the match file is readable.");
@@ -84,6 +88,8 @@ std::string MatchSummary(std::filesystem::path const& file, std::string const& s
         : "Agent " + agent.substr(0, 10) + " vs " + rival.substr(0, 10);
     std::string const update = report.contains("update") && report.at("update").is_number_unsigned()
         ? " at update " + report.at("update").dump() : std::string();
+    if (!update.empty()) played = report.at("update").get<std::uint64_t>();
+    if (report.contains("gates") && !report.at("gates").empty()) passed = report.at("passed").get<bool>();
     return wins + ", " + draws + ", " + losses + update + ". " + pairing;
 }
 
@@ -479,9 +485,11 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
         note = status_;
     }
     bool const changed = editingAllowed_ && dirty;
+    std::string const help = "Play this suite " + (opponent_.empty() ? "with the trained agent" : "against " + opponent_)
+        + ". Unsaved changes are saved first.";
     std::initializer_list<ViewAction> const actions{
         {"Evaluate now",
-            whyNot.empty() ? "Play this suite with the trained agent. Unsaved changes are saved first." : whyNot.c_str(),
+            whyNot.empty() ? help.c_str() : whyNot.c_str(),
             canEvaluate && !document_.Suites().empty()},
         {"Revert", "Drop the unsaved changes and read the files again.", changed},
         {"Save", "Write the suites; a suite ppokit-run would refuse is not saved.", changed, true}};
@@ -598,13 +606,18 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
     }
     if (document_.Dirty()) MutedWrapped("Recorded results use the conditions in effect when the agent was tested.");
     RefreshBest(suite.name);
-    DrawSavedEvaluation(file, suite.name, campaigns.empty() ? 0 : campaigns.front()->update);
+    RefreshMatch(suite.name);
+    std::uint64_t const newest = campaigns.empty() ? 0 : campaigns.front()->update;
+    // "Evaluate now" plays this match when an opponent is chosen: its result then comes first.
+    bool const matchFirst = match_.update >= newest && matchTime_ > FileTime(file);
+    if (matchFirst) DrawFixedOpponent();
+    DrawSavedEvaluation(file, suite.name, newest);
     if (!campaigns.empty()) DrawTrainingSummary(campaigns);
     DrawBest(suite);
-    DrawFixedOpponent(suite.name);
+    if (!matchFirst) DrawFixedOpponent();
     if (campaigns.empty())
     {
-        if (matchSummary_.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty() && bestError_.empty()
+        if (match_.summary.empty() && matchError_.empty() && !savedEvaluation_ && evaluationError_.empty() && bestError_.empty()
             && !best_ && !(historicalBest_ && historicalBest_->suite == suite.name))
             StatusLine(editor::Health::Unknown, "Not played yet.", "Choose Evaluate now to run this suite.");
     }
@@ -615,7 +628,7 @@ void EvaluationView::DrawResults(editor::EditableSuite const& suite, runtime::Ru
     if (ImGui::TextLink("Read the results again")) RefreshResults();
 }
 
-void EvaluationView::DrawFixedOpponent(std::string const& suite)
+void EvaluationView::RefreshMatch(std::string const& suite)
 {
     auto const file = checkpoints_ / ("match_" + suite + ".json");
     std::error_code error;
@@ -625,15 +638,22 @@ void EvaluationView::DrawFixedOpponent(std::string const& suite)
         matchFile_ = file;
         matchTime_ = time;
         matchError_.clear();
-        matchSummary_.clear();
+        match_ = {};
         if (!error)
         {
-            try { matchSummary_ = MatchSummary(file, suite); }
+            try { match_.summary = MatchSummary(file, suite, match_.passed, match_.update); }
             catch (std::exception const& failure) { matchError_ = failure.what(); }
         }
         else if (error != std::errc::no_such_file_or_directory) matchError_ = error.message();
     }
-    if (!matchSummary_.empty()) StatusLine(editor::Health::Unknown, "Fixed opponent", matchSummary_.c_str());
+}
+
+void EvaluationView::DrawFixedOpponent()
+{
+    if (!match_.summary.empty())
+        StatusLine(match_.passed ? PassHealth(*match_.passed) : editor::Health::Unknown,
+            !match_.passed ? "Fixed opponent" : *match_.passed ? "Fixed opponent: passed" : "Fixed opponent: conditions not met",
+            match_.summary.c_str());
     else if (!matchError_.empty())
         StatusLine(editor::Health::Watch, "The last match cannot be read. Evaluate again.", matchError_.c_str());
 }

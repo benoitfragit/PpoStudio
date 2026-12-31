@@ -541,6 +541,31 @@ int Run()
         Check(Has(both, "Last evaluation on demand") && Has(both, "Fixed opponent") && Has(both, "bbbbbbbbbb")
                 && Has(both, "0 wins") && Has(both, "2 draws") && Has(both, "0 losses"),
             "the match is separate from the ordinary evaluation and names the opponent: " + both);
+        // The result of the last "Evaluate now" comes first, with its verdict: the one before it does not hide it.
+        auto const dated = [&](fs::path const& file, int seconds) {
+            fs::last_write_time(file, fs::file_time_type::clock::now() + std::chrono::seconds(seconds));
+            view.RefreshResults();
+            return Frame(view, nullptr);
+        };
+        auto const matchLast = dated(matchFile, 5);
+        Check(matchLast.find("Fixed opponent: passed") < matchLast.find("Last evaluation on demand"),
+            "a match played after the evaluation comes first and says that it passed: " + matchLast);
+        auto const matchBefore = dated(resultFile, 10);
+        Check(matchBefore.find("Last evaluation on demand") < matchBefore.find("Fixed opponent: passed"),
+            "an evaluation played after the match comes first: " + matchBefore);
+        match["passed"] = false;
+        match["gates"][0]["passed"] = false;
+        std::ofstream(matchFile) << match.dump();
+        auto const missedMatch = dated(matchFile, 15);
+        Check(missedMatch.find("Fixed opponent: conditions not met") < missedMatch.find("Last evaluation on demand"),
+            "a match that misses a condition says so: " + missedMatch);
+        // Training went on since the match: what it says of the agent now stays first.
+        ppokit::runtime::RunLog trained;
+        trained.evaluations.resize(1);
+        trained.evaluations[0].suite = "validation";
+        trained.evaluations[0].update = 700;
+        auto const since = Frame(view, &trained);
+        Check(since.find("During training") < since.find("Fixed opponent"), "the match of an earlier update follows: " + since);
         fs::remove(resultFile);
         Check(Has(Frame(view, nullptr), "2 draws"), "the match alone still shows the score");
         match["opponent"]["wins"] = 1;
@@ -684,6 +709,17 @@ int Run()
             Check(damaged.find("SHA-256 differs") != std::string::npos && damaged.find("Packaged BEST") == std::string::npos,
                 "a damaged promoted actor is identified without silently selecting the archive");
         }
+
+        // With an opponent, "Evaluate now" plays a match: its tooltip says against whom.
+        view.SetOpponent("checkpoints/rival.ppokit");
+        ImVec2 const evaluate = ppokit::studio::ViewActionCenter(0);
+        ImGui::GetIO().AddMousePosEvent(evaluate.x, evaluate.y);
+        bool told = false;
+        for (int frame = 0; frame < 60 && !told; ++frame) told = Has(Frame(view, nullptr), "against checkpoints/rival.ppokit");
+        Check(told, "the tooltip of Evaluate now names the opponent");
+        view.SetOpponent({});
+        ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+        Frame(view, nullptr);
 
         // "Evaluate now" asks the caller to start the evaluation; the view starts nothing itself.
         evaluateAsked = false;

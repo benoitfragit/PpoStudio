@@ -3360,6 +3360,7 @@ void ProjectWindow::DrawEvaluation()
     if (evaluation_)
     {
         std::string const nothing = NothingToRun(schema::ProjectCommand::Evaluate, evaluation_->SelectedSuite());
+        evaluation_->SetOpponent(launchSettings_.EvaluationOpponent());
         if (evaluation_->Draw(dashboard_->Log(), CanLaunch(schema::ProjectCommand::Evaluate) && nothing.empty(), nothing))
         {
             Launch(schema::ProjectCommand::Evaluate, evaluation_->SelectedSuite());
