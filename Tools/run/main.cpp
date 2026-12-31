@@ -1476,6 +1476,16 @@ std::size_t FillingUpdates(RunSetup const& setup, bool resumed)
     return setup.plan.UpdatesBeforeLearning(resumed, remembered);
 }
 
+/** @brief Says how many updates of this session only fill the replay memory, when some do. */
+void AnnounceFilling(RunSetup const& setup, bool resumed)
+{
+    std::size_t const filling = FillingUpdates(setup, resumed);
+    if (filling == 0) return;
+    std::cout << (filling == 1 ? "The first update of this session only fills" : "The first " + std::to_string(filling)
+            + " updates of this session only fill")
+              << " the replay memory: the agent plays and learns nothing yet.\n";
+}
+
 int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control);
 fs::path ReportPath(RunSetup const& setup, Options const& options, std::string const& suite);
 
@@ -1552,10 +1562,9 @@ runtime::WriterLock HoldTraining(schema::Project const& project)
     }
 }
 
-int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
+/** @brief Refuses the options that the project cannot train with. */
+void RequireTrainOptions(RunSetup const& setup, Options const& options)
 {
-    schema::Project const& project = setup.project;
-    // Reject unsupported probes before even creating a lock file or recovering an interrupted publication.
     if (!options.teamEvery && (!options.teamRoles.empty() || !options.teamIdentities.empty()))
         throw UsageError("Team labels require --team-diagnostics-every N.");
     if (options.teamEvery && setup.task.maximumAgents < 2)
@@ -1568,12 +1577,16 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     if (options.probeEvery != 0 && !setup.network->SupportsSingleAgentProbes())
         throw UsageError("--probe-every: this network library cannot measure the blocks of a single agent. Remove the "
                          "option (the train command of project.json may hold it). Teams use \"probes\" in training.json.");
-    runtime::WriterLock const writer = HoldTraining(project);
+}
+
+/**
+ * @brief Whether a training goes on from the checkpoint of the project; it starts a new run otherwise.
+ * @throws std::runtime_error when the checkpoint is missing, or when the BEST files belong to another suite.
+ */
+bool ResumesTraining(RunSetup const& setup, Options const& options)
+{
+    schema::Project const& project = setup.project;
     fs::path const checkpoints = project.Checkpoints();
-    fs::path const journalPath = project.Journal();
-    fs::create_directories(checkpoints);
-    runtime::RecoverPublication(project);
-    eval::RemoveAbandonedBestFiles(checkpoints);
     bool const haveCheckpoint = fs::is_regular_file(project.LatestCheckpoint());
     if (options.requireResume && !haveCheckpoint)
         throw std::runtime_error("--resume requires the training checkpoint at " + project.LatestCheckpoint().string());
@@ -1587,6 +1600,136 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     for (eval::EvaluationSuite const& suite : setup.suites)
         if (resume && suite.everyUpdates != 0 && !suite.best.empty())
             eval::RequireFreeBest(checkpoints, suite.name, {project.TrainingPolicy(), project.LatestCheckpoint(), {}});
+    return resume;
+}
+
+/** @brief How far a training goes, and how often it saves. */
+struct TrainingBudget final
+{
+    /** @brief Its last update. */
+    std::uint64_t target = 0;
+    /** @brief It has no last update: it goes on until its curriculum is completed. */
+    bool unlimited = false;
+    /** @brief Updates between two checkpoints. */
+    std::uint64_t saveEvery = 0;
+};
+
+/** @brief What the options ask of a training that starts at update `startUpdate`, else what the profile of its environment says. */
+TrainingBudget BudgetOf(RunSetup const& setup, Options const& options, std::uint64_t startUpdate)
+{
+    constexpr std::uint64_t defaultAdditionalUpdates = 100;
+    constexpr std::uint64_t defaultSaveInterval = 10;
+    auto absoluteLimit = options.untilUpdate;
+    if (!options.untilCurriculum && !absoluteLimit && !options.updates && setup.profile)
+        absoluteLimit = setup.profile->maxUpdates;
+    std::uint64_t const additional = options.updates.value_or(defaultAdditionalUpdates);
+    if (!absoluteLimit && additional > std::numeric_limits<std::uint64_t>::max() - startUpdate)
+        throw UsageError("requested training update would overflow");
+    TrainingBudget budget;
+    // Without a number of updates, a training that goes on until its curriculum is completed has no last update.
+    budget.unlimited = options.untilCurriculum && !absoluteLimit && !options.updates;
+    budget.target = budget.unlimited ? std::numeric_limits<std::uint64_t>::max()
+        : (absoluteLimit ? *absoluteLimit : startUpdate + additional);
+    // More updates than the run makes ask for no evaluation: a sweep trains so, whatever the suites of the project.
+    if (options.evaluateEvery != 0 && options.evaluateEvery <= budget.target
+        && std::none_of(setup.suites.begin(), setup.suites.end(), [](eval::EvaluationSuite const& suite) { return suite.everyUpdates != 0; }))
+        throw UsageError("--evaluate-every requires a suite that runs during training: give one of "
+            + setup.project.Evaluations().string() + " \"during_training\": {\"every_updates\": N}");
+    budget.saveEvery = options.saveEvery.value_or(setup.profile ? setup.profile->checkpointEvery : defaultSaveInterval);
+    return budget;
+}
+
+/** @brief The first line of the journal: the reward channels with their weights, then what the run trains with. */
+runtime::RunHeader JournalHeader(RunSetup const& setup, Trainee const& trainee, std::vector<double> const& weights,
+    std::uint64_t environmentSeed, std::uint64_t saveEvery)
+{
+    runtime::RunHeader header;
+    header.task = setup.task.name;
+    for (std::size_t channel = 0; channel < setup.task.rewards.size(); ++channel)
+        header.channels.push_back({setup.task.rewards[channel].name, setup.task.rewards[channel].label, weights[channel]});
+    header.settings = trainee.SettingsValues(setup.plan);
+    header.settings.emplace_back("environment_seed", static_cast<double>(environmentSeed));
+    header.settings.emplace_back("checkpoint_every", static_cast<double>(saveEvery));
+    // A run of one environment keeps the journal it always wrote.
+    if (setup.environments > 1) header.settings.emplace_back("environments", static_cast<double>(setup.environments));
+    return header;
+}
+
+/**
+ * @brief The discount the learner trains with (a team library may own its settings): the ledger's
+ *        discounted sums and the potential shaping must use it.
+ * @param settings Those of the learner, as the journal records them.
+ */
+double TrainedDiscount(RunSetup const& setup, runtime::NamedValues const& settings)
+{
+    double discount = setup.settings.gamma;
+    for (auto const& [name, value] : settings)
+    {
+        if (name == "gamma") discount = value;
+    }
+    return discount;
+}
+
+/** @brief Refuses "potential" reward channels, shaped with the discount of training.json, when the learner trains with another. */
+void RequireSameDiscount(RunSetup const& setup, double trained)
+{
+    bool const potentials = std::any_of(setup.task.rewards.begin(), setup.task.rewards.end(),
+        [](schema::RewardChannel const& channel) { return channel.potential; });
+    if (potentials && std::abs(trained - setup.settings.gamma) > 1e-6)
+        throw std::runtime_error("\"potential\" reward channels are shaped with training.json's gamma "
+            + std::to_string(setup.settings.gamma) + ", but the learner trains with " + std::to_string(trained)
+            + ": set the same discount");
+}
+
+/** @brief Says what the copy of a teacher is worth, at the end of a training by imitation. */
+void PrintCopyScore(schema::Project const& project)
+{
+    runtime::RunLog const journal = runtime::LoadRunLog(project.Journal());
+    std::optional<editor::CopyScore> const score = editor::ScoreOfCopy(journal, project.Evaluations(), project.Checkpoints());
+    std::vector<editor::HealthCard> const cards = editor::RunHealth(journal);
+    if (!cards.empty() && cards.front().health == editor::Health::Watch) std::cout << cards.front().message << '\n';
+    if (score) std::cout << score->Sentence() << " (" << score->metric << " on '" << score->suite << "')\n";
+}
+
+/**
+ * @brief The last lines of a training that ended where it was told to.
+ * @param curriculum The one that runs, or null.
+ * @param nothingLeft Every stage was already passed: it trained nothing.
+ * @param fromStudio The Studio has its buttons for what comes next.
+ * @return The exit code: NotPassedExitCode when the suite of --until-passed did not pass.
+ */
+int EndTraining(RunSetup const& setup, Options const& options, std::uint64_t updates, runtime::CurriculumEngine const* curriculum,
+    bool nothingLeft, bool fromStudio)
+{
+    if (!nothingLeft && setup.plan.Imitates()) PrintCopyScore(setup.project);
+    // Not a failure: the run ended where it was told to.
+    if (options.untilCurriculum && curriculum && !curriculum->Completed())
+        std::cout << "The curriculum is not completed: it is at stage " << curriculum->Stage() + 1 << "/"
+                  << curriculum->Stages() << " '" << curriculum->StageName() << "'.\n";
+    if (!nothingLeft)
+        std::cout << "Done. " << setup.project.LatestCheckpoint().string() << " resumes training, "
+                  << setup.project.TrainingPolicy().string() << " is the policy.\n";
+    if (!options.untilPassed.empty())
+    {
+        std::cout << "Suite '" << options.untilPassed << "' did not pass by update " << updates << ".\n";
+        return NotPassedExitCode;
+    }
+    if (!fromStudio) PrintNextSteps(setup, options);
+    return 0;
+}
+
+int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
+{
+    schema::Project const& project = setup.project;
+    // Reject unsupported probes before even creating a lock file or recovering an interrupted publication.
+    RequireTrainOptions(setup, options);
+    runtime::WriterLock const writer = HoldTraining(project);
+    fs::path const checkpoints = project.Checkpoints();
+    fs::path const journalPath = project.Journal();
+    fs::create_directories(checkpoints);
+    runtime::RecoverPublication(project);
+    eval::RemoveAbandonedBestFiles(checkpoints);
+    bool const resume = ResumesTraining(setup, options);
     // From here to the journal nothing of a former run is moved or written: a run that is
     // refused (learner, curriculum, options, environment, observers) leaves the project as it is.
     if (setup.plan.Imitates()) AnnounceImitation(setup, options);
@@ -1604,12 +1747,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         std::cout << "Resuming from " << project.LatestCheckpoint().string() << " at update " << trainee->Updates()
                   << ".\n";
     }
-    if (std::size_t const filling = FillingUpdates(setup, resume); filling != 0)
-    {
-        std::cout << (filling == 1 ? "The first update of this session only fills" : "The first " + std::to_string(filling)
-                + " updates of this session only fill")
-                  << " the replay memory: the agent plays and learns nothing yet.\n";
-    }
+    AnnounceFilling(setup, resume);
     auto const startUpdate = trainee->Updates();
     fs::path curriculumFile = options.curriculum;
     if (!curriculumFile.empty() && curriculumFile.is_relative()) curriculumFile = project.root / curriculumFile;
@@ -1692,24 +1830,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // --restart-curriculum is no such choice: it only says what a curriculum that runs does, and the Studio adds it by itself.
     if (std::string const option = CurriculumOption(options); !curriculum && !option.empty())
         throw UsageError(option + " requires a curriculum that is declared and switched on, or --curriculum FILE");
-    auto absoluteLimit = options.untilUpdate;
-    if (!options.untilCurriculum && !absoluteLimit && !options.updates && setup.profile)
-        absoluteLimit = setup.profile->maxUpdates;
-    constexpr std::uint64_t defaultAdditionalUpdates = 100;
-    constexpr std::uint64_t defaultSaveInterval = 10;
-    std::uint64_t const additional = options.updates.value_or(defaultAdditionalUpdates);
-    if (!absoluteLimit && additional > std::numeric_limits<std::uint64_t>::max() - startUpdate)
-        throw UsageError("requested training update would overflow");
-    // Without a number of updates, a training that goes on until its curriculum is completed has no last update.
-    bool const unlimited = options.untilCurriculum && !absoluteLimit && !options.updates;
-    std::uint64_t const target = unlimited ? std::numeric_limits<std::uint64_t>::max()
-        : (absoluteLimit ? *absoluteLimit : startUpdate + additional);
-    // More updates than the run makes ask for no evaluation: a sweep trains so, whatever the suites of the project.
-    if (options.evaluateEvery != 0 && options.evaluateEvery <= target
-        && std::none_of(setup.suites.begin(), setup.suites.end(), [](eval::EvaluationSuite const& suite) { return suite.everyUpdates != 0; }))
-        throw UsageError("--evaluate-every requires a suite that runs during training: give one of "
-            + setup.project.Evaluations().string() + " \"during_training\": {\"every_updates\": N}");
-    std::uint64_t const saveEvery = options.saveEvery.value_or(setup.profile ? setup.profile->checkpointEvery : defaultSaveInterval);
+    TrainingBudget const budget = BudgetOf(setup, options, startUpdate);
     // One stop decision for the Studio (control channel) and the terminal (Ctrl+C, SIGTERM). Waiting for the computers can be stopped too.
     std::optional<tools::StopSignals> stopSignals;
     std::unique_ptr<RolloutHelpers> helpers;
@@ -1814,37 +1935,12 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
 
     if (setup.plan.improvement.demonstrations) tools::CheckDemonstratedWeights(project, setup.task, weights, resume);
 
-    runtime::RunHeader header;
-    header.task = setup.task.name;
-    for (std::size_t channel = 0; channel < channels; ++channel)
-    {
-        header.channels.push_back(
-            {setup.task.rewards[channel].name, setup.task.rewards[channel].label, weights[channel]});
-    }
-    header.settings = trainee->SettingsValues(setup.plan);
-    header.settings.emplace_back("environment_seed", static_cast<double>(environmentSeed));
-    header.settings.emplace_back("checkpoint_every", static_cast<double>(saveEvery));
-    // A run of one environment keeps the journal it always wrote.
-    if (environments.Count() > 1)
-        header.settings.emplace_back("environments", static_cast<double>(environments.Count()));
+    runtime::RunHeader const header = JournalHeader(setup, *trainee, weights, environmentSeed, budget.saveEvery);
     std::size_t const agents = setup.environment->Info().agentCapacity;
     runtime::RewardLedger ledger(weights, agents * environments.Count());
-    // The discount the learner trains with (a team library may own its settings): the ledger's
-    // discounted sums and the potential shaping must use it.
-    double trainedGamma = setup.settings.gamma;
-    for (auto const& [name, value] : header.settings)
-    {
-        if (name == "gamma") trainedGamma = value;
-    }
-    ledger.SetDiscount(trainedGamma);
-    bool const potentials = std::any_of(setup.task.rewards.begin(), setup.task.rewards.end(),
-        [](schema::RewardChannel const& channel) { return channel.potential; });
-    if (potentials && std::abs(trainedGamma - setup.settings.gamma) > 1e-6)
-    {
-        throw std::runtime_error("\"potential\" reward channels are shaped with training.json's gamma "
-            + std::to_string(setup.settings.gamma) + ", but the learner trains with " + std::to_string(trainedGamma)
-            + ": set the same discount");
-    }
+    double const discount = TrainedDiscount(setup, header.settings);
+    ledger.SetDiscount(discount);
+    RequireSameDiscount(setup, discount);
     auto observers = std::make_unique<runtime::ObserverSet>(setup.task, setup.graphs.observers, agents,
         setup.settings.seed);
     // The environment the observers watch: the first, until the Studio chooses another.
@@ -1898,7 +1994,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     auto curriculumStageStarted = start;
     if (!setup.plan.Imitates())
     {
-        std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery << ".\n";
+        std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << budget.saveEvery << ".\n";
         if (stepped) AnnounceCollection(setup, *stepped);
         else AnnounceApart(environments.Count(), merged->Threads());
         AnnounceLiveView(setup);
@@ -1911,8 +2007,8 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
                   << curriculumFile.filename().string() << " or train with --no-curriculum.\n";
     else if (options.untilCurriculum)
         std::cout << "Training '" << setup.task.name << "' until the curriculum completes"
-                  << (unlimited ? std::string() : ", up to update " + std::to_string(target) + " at most") << ".\n";
-    else std::cout << "Training '" << setup.task.name << "' up to update " << target << ".\n";
+                  << (budget.unlimited ? std::string() : ", up to update " + std::to_string(budget.target) + " at most") << ".\n";
+    else std::cout << "Training '" << setup.task.name << "' up to update " << budget.target << ".\n";
     if (!stopSignals) stopSignals.emplace(tools::TrainingStopNotice);
     tools::StopGate<ipc::Worker> stopGate(control);
     // Plays the campaigns due on the generation of this update; false when a stop interrupted one.
@@ -1972,7 +2068,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             curriculumStageStarted = std::chrono::steady_clock::now();
             std::cout << "curriculum: " << decision.reason << std::endl;
         }};
-    while (!stagePassed && updates < target && (!curriculum || !curriculum->Completed()))
+    while (!stagePassed && updates < budget.target && (!curriculum || !curriculum->Completed()))
     {
         if (!stopGate.Continue())
         {
@@ -2050,7 +2146,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             journal.WriteProbes(probes);
         }
         (void)stopGate.Continue();
-        std::cout << "update " << updates << (unlimited ? std::string() : "/" + std::to_string(target));
+        std::cout << "update " << updates << (budget.unlimited ? std::string() : "/" + std::to_string(budget.target));
         if (setup.plan.Imitates())
         {
             std::cout << "  loss " << statistics.policyLoss;
@@ -2074,7 +2170,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         double const stageLimit = curriculum ? curriculum->MaximumSeconds() : 0.0;
         bool stageOutOfTime = stageLimit > 0.0 && stageElapsed >= stageLimit;
         bool outOfTime = globalOutOfTime || stageOutOfTime;
-        bool const last = updates == target || outOfTime || curriculumEnded;
+        bool const last = updates == budget.target || outOfTime || curriculumEnded;
         // A run of one stage ends with the update that passed it, whether a checkpoint was due or not.
         bool const stageDone = options.oneCurriculumStage && curriculum && curriculum->Stage() != initialCurriculumStage;
         // Published with the generation: a stop, now or during them, leaves them to the next run.
@@ -2085,7 +2181,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         // Read at every update, saved or not: the generation a later failed update publishes.
         boundary = ReadBoundary(environments, ledger.Weights(), curriculum ? &*curriculum : nullptr,
             pausedCurriculum ? &*pausedCurriculum : nullptr);
-        if (snapshotDue || updates % saveEvery == 0 || last || stageDone || stop || campaigns)
+        if (snapshotDue || updates % budget.saveEvery == 0 || last || stageDone || stop || campaigns)
         {
             if (stop) stopGate.Saving();
             PublishBoundary(*trainee, project, boundary, due);
@@ -2151,28 +2247,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
             break;
         }
     }
-    if (!nothingLeft && setup.plan.Imitates())
-    {
-        std::optional<editor::CopyScore> const score =
-            editor::ScoreOfCopy(runtime::LoadRunLog(project.Journal()), project.Evaluations(), project.Checkpoints());
-        std::vector<editor::HealthCard> const cards = editor::RunHealth(runtime::LoadRunLog(project.Journal()));
-        if (!cards.empty() && cards.front().health == editor::Health::Watch) std::cout << cards.front().message << '\n';
-        if (score) std::cout << score->Sentence() << " (" << score->metric << " on '" << score->suite << "')\n";
-    }
-    // Not a failure: the run ended where it was told to.
-    if (options.untilCurriculum && curriculum && !curriculum->Completed())
-        std::cout << "The curriculum is not completed: it is at stage " << curriculum->Stage() + 1 << "/"
-                  << curriculum->Stages() << " '" << curriculum->StageName() << "'.\n";
-    if (!nothingLeft)
-        std::cout << "Done. " << project.LatestCheckpoint().string() << " resumes training, "
-                  << project.TrainingPolicy().string() << " is the policy.\n";
-    if (!options.untilPassed.empty())
-    {
-        std::cout << "Suite '" << options.untilPassed << "' did not pass by update " << updates << ".\n";
-        return NotPassedExitCode;
-    }
-    if (!control) PrintNextSteps(setup, options);
-    return 0;
+    return EndTraining(setup, options, updates, curriculum ? &*curriculum : nullptr, nothingLeft, control != nullptr);
 }
 
 /**
