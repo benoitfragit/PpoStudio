@@ -72,11 +72,22 @@ bool PerFieldNormalization(Json const& group)
         || (settings.contains("scale") && settings.at("scale").is_array());
 }
 
+// A deleted row must not pass its references to a new row with the same spelling.
+std::size_t ReferencedRow(TaskEdit const& edit, std::string const& name, std::string const& reason)
+{
+    // A caller replacing the list wholesale may have removed rows without recording their identity.
+    auto const& rows = edit.originalNames.size() > edit.names.size() ? edit.names : edit.originalNames;
+    auto const found = std::find(rows.begin(), rows.end(), name);
+    if (found == rows.end()) throw std::runtime_error("Keep '" + name + "'. " + reason);
+    return static_cast<std::size_t>(found - rows.begin());
+}
+
 // The parser checks index bounds, but an index that still fits may now refer to another field.
 // Resolve positional references against the original names before changing the list.
-void KeepFieldReferences(Json& group, schema::ObservationGroup const& old, std::vector<std::string> const& names,
+void KeepFieldReferences(Json& group, Json& actions, schema::ObservationGroup const& old, TaskEdit const& edit,
     bool replaceMask)
 {
+    auto const& names = edit.names;
     if (old.featureNames.empty() || old.featureNames == names) return;
     if (PerFieldNormalization(group))
     {
@@ -86,21 +97,29 @@ void KeepFieldReferences(Json& group, schema::ObservationGroup const& old, std::
             if (names[i] != old.featureNames.at(i) && previous.count(names[i]))
                 throw std::runtime_error("Keep the original field order. Each field has its own normalization settings.");
     }
-    auto const position = [&](std::size_t index) {
-        auto const& name = old.featureNames.at(index);
-        auto const found = std::find(names.begin(), names.end(), name);
-        if (found == names.end())
-            throw std::runtime_error("Keep the field '" + name + "'. It is used for presence or normalization.");
-        return static_cast<std::size_t>(found - names.begin());
-    };
+    if (!old.isSet)
+    {
+        for (auto& action : actions.items())
+        {
+            if (!action.value().contains("active")) continue;
+            for (auto& rule : action.value().at("active"))
+            {
+                auto& when = rule.at("when");
+                auto const& field = when.get_ref<std::string const&>();
+                if (std::find(old.featureNames.begin(), old.featureNames.end(), field) == old.featureNames.end()) continue;
+                auto const row = ReferencedRow(edit, field, "It is used by action '" + action.key() + "'.");
+                when = names[row];
+            }
+        }
+    }
     if (old.maskFeature && !replaceMask)
     {
         auto& mask = group.at("set").at("mask");
-        auto const next = position(*old.maskFeature);
+        auto const next = ReferencedRow(edit, old.featureNames.at(*old.maskFeature), "It tells the agent which items are present.");
         if (mask.is_number_unsigned()) mask = next;
-        else if (mask == "last" && next + 1 != names.size())
+        else if (mask != "last" || next + 1 != names.size())
         {
-            // A new field follows the flag. Keep the flag even if its name is a reserved mask keyword.
+            // A field named like a reserved mask keyword must be referenced by index.
             if (names[next] == "last" || names[next] == "none") mask = next;
             else mask = names[next];
         }
@@ -108,11 +127,17 @@ void KeepFieldReferences(Json& group, schema::ObservationGroup const& old, std::
     if (group.contains("normalize") && group.at("normalize").contains("exclude"))
     {
         for (auto& field : group.at("normalize").at("exclude"))
-            if (field.is_number_unsigned()) field = position(field.get<std::size_t>());
+        {
+            bool const indexed = field.is_number_unsigned();
+            auto const& name = indexed ? old.featureNames.at(field.get<std::size_t>()) : field.get_ref<std::string const&>();
+            auto const row = ReferencedRow(edit, name, "It is excluded from normalization.");
+            if (indexed) field = row;
+            else field = names[row];
+        }
     }
 }
 
-void UpdateObservation(Json& group, TaskEdit const& edit, schema::TaskSchema const& task)
+void UpdateObservation(Json& group, Json& actions, TaskEdit const& edit, schema::TaskSchema const& task)
 {
     auto const* old = edit.original.empty() ? nullptr : &Find(task.observation.groups, edit.original);
     if (old && old->isSet != edit.isSet)
@@ -132,7 +157,7 @@ void UpdateObservation(Json& group, TaskEdit const& edit, schema::TaskSchema con
     if (selected && *edit.presenceField >= count) throw std::runtime_error("Choose a presence field.");
     bool const replaceMask = selected && (!old || !old->maskFeature
         || old->featureNames.at(*old->maskFeature) != edit.names[*edit.presenceField]);
-    if (old) KeepFieldReferences(group, *old, edit.names, replaceMask);
+    if (old) KeepFieldReferences(group, actions, *old, edit, replaceMask);
     if (edit.isSet) values["capacity"] = capacity;
     if (edit.names.empty()) values[edit.isSet ? "features" : "size"] = count;
     else
@@ -160,6 +185,16 @@ void UpdateAction(Json& group, TaskEdit const& edit, schema::TaskSchema const& t
     // Keep an implicit 'size' until the user actually edits a component.
     if (!old || edit.names != old->componentNames)
     {
+        if (group.contains("active"))
+        {
+            Json active = Json::object();
+            for (auto const& rule : group.at("active").items())
+            {
+                auto const row = ReferencedRow(edit, rule.key(), "This component has an activation condition.");
+                active[edit.names[row]] = rule.value();
+            }
+            group["active"] = std::move(active);
+        }
         group.erase("size");
         group["names"] = edit.names;
     }
@@ -172,12 +207,18 @@ void UpdateAction(Json& group, TaskEdit const& edit, schema::TaskSchema const& t
     }
 }
 
+bool ChangesWeight(Json const& channel, TaskEdit const& edit)
+{
+    if (channel.contains("weight")) return channel.at("weight") != edit.weight;
+    return edit.weightEdited || edit.weight != 1.0;
+}
+
 void UpdateReward(Json& channel, TaskEdit const& edit)
 {
     if (edit.label.empty()) throw std::runtime_error("Enter a display name for this reward.");
     if (!std::isfinite(edit.weight)) throw std::runtime_error("Enter a finite number for the weight.");
     if (edit.original.empty() || edit.label != channel.value("label", edit.name)) channel["label"] = edit.label;
-    if (edit.original.empty() || edit.weight != channel.value("weight", 1.0)) channel["weight"] = edit.weight;
+    if (edit.original.empty() || ChangesWeight(channel, edit)) channel["weight"] = edit.weight;
 }
 
 char const* SectionKey(TaskSection section)
@@ -246,7 +287,17 @@ TaskEdit EditTaskEntry(schema::TaskSchema const& task, TaskSection section, std:
         edit.label = reward.label;
         edit.weight = reward.weight;
     }
+    if (!name.empty()) edit.originalNames = edit.names;
     return edit;
+}
+
+void TaskEdit::RemoveName(std::size_t row)
+{
+    if (row >= names.size()) throw std::out_of_range("This row is missing.");
+    names.erase(names.begin() + static_cast<std::ptrdiff_t>(row));
+    if (row < originalNames.size()) originalNames.erase(originalNames.begin() + static_cast<std::ptrdiff_t>(row));
+    if (presenceField == row) presenceField.reset();
+    else if (presenceField && *presenceField > row) --*presenceField;
 }
 
 bool HasPerFieldNormalization(std::string const& text, std::string const& group)
@@ -292,7 +343,7 @@ std::string WithTaskEdit(std::string const& text, TaskEdit const& edit, bool cpp
         Json entry = add ? Json::object() : entries.at(edit.original);
         switch (edit.section)
         {
-        case TaskSection::Observation: UpdateObservation(entry, edit, task); break;
+        case TaskSection::Observation: UpdateObservation(entry, document.at("actions"), edit, task); break;
         case TaskSection::Action: UpdateAction(entry, edit, task); break;
         case TaskSection::Reward: UpdateReward(entry, edit); break;
         }
@@ -325,7 +376,7 @@ void SaveTaskEdit(schema::Project const& project, std::string const& before, Tas
     std::string const changed = WithTaskEdit(before, edit, TaskUsesCppLayout(project));
     if (before == changed) return;
     bool const queue = !ChangesTaskContract(edit)
-        && Json::parse(before).at("rewards").at(edit.name).value("weight", 1.0) != edit.weight;
+        && ChangesWeight(Json::parse(before).at("rewards").at(edit.name), edit);
     detail::WriteTaskChange(project, before, changed, queue ? edit.name : std::string{});
 }
 

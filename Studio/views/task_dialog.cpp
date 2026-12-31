@@ -34,16 +34,25 @@ void Problem(char const* text)
 }
 
 // Let ImGui grow the string, including for a long label already in the file.
-void TextField(char const* id, std::string& value, ImGuiInputTextFlags flags = 0)
+void TextField(char const* id, std::string& value, ImGuiInputTextFlags flags = 0, bool* edited = nullptr)
 {
-    auto const resize = [](ImGuiInputTextCallbackData* data) {
-        auto& text = *static_cast<std::string*>(data->UserData);
-        text.resize(static_cast<std::size_t>(data->BufTextLen));
-        data->Buf = text.data();
+    struct Input { std::string& text; bool* edited; };
+    Input input{value, edited};
+    auto const callback = [](ImGuiInputTextCallbackData* data) {
+        auto& field = *static_cast<Input*>(data->UserData);
+        if (data->EventFlag == ImGuiInputTextFlags_CallbackResize)
+        {
+            field.text.resize(static_cast<std::size_t>(data->BufTextLen));
+            data->Buf = field.text.data();
+        }
+        else if (data->EventFlag == ImGuiInputTextFlags_CallbackEdit && field.edited) *field.edited = true;
         return 0;
     };
-    ImGui::InputText(id, value.data(), value.capacity() + 1,
-        flags | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_AutoSelectAll, resize, &value);
+    // Retyping the selected "1" can leave the text identical. Track the edit, not just its result.
+    if (edited) flags |= ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_EnterReturnsTrue;
+    if (ImGui::InputText(id, value.data(), value.capacity() + 1,
+            flags | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_AutoSelectAll, callback, &input) && edited)
+        *edited = true;
 }
 
 bool ValidName(std::string const& name)
@@ -65,12 +74,12 @@ std::string Decimal(double value)
 
 // Keep incomplete and invalid input on screen. Never commit the last readable prefix.
 template<class Number>
-bool NumberInput(char const* label, std::string& text, Number& value, std::size_t minimum = 0)
+bool NumberInput(char const* label, std::string& text, Number& value, std::size_t minimum = 0, bool* edited = nullptr)
 {
     ImGui::PushID(label);
     ImGui::TextUnformatted(label);
     ImGui::SetNextItemWidth(-1.F);
-    TextField("##number", text, minimum ? ImGuiInputTextFlags_CharsDecimal : ImGuiInputTextFlags_CharsScientific);
+    TextField("##number", text, minimum ? ImGuiInputTextFlags_CharsDecimal : ImGuiInputTextFlags_CharsScientific, edited);
     ImGui::PopID();
     Number parsed{};
     auto const end = text.data() + text.size();
@@ -174,12 +183,7 @@ bool TaskDialog::DrawNames(schema::TaskSchema const& task)
         ImGui::PopID();
         if (erase)
         {
-            if (entry_.presenceField)
-            {
-                if (*entry_.presenceField == i) entry_.presenceField.reset();
-                else if (*entry_.presenceField > i) --*entry_.presenceField;
-            }
-            entry_.names.erase(entry_.names.begin() + static_cast<std::ptrdiff_t>(i));
+            entry_.RemoveName(i);
             removing_.reset();
             break;
         }
@@ -255,7 +259,7 @@ bool TaskDialog::DrawFields(schema::TaskSchema const& task)
             Problem("Enter a display name.");
             valid = false;
         }
-        valid = NumberInput("Weight", weight_, entry_.weight) && valid;
+        valid = NumberInput("Weight", weight_, entry_.weight, 0, &entry_.weightEdited) && valid;
         return valid;
     }
     if (entry_.section == TaskSection::Action)
@@ -324,6 +328,8 @@ void TaskDialog::DrawConfirmation(schema::Project const& project) const
     ImGui::TextWrapped("Only the task definition changes. Update the game to match it.");
     if (editor::TaskUsesCppLayout(project))
         ImGui::TextWrapped("Rebuild the environment library before running the project.");
+    if (entry_.section == TaskSection::Observation)
+        ImGui::TextWrapped("Check the matching input in Network.");
     if (entry_.section == TaskSection::Action && !entry_.remove)
     {
         ImGui::TextUnformatted("Check the matching output in Network.");

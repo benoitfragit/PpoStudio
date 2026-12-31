@@ -25,6 +25,9 @@ struct TaskEdit final
     bool remove = false;
     /** Named fields or action components. An unnamed observation has a count instead. */
     std::vector<std::string> names;
+    /** Original names of surviving rows, in order. New rows are appended after them. */
+    std::vector<std::string> originalNames;
+    void RemoveName(std::size_t row);
     bool isSet = false;
     /** Explicit selection for a named set. Otherwise keep its mask, or use the last field for a new set. */
     std::optional<std::size_t> presenceField;
@@ -35,6 +38,7 @@ struct TaskEdit final
     double upper = 1.0;
     std::string label;
     double weight = 1.0;
+    bool weightEdited = false; // Entering 1 explicitly overrides a weight supplied by the game.
 };
 
 /** @brief Empty name for a new entry with unused names, otherwise copy the values the schema read. */

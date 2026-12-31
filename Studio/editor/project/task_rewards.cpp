@@ -130,8 +130,10 @@ std::string WithRewardWeight(std::string const& taskText, std::string const& sou
     {
         throw std::runtime_error(source + ": the weight of '" + channel + "' must be a finite number");
     }
-    if (document.at("rewards").at(channel).value("weight", 1.0) == weight) return taskText;
-    document.at("rewards").at(channel)["weight"] = weight;
+    auto& reward = document.at("rewards").at(channel);
+    // An absent weight leaves the environment in control, even when Studio displays 1.
+    if (reward.contains("weight") && reward.at("weight") == weight) return taskText;
+    reward["weight"] = weight;
     std::string text = document.dump(2) + "\n";
     // The parser of ppokit-run decides: a task it refuses is never returned.
     (void)schema::ParseTaskSchema(text, source);

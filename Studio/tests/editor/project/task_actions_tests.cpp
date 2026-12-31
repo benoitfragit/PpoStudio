@@ -397,12 +397,13 @@ void SetPresenceAndFieldReferences()
     source["observation"]["tracks"]["normalize"] = {{"mode", "running"}, {"exclude", {2}}};
     auto const indexed = source.dump();
     tracks = EditTaskEntry(parse(indexed), TaskSection::Observation, "tracks");
-    tracks.names.erase(tracks.names.begin());
+    tracks.RemoveName(0);
     auto const changed = parse(WithTaskEdit(indexed, tracks));
     checkPresence(changed, 0);
     auto const& skipped = changed.observation.groups.back().normalization.excluded;
     Check(skipped.at(1) && !skipped.at(2), "the speed exclusion moves with speed, not range");
-    tracks.names = {"bearing", "present", "range"};
+    tracks = EditTaskEntry(parse(indexed), TaskSection::Observation, "tracks");
+    tracks.RemoveName(2);
     Check(Throws([&] { WithTaskEdit(indexed, tracks); }, "speed"), "removing an excluded field is refused");
 
     set.erase("mask");
@@ -433,14 +434,53 @@ void PerFieldNormalization()
         "shared normalization still allows adding a field");
 }
 
+void RenameLinkedRows()
+{
+    using namespace ppokit::editor;
+    Json source = Json::parse(Linked);
+    source["observation"]["state"]["normalize"] = {{"mode", "running"}, {"exclude", {"airspeed", 1}}};
+    source["actions"]["gear"]["active"]["gear"] = {{"when", "airspeed"}, {"at_most", 0.4}};
+    auto const before = source.dump();
+    auto const task = ppokit::schema::ParseTaskSchema(before, "task.json");
+    auto state = EditTaskEntry(task, TaskSection::Observation, "state");
+    state.names = {"speed", "altitude"};
+    auto expected = source;
+    expected["observation"]["state"]["fields"] = state.names;
+    expected["observation"]["state"]["normalize"]["exclude"] = {"speed", 1};
+    expected["actions"]["controls"]["active"]["rudder"]["when"] = "speed";
+    expected["actions"]["gear"]["active"]["gear"]["when"] = "speed";
+    Check(Json::parse(WithTaskEdit(before, state)) == expected,
+        "an observation rename preserves both activation conditions and named and indexed exclusions");
+
+    auto action = EditTaskEntry(task, TaskSection::Action, "controls");
+    action.names[1] = "yaw";
+    expected = source;
+    expected["actions"]["controls"]["names"] = action.names;
+    auto& active = expected["actions"]["controls"]["active"];
+    active = {{"yaw", {{"when", "airspeed"}, {"above", 0.1}}}};
+    Check(Json::parse(WithTaskEdit(before, action)) == expected, "the activation rule follows the renamed component");
+    action.RemoveName(1);
+    action.names.push_back("yaw");
+    Check(Throws([&] { WithTaskEdit(before, action); }, "rudder"),
+        "deleting and adding a component cannot transfer an activation rule");
+
+    auto tracks = EditTaskEntry(task, TaskSection::Observation, "tracks");
+    tracks.names[0] = "speed";
+    source["observation"]["tracks"]["normalize"] = {{"mode", "running"}, {"exclude", {"bearing"}}};
+    auto const changed = Json::parse(WithTaskEdit(source.dump(), tracks));
+    Check(changed.at("observation").at("tracks").at("normalize").at("exclude") == Json::array({"speed"})
+            && changed.at("actions") == source.at("actions"), "a set rename changes only its own exclusions");
+}
+
 void RejectsInvalidTaskEdits()
 {
     using namespace ppokit::editor;
     auto const task = ppokit::schema::ParseTaskSchema(Linked, "task.json");
     auto const refuses = [&](TaskEdit const& edit) { return Throws([&] { WithTaskEdit(Linked, edit); }, ""); };
     auto state = EditTaskEntry(task, TaskSection::Observation, "state");
-    state.names[0] = "speed";
-    Check(refuses(state), "an active condition cannot lose its named observation");
+    state.RemoveName(0);
+    Check(Throws([&] { WithTaskEdit(Linked, state); }, "controls"), "an active condition cannot lose its named observation");
+    state = EditTaskEntry(task, TaskSection::Observation, "state");
     state.names = {"airspeed", "airspeed"};
     Check(refuses(state), "duplicate fields are refused");
     auto set = EditTaskEntry(task, TaskSection::Observation, "tracks");
@@ -661,6 +701,22 @@ void RewardWeightsWaitForATraining(fs::path const& folder)
     Check(changes(true).at(0).taken && given(true).at("Miss") == 0.5, "a training from zero takes the one of the file");
     editor::SaveRewardWeight(project, "Miss", 0.5);
     Check(given(false) == Json{{"Miss", 0.5}}, "typing the weight of the file again gives it to the training");
+    auto const implicit = Read(project.Task());
+    train({2.0, 0.5F, 4.0});
+    editor::SaveRewardWeight(project, "Time", 1.0);
+    Check(given(true).at("Time") == 1.0 && given(false) == Json{{"Time", 1.0}},
+        "entering 1 in the row overrides the library on a fresh training and the live weight on resume");
+
+    Write(project.Task(), implicit);
+    train({2.0, 0.5F, 4.0});
+    auto draft = editor::EditTaskEntry(task(), editor::TaskSection::Reward, "Time");
+    draft.label = "Elapsed time";
+    editor::SaveTaskEdit(project, implicit, draft);
+    Check(!given(true).contains("Time") && given(false).is_null(), "a label edit leaves the library weight implicit");
+    draft.weightEdited = true;
+    editor::SaveTaskEdit(project, Read(project.Task()), draft);
+    Check(given(true).at("Time") == 1.0 && given(false) == Json{{"Time", 1.0}},
+        "explicitly entering 1 in the dialog overrides both the library and the checkpoint");
     train({2.0, 0.5F, 1.0});
     for (std::string const& wrong : {std::string("Nope"), std::string("Hit")})
     {
@@ -693,6 +749,7 @@ int main()
         PreservesTaskDetails();
         SetPresenceAndFieldReferences();
         PerFieldNormalization();
+        RenameLinkedRows();
         RejectsInvalidTaskEdits();
         CustomGameAndTrainer(root / "custom");
 #if !defined(_WIN32)
