@@ -481,6 +481,8 @@ private:
     };
     /** @brief The input left free before a wired one (in1 free, in2 wired) when that is what the validation refuses. */
     std::optional<InputToWire> FreeInput() const;
+    /** @brief Whether the problem is a library of the network that is not there. */
+    bool LibraryMissing() const;
     /** @brief The block the problem is about; empty when it is about none. */
     std::string ProblemBlock() const;
     /** @brief The component of a "component:<name>@<version>" node, or null when no library provides it. */

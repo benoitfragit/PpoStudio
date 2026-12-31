@@ -1159,7 +1159,15 @@ void UnbuiltProject(std::filesystem::path const& folder)
     {
         return;
     }
-    Check(!window.Network()->ValidationText().empty(), "until then the Network page misses the library the network names");
+    Check(window.Network()->ValidationText() == studio::ProjectWindow::NotBuiltStatus,
+        "until then the Network page says it in the words of the launches, without the list of the places searched: "
+            + window.Network()->ValidationText());
+    window.Show(Section::Network);
+    Frame(window);
+    Frame(window, &text);
+    Check(text.find(studio::ProjectWindow::NotBuiltStatus) != std::string::npos && text.find("looked for") == std::string::npos,
+        "under the graph too: " + text);
+    window.Show(Section::Overview);
     std::filesystem::copy_file(built, places.back(), std::filesystem::copy_options::overwrite_existing);
     std::filesystem::copy_file(PPOKIT_TEST_COMPONENTS,
         folder / (std::string("never_built_components") + std::filesystem::path(PPOKIT_TEST_COMPONENTS).extension().string()));

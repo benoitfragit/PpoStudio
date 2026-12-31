@@ -63,6 +63,8 @@ constexpr char BlockPayload[] = "PPOKIT_BLOCK";
 constexpr char NodeMenu[] = "block-menu";
 /** @brief Room kept right of a field of the panel for the name of its setting, in font sizes. */
 constexpr float SettingNameInEms = 6.5F;
+/** @brief Said for a library the network names and that is not there: the build of the project makes it. */
+constexpr char NotBuilt[] = "Not built yet: see the Overview.";
 /** @brief Family of the blocks that come from component libraries. */
 constexpr char CustomCategory[] = "Custom";
 /** @brief Arrow of a wire in the list of changes ("a → b"). */
@@ -2557,6 +2559,12 @@ std::optional<GraphEditorView::InputToWire> GraphEditorView::FreeInput() const
     return PortNumber(free) < PortNumber(wire.port) ? std::optional<InputToWire>({wire.target, free}) : std::nullopt;
 }
 
+bool GraphEditorView::LibraryMissing() const
+{
+    // The words of ResolveNativeModule, followed by every place it looked in.
+    return validation_.message.find("component library not found") != std::string::npos;
+}
+
 std::string GraphEditorView::ProblemBlock() const
 {
     std::optional<InputToWire> const input = FreeInput();
@@ -2572,6 +2580,10 @@ std::string GraphEditorView::ValidationText() const
     if (validation_.teamCritic && !validation_.field.empty())
     {
         return "Team critic, " + validation_.field + ": " + validation_.detail + ".";
+    }
+    if (LibraryMissing())
+    {
+        return NotBuilt;
     }
     if (std::optional<InputToWire> const input = FreeInput())
     {
@@ -2617,7 +2629,11 @@ void GraphEditorView::DrawStatus()
     else
     {
         std::string const problem = ValidationText();
+        ImGui::BeginGroup();
         StatusLine(editor::Health::Watch, problem.c_str(), unsaved.empty() ? nullptr : unsaved.c_str());
+        ImGui::EndGroup();
+        // Which library, and where it was looked for.
+        if (LibraryMissing()) ItemTooltip(validation_.message.c_str());
         if (validation_.teamCritic || (validation_.network && !ProblemBlock().empty()))
         {
             ImGui::SameLine();
