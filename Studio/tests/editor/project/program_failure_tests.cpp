@@ -4,7 +4,7 @@
  * @file tests/program_failure_tests.cpp
  * @brief Why a program failed, in plain words: read from the last refusal ppokit-run wrote and
  *        from the exit code, never guessed. The lines are those ppokit-run really writes
- *        (tests/integration/ppokit_run_tests.cpp holds it to them).
+ *        (tests/integration/ppokit_run/command_line.cpp holds it to them).
  */
 #include "ppokit/editor/program_failure.hpp"
 

@@ -14,7 +14,7 @@ namespace {
 
 /** @brief ppokit-run starts the line of a refusal with its name. */
 constexpr std::string_view RunnerPrefix = "ppokit-run: ";
-/** @brief The refusals of ppokit-run said here in other words; tests/integration/ppokit_run_tests.cpp holds it to them. */
+/** @brief The refusals of ppokit-run said here in other words; tests/integration/ppokit_run/command_line.cpp holds it to them. */
 constexpr std::string_view NoPolicyRefusal = "no policy at ";
 constexpr std::string_view NoBestRefusal = "no BEST policy yet in ";
 constexpr std::string_view BestSuiteStart = " for suite '";

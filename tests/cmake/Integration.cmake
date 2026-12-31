@@ -68,7 +68,10 @@ target_compile_definitions(PPOKitNetworkLibraryTests PRIVATE PPOKIT_SHARED_GRAPH
     PPOKIT_SAMPLE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/tasks/sample_task.json")
 add_test(NAME PPOKitNetworkLibraryTests COMMAND PPOKitNetworkLibraryTests)
 
-add_executable(PPOKitRunTests integration/ppokit_run_tests.cpp)
+add_executable(PPOKitRunTests integration/ppokit_run_tests.cpp
+    integration/ppokit_run/command_line.cpp integration/ppokit_run/curriculum.cpp integration/ppokit_run/environments.cpp
+    integration/ppokit_run/inspection.cpp integration/ppokit_run/run_state.cpp integration/ppokit_run/searches.cpp
+    integration/ppokit_run/signals.cpp integration/ppokit_run/support.cpp)
 # PPOKit::Editor: the refusals of ppokit-run are read as the Studio reads them (editor/program_failure.hpp).
 target_link_libraries(PPOKitRunTests PRIVATE PPOKit::Live PPOKit::Editor nlohmann_json::nlohmann_json)
 add_dependencies(PPOKitRunTests ppokit-run ppokit-artifact reach_test_environment reach_serial_environment ppokit_graph_network
