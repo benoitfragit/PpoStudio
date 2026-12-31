@@ -60,8 +60,9 @@ void Check(bool condition, std::string const& description)
 /**
  * @brief Draws one frame of the dashboard.
  * @param text When given, receives the text of the frame, as ImGui logs it.
+ * @param page What the window knows of the run.
  */
-void Frame(studio::TrainingDashboardView& view, std::string* text = nullptr)
+void Frame(studio::TrainingDashboardView& view, std::string* text = nullptr, studio::ProgressPage const& page = {})
 {
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
@@ -72,7 +73,7 @@ void Frame(studio::TrainingDashboardView& view, std::string* text = nullptr)
         ImGui::LogToBuffer(6);
     }
     view.DrawHeader();
-    view.Draw();
+    view.Draw(page);
     if (text != nullptr)
     {
         *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
@@ -446,6 +447,99 @@ void NarrowPage()
     std::filesystem::remove(path);
 }
 
+/** @brief A run that refuses new weights says why beside the buttons: the edits stay, so that they can be corrected. */
+void RefusedWeightsSayWhy()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_refused.jsonl";
+    WriteRun(path, true);
+    {
+        studio::TrainingDashboardView view(path);
+        ipc::Supervisor supervisor;
+        ipc::Worker worker(supervisor.Endpoint(), true);
+        view.SetSupervisor(&supervisor);
+        Check(Pump(supervisor, view, [&] { return supervisor.Connected(); }), "the run joins the window");
+        view.Weights().SetDraft(0, 2.0);
+        std::optional<runtime::WeightRequest> const sent = view.Weights().SendLive();
+        Check(sent && supervisor.SetRewards(*sent), "the new weight is sent");
+        std::optional<runtime::WeightRequest> request;
+        Check(Pump(supervisor, view, [&] { request = worker.TakeWeights(); return request.has_value(); }), "the run receives it");
+        if (request) worker.Answer({request->id, false, "The weight is too large."});
+        Check(Pump(supervisor, view, [&] { return view.Weights().Status() == editor::LiveWeights::State::Refused; }), "and refuses it");
+        std::string const text = TabText(view, studio::TrainingDashboardView::Tab::Rewards);
+        Check(Has(text, "The weight is too large.") && Has(text, "Discard") && Has(text, "Apply at next update"),
+            "the reason is beside the two buttons: " + text);
+        view.SetSupervisor(nullptr);
+    }
+    std::filesystem::remove(path);
+}
+
+/** @brief A copy of a teacher plays no episode: its figures are its agreement and its time, without a return nor steps. */
+void CopyShowsItsAgreement()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_copy.jsonl";
+    std::filesystem::remove(path);
+    {
+        runtime::RunHeader header;
+        header.task = "copy";
+        header.channels = {{"path", "Path", 1.0}};
+        header.settings = {{"validation_every", 5.0}, {"learning_rate", 0.001}};
+        runtime::RunLogWriter writer(path, header);
+        for (std::uint64_t update = 1; update <= 30; ++update)
+        {
+            runtime::UpdateRecord record;
+            record.update = update;
+            record.elapsedSeconds = static_cast<double>(update);
+            record.rewards.channels = {runtime::ChannelSummary{}};
+            record.ppo = {{"agreement", 0.95}, {"imitation_loss", 0.1}, {"validation_loss", 0.11}};
+            writer.WriteUpdate(record);
+        }
+    }
+    {
+        studio::TrainingDashboardView view(path);
+        for (auto const tab : {studio::TrainingDashboardView::Tab::Rewards, studio::TrainingDashboardView::Tab::Learning})
+        {
+            std::string const text = TabText(view, tab);
+            Check(Has(text, "Agreement with the teacher") && Has(text, "0.95"), "the agreement is the figure of a copy: " + text);
+            Check(!Has(text, "Return") && !Has(text, " steps"), "it plays nothing, so nothing is said of a return nor of steps: " + text);
+        }
+    }
+    std::filesystem::remove(path);
+}
+
+/** @brief Between its creation and its first line, a journal is that of a training that starts, not one that cannot be read. */
+void EmptyJournalIsATrainingThatStarts()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_empty.jsonl";
+    std::filesystem::remove(path);
+    {
+        studio::TrainingDashboardView view(path);
+        studio::ProgressPage page;
+        page.corner = [] { ImGui::TextUnformatted("the choice of the window"); };
+        page.cornerWidth = 100.F;
+        std::string text;
+        auto const read = [&] {
+            view.Refresh();
+            Frame(view, nullptr, page);
+            Frame(view, &text, page);
+        };
+        read();
+        Check(Has(text, "No curves yet") && Has(text, "the choice of the window"), "before the first journal, what the window adds is already there: " + text);
+        { std::ofstream create(path, std::ios::binary); }
+        read();
+        Check(Has(text, "No curves yet") && !Has(text, "cannot be read"), "an empty journal is no error: " + text);
+        std::ofstream(path, std::ios::binary) << "not a journal\n";
+        read();
+        Check(Has(text, "The journal of the training cannot be read."), "one that does not read still is: " + text);
+        WriteRun(path, true);
+        read();
+        Check(Has(text, "Return per episode") && Has(text, "the choice of the window"), "then the run is there: " + text);
+        { std::ofstream again(path, std::ios::binary); }
+        read();
+        Check(Has(text, "Return per episode") && !Has(text, "cannot be read"), "a training that starts again empties it: the page waits: " + text);
+    }
+    std::filesystem::remove(path);
+}
+
 /** @brief The summary line, the breakdown of the return and the questions of Learning, read as text. */
 void VerdictsFirst()
 {
@@ -454,7 +548,6 @@ void VerdictsFirst()
     WriteRun(path, true);
     {
         studio::TrainingDashboardView view(path);
-        Check(view.Subtitle() == "Update 30 \xC2\xB7 trained 30 min", "the subtitle sums the run up: " + view.Subtitle());
         std::string const rewards = TabText(view, Tab::Rewards);
         Check(Has(rewards, "Going well.") && Has(rewards, "The return keeps rising and the learning is healthy."),
             "a healthy run says so in one line: " + rewards);
@@ -856,10 +949,19 @@ void Report()
     click();
     Check(until("Report written. Open it in a browser"), "without a browser the page says where the report is");
     Check(!view.TakeReportNotice(), "what became of the report is said once");
+    click();
+    for (int attempt = 0; attempt < 500 && opened.size() < 3; ++attempt)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        view.PollReport();
+    }
+    view.TrainingStarted();
+    Check(opened.size() == 3 && !view.TakeReportNotice(), "a training that starts takes away what was to be said of the report of the one before");
+    view.TrainingEnded();
     std::filesystem::remove(report);
     std::filesystem::create_directories(report / "not-a-file");
     click();
-    Check(until("The report was not written") && opened.size() == 2, "a report that cannot be written is said, and not opened");
+    Check(until("The report was not written") && opened.size() == 3, "a report that cannot be written is said, and not opened");
     std::filesystem::remove_all(folder);
 }
 
@@ -1089,6 +1191,9 @@ int Run()
     Check(view.Log()->updates.size() == 6 && view.Error().find("line 11") != std::string::npos,
         "a malformed journal keeps the last good one, got: " + view.Error());
 
+    RefusedWeightsSayWhy();
+    CopyShowsItsAgreement();
+    EmptyJournalIsATrainingThatStarts();
     VerdictsFirst();
     ThinnedCurve();
     LongRunIsDrawnWhole();

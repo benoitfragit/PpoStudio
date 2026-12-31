@@ -31,6 +31,8 @@ public:
     virtual editor::Network ShownNetwork() const noexcept = 0;
     /** @brief The network cannot be changed here, for good or during a run. */
     virtual bool ReadOnly() const noexcept = 0;
+    /** @brief Why it cannot, for the tooltip of what is dimmed; empty when it can. */
+    virtual std::string Locked() const = 0;
     /** @brief The libraries network.json names, opened. */
     virtual std::vector<editor::ComponentLibrary> const& Libraries() const noexcept = 0;
     /** @brief The component of a "component:<name>@<version>" block, or null when no library provides it. */

@@ -27,6 +27,8 @@ namespace {
 /** @brief Width of the bar of a channel's share of the return, in font sizes, and of its percentage beside it. */
 constexpr float ShareBarInEms = 10.F;
 constexpr float ShareTextInEms = 3.4F;
+/** @brief Least room of the answer of the run beside the buttons of the weights, in font sizes: cut, it is whole in its tooltip. */
+constexpr float SmallestAnswerInEms = 2.F;
 /** @brief Digits a weight is written with. */
 constexpr int WeightDigits = 6;
 
@@ -190,29 +192,36 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
 
 void TrainingDashboardView::DrawWeightActions()
 {
+    using State = editor::LiveWeights::State;
     constexpr char Discard[] = "Discard";
     constexpr char Apply[] = "Apply at next update";
+    State const state = weights_.Status();
+    bool const choosing = weights_.AnyEdited() && state != State::Pending;
+    // Refused, the edits stay to be corrected: the reason is said beside their buttons.
+    bool const answered = state != State::Idle && (!choosing || state == State::Refused);
+    if (!choosing && !answered) return;
     ImVec2 const content = ImGui::GetCursorScreenPos();
     float const spacing = ImGui::GetStyle().ItemSpacing.x;
-    bool const pending = weights_.Status() == editor::LiveWeights::State::Pending;
-    if (weights_.AnyEdited() && !pending)
+    float const buttons = choosing ? ButtonWidth(Discard) + spacing + ButtonWidth(Apply) : 0.F;
+    std::string const answer = answered ? weights_.Message() + (state == State::Pending ? " (the run must be training)" : "") : std::string();
+    // Half of the line at most: the title keeps its place.
+    float const room = std::max(ImGui::GetFontSize() * SmallestAnswerInEms, ImGui::GetContentRegionAvail().x * 0.5F - buttons);
+    float const width = std::min(ImGui::CalcTextSize(answer.c_str()).x, room);
+    CardTitleEnd(ImVec2(width + (choosing && answered ? spacing : 0.F) + buttons, ImGui::GetFrameHeight()));
+    if (answered)
     {
-        CardTitleEnd(ImVec2(ButtonWidth(Discard) + spacing + ButtonWidth(Apply), ImGui::GetFrameHeight()));
+        ImGui::AlignTextToFramePadding();
+        TrimmedText(answer.c_str(), width, HealthColor(state == State::Applied ? editor::Health::Good : editor::Health::Watch));
+        if (choosing) ImGui::SameLine();
+    }
+    if (choosing)
+    {
         if (ImGui::Button(Discard)) weights_.Discard();
         ItemTooltip("Back to the weights in force.");
         ImGui::SameLine();
         if (AccentButton(Apply)) SendWeights();
         ItemTooltip("Sends the edited weights to the run: it answers at its next update and saves them with its settings. "
                     "The change is a vertical line on the curves.");
-    }
-    else if (weights_.Status() != editor::LiveWeights::State::Idle)
-    {
-        bool const applied = weights_.Status() == editor::LiveWeights::State::Applied;
-        std::string const answer = weights_.Message() + (pending ? " (the run must be training)" : "");
-        // Half of the line at most: the title keeps its place.
-        float const width = std::min(ImGui::CalcTextSize(answer.c_str()).x, ImGui::GetContentRegionAvail().x * 0.5F);
-        CardTitleEnd(ImVec2(width, ImGui::GetTextLineHeight()));
-        TrimmedText(answer.c_str(), width, HealthColor(applied ? editor::Health::Good : editor::Health::Watch));
     }
     ImGui::SetCursorScreenPos(content);
 }

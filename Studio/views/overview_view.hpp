@@ -7,8 +7,7 @@
  * computer has the journal of the training; "Trained" when the project came with its model but
  * without that journal; "Not trained yet" otherwise. A trained agent has three figures (BEST,
  * LATEST, the last evaluation) and, with a curriculum, the stage it stands at. A project whose
- * libraries are not built says "Not built yet" there, with the lines to copy into a terminal
- * and one Copy button.
+ * libraries are not built says "Not built yet" there, with a link to its README.md.
  *
  * Then the project: one line per part (environment, task, network, evaluation), with the fact
  * that sums it up; its name opens the page of the part.

@@ -9,6 +9,7 @@
 #include "train_settings_view.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/editor/algorithm_catalog.hpp"
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/schema/task_schema.hpp"
 
@@ -564,6 +565,21 @@ int Run()
                 && panel.find("Probe the network blocks") != std::string::npos,
             "an advanced setting asked for opens the advanced settings");
         Check(!view.Dirty(), "showing a setting changes nothing in the file");
+        // The mark belongs to the setting of one algorithm: another one has its own under the same place.
+        ppokit::editor::AlgorithmEntry const& other = ppokit::editor::AlgorithmCatalog().front();
+        view.Document().UseAlgorithm(&other);
+        view.Focus(std::string(other.specs[1].name));
+        view.Document().UseAlgorithm(nullptr);
+        Check(!view.Focused(), "a mark set for another algorithm marks no setting of PPO");
+        view.Document().Undo();
+        view.Document().Undo();
+        view.SetAdvancedShown(false);
+        // The measures of the blocks are a setting too: Progress sends there a team that has none.
+        view.Focus(std::string("probe_every"));
+        Frame(view);
+        Frame(view, &panel);
+        Check(view.AdvancedShown() && panel.find("Probe the network blocks") != std::string::npos && !view.Focused(),
+            "the probes asked for open the advanced settings: " + panel);
         view.SetAdvancedShown(false);
     }
     {

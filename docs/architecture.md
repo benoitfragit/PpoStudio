@@ -75,7 +75,7 @@ Three choices explain the rest:
 | `ppokit-worker` | [Distributed/worker/main.cpp](../Distributed/worker/main.cpp) | lends a computer to the trainings of another one |
 | `ppokit-studio` | [Studio/main.cpp](../Studio/main.cpp) | the desktop application; one project is one [ProjectWindow](../Studio/app/project_window.cpp) |
 | `ppokit-viewer` | [Viewer/main.cpp](../Viewer/main.cpp) | shows a game live or plays a replay |
-| `ppokit-new` | [Tools/new/main.cpp](../Tools/new/main.cpp) | writes a new project: from a template that already trains, or around your own `task.json` |
+| `ppokit-new` | [Tools/new/main.cpp](../Tools/new/main.cpp) | writes a new project that already trains |
 | `ppokit-codegen` | [Tools/codegen/main.cpp](../Tools/codegen/main.cpp) | writes C++ constants from `task.json`, called by CMake |
 | `ppokit-artifact` | [Tools/artifact/main.cpp](../Tools/artifact/main.cpp) | says what a checkpoint holds, and whether it fits a project |
 

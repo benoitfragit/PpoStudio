@@ -375,6 +375,19 @@ std::string IssueTextOf(std::vector<ProjectWindow::SectionIssue> const& issues, 
     return text;
 }
 
+/** @brief The first problem of `section`, as the line of a part of the Overview says it: without its final point; empty for none. */
+std::string PartProblem(std::vector<ProjectWindow::SectionIssue> const& issues, ProjectWindow::Section section)
+{
+    for (ProjectWindow::SectionIssue const& issue : issues)
+    {
+        if (issue.section != section) continue;
+        std::string summary = issue.problem.summary;
+        if (!summary.empty() && summary.back() == '.') summary.pop_back();
+        return summary;
+    }
+    return {};
+}
+
 /**
  * @brief A remark of the project check as a problem. A remark reads "<what is wrong>: <what
  *        follows from it>."; the first part is the summary, the second the detail.
@@ -404,6 +417,14 @@ std::size_t EnvironmentsOf(editor::TrainSettingsDocument const& settings)
     }
     // An algorithm without that setting plays one environment, whatever the "ppo" section kept in the file says.
     return settings.Algorithm() != nullptr ? std::size_t{1} : settings.Values().Environments();
+}
+
+/** @brief Whether the training that ends saved its agent: one that had nothing left to train leaves the file as it was `before`. */
+bool Saved(std::filesystem::path const& checkpoint, std::optional<std::filesystem::file_time_type> const& before)
+{
+    std::error_code error;
+    auto const written = std::filesystem::last_write_time(checkpoint, error);
+    return !error && (!before || written != *before);
 }
 
 } // namespace
@@ -446,7 +467,8 @@ void ProjectWindow::Open()
     if (!projectError_.empty()) ReportUnreadable(Section::Task, "project.json", projectError_);
     for (schema::ProjectRemark const& remark : schema::CheckProjectParts(project_))
     {
-        openIssues_.push_back({SectionOf(remark.part), ProblemOf(remark.message)});
+        // "No suite yet" is what the page of the evaluation shows then.
+        openIssues_.push_back({SectionOf(remark.part), ProblemOf(remark.message), remark.part == schema::ProjectPart::Evaluation});
     }
     try { references_ = schema::LoadPolicyReferences(project_.root); }
     catch (std::exception const& error)
@@ -774,7 +796,7 @@ void ProjectWindow::RefreshTrainStart()
 {
     trainStartReadAt_ = std::chrono::steady_clock::now();
     trainStart_.clear();
-    waitingWeights_.clear();
+    waitingWeights_ = {};
     curriculumCompleted_ = false;
     ReadRewardWeights();
     bool const wasNotBuilt = notBuilt_;
@@ -808,16 +830,17 @@ void ProjectWindow::RefreshTrainStart()
         if (AlgorithmToContinue() == chosen) launchSettings_.start = LaunchSettings::Start::Project;
         else freshForAlgorithm_ = true;
     }
-    editor::TrainStart start = editor::TrainStartOf(*arguments);
+    editor::TrainStart start = editor::TrainStartOf(*arguments, project_.environmentRunProfile);
     try
     {
-        start = editor::TrainStartOf(launchSettings_.Arguments(schema::ProjectCommand::Train, *arguments));
+        start = editor::TrainStartOf(launchSettings_.Arguments(schema::ProjectCommand::Train, *arguments), project_.environmentRunProfile);
     }
     catch (std::exception const&)
     {
         // Launch settings that cannot launch yet (an update budget of zero) say so themselves.
     }
-    if (start == editor::TrainStart::Default && training_ && training_->Document().Improves() && AlgorithmToContinue() == "imitation")
+    bool const asked = start == editor::TrainStart::Fresh || start == editor::TrainStart::Resume;
+    if (!asked && training_ && training_->Document().Improves() && AlgorithmToContinue() == "imitation")
     {
         // The copy is where this training starts, not a training to continue: it makes an agent of its own.
         launchSettings_.start = LaunchSettings::Start::Fresh;
@@ -827,14 +850,14 @@ void ProjectWindow::RefreshTrainStart()
     curriculumRuns_ = project_.RunsCommonCurriculum()
         && std::find(arguments->begin(), arguments->end(), "--no-curriculum") == arguments->end();
     trainStartMode_ = start;
-    waitingWeights_ = PendingWeightsText();
+    waitingWeights_ = ReadWaitingWeights();
     // Every stage passed and a Train that would continue: it has nothing left to train, and no caption promises a resume.
     curriculumCompleted_ = TrainContinuesCurriculum()
         && editor::ResumeOfCurriculum(project_).kind == editor::CurriculumResume::Kind::Completed;
     continuedAlgorithm_ = start == editor::TrainStart::Fresh ? std::string() : AlgorithmToContinue();
     trainStart_ = editor::DescribeTrainStart(editor::ReadTrainCheckpoint(project_.LatestCheckpoint()), start,
         curriculumCompleted_, training_ && training_->Document().Improves());
-    if (!waitingWeights_.empty()) trainStart_ += (trainStart_.empty() ? "" : "\n") + waitingWeights_;
+    if (std::string const weights = waitingWeights_.Text(); !weights.empty()) trainStart_ += (trainStart_.empty() ? "" : "\n") + weights;
 }
 
 void ProjectWindow::Report(std::string message, bool error)
@@ -1203,11 +1226,12 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
         {
             // The training keeps the change of task.json: undoing it afterwards would make its models unusable.
             actionMapAfter_.clear();
-            goalSuite_ = GoalOf(launchArguments);
+            goalSuite_ = editor::TrainGoalOf(launchArguments);
             trainLimit_ = editor::TrainLimitOf(launchArguments);
             limitFromLaunchSettings_ = trainLimit_ != editor::TrainLimitOf(*arguments);
-            trainedFrom_ = editor::TrainStartOf(launchArguments) == editor::TrainStart::Fresh
-                ? std::nullopt : editor::ReadTrainCheckpoint(project_.LatestCheckpoint());
+            editor::TrainStart const start = editor::TrainStartOf(launchArguments, project_.environmentRunProfile);
+            startLeftToEnvironment_ = start == editor::TrainStart::Environment;
+            trainedFrom_ = start == editor::TrainStart::Fresh ? std::nullopt : editor::ReadTrainCheckpoint(project_.LatestCheckpoint());
         }
         if (command == schema::ProjectCommand::Train && program.stem() == "ppokit-run")
         {
@@ -1315,10 +1339,7 @@ bool ProjectWindow::Start(schema::ProjectCommand command, std::string const& sui
 
 void ProjectWindow::StartOverOnlyOnce()
 {
-    std::error_code error;
-    auto const written = std::filesystem::last_write_time(project_.LatestCheckpoint(), error);
-    bool const trained = !error && (!checkpointBefore_ || written != *checkpointBefore_);
-    if (trained && launchSettings_.start == LaunchSettings::Start::Fresh)
+    if (launchSettings_.start == LaunchSettings::Start::Fresh && Saved(project_.LatestCheckpoint(), checkpointBefore_))
     {
         launchSettings_.start = LaunchSettings::Start::Project;
     }
@@ -2028,17 +2049,25 @@ OverviewGuide ProjectWindow::GuideOfProject(runtime::RunLog const& log) const
 std::vector<OverviewPart> ProjectWindow::PartsOfProject() const
 {
     std::vector<OverviewPart> parts;
-    bool const built = !TrainsWithRunner() || project_.environmentLibrary.empty()
-        || !schema::FindLibrary(project_, project_.environmentLibrary, programs_).empty();
+    std::vector<SectionIssue> const issues = Issues();
+    std::vector<std::string> const missing = MissingLibraries(schema::ProjectCommand::Train);
+    bool const built = std::find(missing.begin(), missing.end(), project_.environmentLibrary) == missing.end();
+    // The rest of what is missing are the blocks of the project: until they are built, nothing can be said of the network.
+    bool const networkBuilt = missing.size() == (built ? 0U : 1U);
     std::string const library = std::filesystem::path(project_.environmentLibrary).stem().string();
-    if (!built) parts.push_back({"Environment", library + ", not built yet", true});
+    // What is wrong with a part comes before what it is made of.
+    std::string const task = PartProblem(issues, Section::Task);
+    if (!task.empty()) parts.push_back({"Environment", task, true});
+    else if (!built) parts.push_back({"Environment", library + ", not built yet", true});
     else if (task_)
     {
         parts.push_back({"Environment", "sees " + editor::CountText(task_->observation.size, "value") + ", controls "
                 + editor::CountText(task_->actionSize, "output") + ", " + editor::CountText(task_->rewards.size(), "reward"), false});
     }
     else if (!library.empty()) parts.push_back({"Environment", library, false});
-    if (network_)
+    std::string const network = PartProblem(issues, Section::Network);
+    if (!network.empty()) parts.push_back({"Network", networkBuilt || !network_ ? network : "not built yet", true});
+    else if (network_)
     {
         editor::GraphDocument const& network = network_->Document();
         parts.push_back({"Network", editor::CountText(network.At(editor::Network::Actor).nodes.size(), "actor block") + ", "
@@ -2047,7 +2076,9 @@ std::vector<OverviewPart> ProjectWindow::PartsOfProject() const
     if (project_.RunsCommonCurriculum())
     {
         std::size_t const stages = scenario_.CurriculumStageCount();
-        if (stages > 0) parts.push_back({"Curriculum", editor::CountText(stages, "stage"), false});
+        std::string const curriculum = PartProblem(issues, Section::Curriculum);
+        if (!curriculum.empty()) parts.push_back({"Curriculum", curriculum, true});
+        else if (stages > 0) parts.push_back({"Curriculum", editor::CountText(stages, "stage"), false});
     }
     if (evaluation_)
     {
@@ -2618,10 +2649,10 @@ std::string ProjectWindow::CurriculumCompletedAt() const
     return {};
 }
 
-std::string ProjectWindow::GoalOf(std::vector<std::string> const& arguments)
+editor::RunGoal ProjectWindow::GoalOfRun() const
 {
-    auto const goal = std::find(arguments.begin(), arguments.end(), "--until-passed");
-    return goal != arguments.end() && std::next(goal) != arguments.end() ? *std::next(goal) : std::string();
+    return {goalSuite_ ? *goalSuite_ : editor::TrainGoalOf(NextArguments(schema::ProjectCommand::Train)),
+        project_.RunsCommonCurriculum() && scenario_.SavedCurriculum().kind == editor::CurriculumResume::Kind::Completed};
 }
 
 std::vector<std::string> ProjectWindow::NextArguments(schema::ProjectCommand command) const
@@ -2678,7 +2709,7 @@ std::string ProjectWindow::TrainingEndText(std::string const& what, bool goalMis
     if (TrainsWithRunner())
     {
         dashboard_->Refresh();
-        if (runtime::RunLog const* const log = dashboard_->Log()) shortfall = editor::GoalShortfall(*log, goalSuite_);
+        if (runtime::RunLog const* const log = dashboard_->Log()) shortfall = editor::GoalShortfall(*log, GoalOfRun().suite);
     }
     // ppokit-run found every stage passed and trained nothing: "finished" would hide that nothing happened.
     constexpr std::string_view NothingLeft = "The curriculum is completed: nothing is left to train.";
@@ -2696,8 +2727,11 @@ std::string ProjectWindow::TrainingEndText(std::string const& what, bool goalMis
                        + ". To train further, change a stage or switch off \"Use a curriculum\".")
             + withoutGoal;
     }
-    // The length was reached before it started: its journal and its tests are those of the run before.
-    if (TrainsWithRunner() && trainedFrom_ && trainedFrom_->update && checkpoint && checkpoint->update == trainedFrom_->update)
+    // The length was reached before it started: its journal and its tests are those of the run before. An environment that
+    // decides may have started over, up to the same update; without one, only the weights of the rewards were saved.
+    bool const startedOver = startLeftToEnvironment_ && Saved(project_.LatestCheckpoint(), checkpointBefore_);
+    if (TrainsWithRunner() && trainedFrom_ && trainedFrom_->update && checkpoint && checkpoint->update == trainedFrom_->update
+        && !startedOver)
     {
         return editor::NothingTrainedText(trainLimit_, limitFromLaunchSettings_);
     }
@@ -2706,9 +2740,14 @@ std::string ProjectWindow::TrainingEndText(std::string const& what, bool goalMis
         return what + " finished." + withoutGoal;
     }
     std::vector<std::string> const next = NextArguments(schema::ProjectCommand::Train);
+    std::optional<std::uint64_t> const reached = checkpoint ? checkpoint->update : std::nullopt;
+    // Without a number of updates, a run profile gives a last update: the one this training just reached.
+    bool const numbered = std::any_of(next.begin(), next.end(),
+        [](std::string const& argument) { return argument == "--updates" || argument == "--until-curriculum"; });
+    std::optional<std::uint64_t> const limit = editor::TrainLimitOf(next);
     return editor::GoalNotReachedText(shortfall,
-               editor::TrainFurtherStep(editor::TrainStartOf(next), editor::TrainLimitOf(next),
-                   checkpoint ? checkpoint->update : std::nullopt),
+               editor::TrainFurtherStep(editor::TrainStartOf(next, project_.environmentRunProfile),
+                   limit || numbered || !project_.environmentRunProfile ? limit : reached, reached),
                BestPlayWouldShow())
         + withoutGoal;
 }
@@ -2723,7 +2762,7 @@ editor::ProgramFailure ProjectWindow::Failure(std::string const& what, int code)
     else if (failure.cause == editor::FailureCause::Killed && running_ == schema::ProjectCommand::Train && TrainsWithRunner()
         && !tuneRunning_ && !timelineRunning_)
     {
-        failure.text += " " + editor::TrainAgainStep(editor::TrainStartOf(NextArguments(schema::ProjectCommand::Train)),
+        failure.text += " " + editor::TrainAgainStep(editor::TrainStartOf(NextArguments(schema::ProjectCommand::Train), project_.environmentRunProfile),
             editor::ReadTrainCheckpoint(project_.LatestCheckpoint()));
     }
     else if (failure.cause == editor::FailureCause::NoPolicy)
@@ -3208,7 +3247,7 @@ void ProjectWindow::DrawEvaluation()
                                                         : ViewHeader("Evaluation", EvaluationPurpose);
         std::optional<editor::ExportAction> asked;
         if (task_) asked = FormatMenu(action == 0U, ViewActionCenter(0));
-        else MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
+        else EmptyState(StudioIcon::Verdict, "The suites need a valid task.json first.");
         if (action == 1U) asked = editor::ExportAction::ImportOnnx;
         if (asked) exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *asked);
     }
@@ -3471,6 +3510,9 @@ void ProjectWindow::ReadTaskSnapshot()
     if (texts.empty()) throw std::runtime_error("The task file could not be read.");
     task_ = schema::ParseTaskSchema(texts.begin()->second, project_.Task().filename().u8string());
     taskOnDisk_ = std::move(texts);
+    actionMaps_.clear();
+    for (schema::ActionGroup const& group : task_->actions)
+        actionMaps_.push_back(group.head == schema::ActionHead::Gaussian ? editor::ActionMapOf(TaskText(), group.name) : std::string());
 }
 
 void ProjectWindow::CheckTaskWrite() const
@@ -3657,7 +3699,7 @@ EnvironmentCheckModel ProjectWindow::CheckShown() const
     EnvironmentCheckModel check;
     check.offered = TrainsWithRunner();
     check.running = environmentCheck_.Running();
-    check.refusal = notBuilt_ ? NotBuiltTooltip : nullptr;
+    check.refusal = !task_ ? "The check needs a valid task.json first." : notBuilt_ ? NotBuiltTooltip : nullptr;
     check.report = environmentCheck_.Report() ? &*environmentCheck_.Report() : nullptr;
     return check;
 }
@@ -3672,8 +3714,7 @@ TaskModel ProjectWindow::TaskShown() const
     model.task = &*task_;
     model.blocked = TaskEditBlocked();
     model.locked = ConfigurationLocked();
-    for (schema::ActionGroup const& group : task_->actions)
-        model.maps.push_back(group.head == schema::ActionHead::Gaussian ? editor::ActionMapOf(TaskText(), group.name) : std::string());
+    model.maps = actionMaps_;
     model.mapUndo = CanUndoActionMap();
     model.facts = {project_.Task().u8string(), project_.environmentLibrary, project_.networkLibrary, HasPage(Section::Curriculum)};
     return model;
@@ -3685,8 +3726,10 @@ RewardModel ProjectWindow::RewardsShown()
     model.editable = TrainsWithRunner();
     model.running = Running();
     model.probe = rewardProbe_ ? &*rewardProbe_ : nullptr;
+    model.refused = !rewardProbe_ && !rewardProbeRuns_ && !rewardProbeOf_.empty();
     model.gamma = TrainingGamma();
-    model.pending = waitingWeights_;
+    // The training that runs has taken those that waited.
+    model.pending = running_ == schema::ProjectCommand::Train ? waitingWeights_.kept : waitingWeights_.Text();
     return model;
 }
 
@@ -3801,23 +3844,22 @@ void ProjectWindow::DrawTaskDialog()
     readAgainAt_.reset();
 }
 
-std::string ProjectWindow::PendingWeightsText() const
+ProjectWindow::WaitingWeights ProjectWindow::ReadWaitingWeights() const
 {
-    if (!task_) return {};
-    std::string taken;
-    std::string kept;
+    WaitingWeights waiting;
+    if (!task_) return waiting;
     for (editor::RewardWeightChange const& change :
         editor::RewardWeightChanges(project_, *task_, trainStartMode_ == editor::TrainStart::Fresh))
     {
         char weights[64];
         if (change.taken && change.trained) std::snprintf(weights, sizeof weights, " %g (now %g)", change.wanted, *change.trained);
         else std::snprintf(weights, sizeof weights, " %g", change.taken ? change.wanted : *change.trained);
-        std::string& text = change.taken ? taken : kept;
+        std::string& text = change.taken ? waiting.taken : waiting.kept;
         text += (text.empty() ? "" : ", ") + change.label + weights;
     }
-    if (!taken.empty()) taken = "At the next Train: " + taken + ".";
-    if (!kept.empty()) kept = "The training keeps " + kept + ".";
-    return taken + (taken.empty() || kept.empty() ? "" : "\n") + kept;
+    if (!waiting.taken.empty()) waiting.taken = "At the next Train: " + waiting.taken + ".";
+    if (!waiting.kept.empty()) waiting.kept = "The training keeps " + waiting.kept + ".";
+    return waiting;
 }
 
 void ProjectWindow::KeepLongestEpisode()
@@ -3883,7 +3925,7 @@ void ProjectWindow::PollRewardProbe()
         return;
     }
     rewardProbeRuns_ = false;
-    // A game that cannot be played leaves the weights alone on the page: Train says why.
+    // Nothing when the game could not be played: the page of the rewards says so.
     rewardProbe_ = editor::FindRewardProbe(rewardProbeLines_);
     rewardProbeLines_.clear();
     if (rewardProbe_)
@@ -3928,8 +3970,7 @@ void ProjectWindow::ProbeRewards()
     }
     catch (std::exception const&)
     {
-        // As above: an estimate that cannot be made is not shown.
-        rewardProbe_.reset();
+        rewardProbe_.reset(); // As above.
     }
 }
 
@@ -4029,8 +4070,7 @@ void ProjectWindow::DrawRun()
         }
         if (control_ && !running_) DrawCommandLineRun();
         RefreshCurriculum();
-        dashboard_->SetCurriculumCompleted(project_.RunsCommonCurriculum()
-            && scenario_.SavedCurriculum().kind == editor::CurriculumResume::Kind::Completed);
+        dashboard_->SetGoal(GoalOfRun());
         ProgressPage page;
         page.staged = project_.RunsCommonCurriculum();
         page.stage = StageLine();

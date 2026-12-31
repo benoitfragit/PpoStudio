@@ -15,6 +15,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -278,7 +280,9 @@ to see your game drawn, look at `visualiser.cpp` in a project made with `--templ
 | `checkpoints/` | what a training writes |
 
 A new observation, action or reward is added in `task.json` (the Environment page of the
-studio), then gets its line in `task.cpp`.
+studio), then gets its line in `task.cpp`. The agent sees a new observation only once it has
+an input in `network.json` too (the Network page), linked to `features`, in the actor and in
+the critic. A value added to an observation that is already there needs no change of the network.
 )";
 
 /** @brief Refuses the tasks whose game needs more than the C++ written here, instead of leaving a part out. */
@@ -303,6 +307,17 @@ void RequireCovered(schema::TaskSchema const& task)
         if (group.isSet || group.featureNames.empty())
         {
             throw std::invalid_argument("observation." + group.name + ": name its values, such as \"fields\": [\"x\", \"y\"]");
+        }
+    }
+    for (schema::ActionGroup const& group : task.actions)
+    {
+        if (group.head != ActionHead::Gaussian) continue;
+        // The game holds floats: a bound beyond them is infinite, and two that are too close are the same.
+        bool const held = std::max(std::abs(group.lowerBound), std::abs(group.upperBound)) <= std::numeric_limits<float>::max();
+        if (!held || static_cast<float>(group.lowerBound) == static_cast<float>(group.upperBound))
+        {
+            throw std::invalid_argument("actions." + group.name + ".bounds: give two different numbers between -3.4e+38 and 3.4e+38, "
+                                        "the limits of a float");
         }
     }
     if (task.metrics.size() != 1 || task.metrics.front().name != "success" || task.metrics.front().kind != schema::MetricKind::Flag)
@@ -469,7 +484,7 @@ std::filesystem::path WriteTaskProject(std::string const& name, std::filesystem:
     detail::RequireProjectName(name);
     schema::TaskSchema const read = schema::ParseTaskSchema(task, "task.json");
     // Refuses here the names that the first build would refuse.
-    (void)schema::GenerateTaskLayoutHeader(read, "task.json");
+    schema::RequireNewProjectNames(read);
     RequireCovered(read);
 
     auto const filled = [&name, &read](std::string text) {

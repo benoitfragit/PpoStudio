@@ -13,11 +13,13 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
+#include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/editor/recent_projects.hpp"
 #include "ppokit/editor/text_match.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <limits>
 #include <system_error>
 #include <utility>
@@ -70,8 +72,25 @@ char const* ComponentRole(component::Capabilities const& capabilities) noexcept
     return "No gradient: place it before every trainable block.";
 }
 
-/** @brief One library: its name, cut when it is too long, and what can be done with it at the right end. @return True when clicked. */
-bool LibraryRow(std::string const& name, char const* id, StudioIcon icon, char const* help)
+/** @brief Whether two files hold the same bytes; false when one cannot be read. */
+bool SameBytes(std::filesystem::path const& first, std::filesystem::path const& second)
+{
+    try
+    {
+        return artifacts::Sha256OfFile(first) == artifacts::Sha256OfFile(second);
+    }
+    catch (std::exception const&)
+    {
+        return false;
+    }
+}
+
+/**
+ * @brief One library: its name, cut when it is too long, and what can be done with it at the right end.
+ * @param locked Why that cannot be done now; empty when it can.
+ * @return True when clicked.
+ */
+bool LibraryRow(std::string const& name, char const* id, StudioIcon icon, char const* help, std::string const& locked)
 {
     float const rightEnd = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
     float const button = ImGui::GetFrameHeight();
@@ -79,7 +98,7 @@ bool LibraryRow(std::string const& name, char const* id, StudioIcon icon, char c
     TrimmedText(name.c_str(), ImGui::GetContentRegionAvail().x - button - ImGui::GetStyle().ItemSpacing.x, MutedText);
     ImGui::SameLine();
     ImGui::SetCursorPosX(rightEnd - button);
-    return IconButton(id, icon, help);
+    return IconButton(id, icon, locked.empty() ? help : locked.c_str(), locked.empty());
 }
 
 } // namespace
@@ -306,11 +325,13 @@ bool BlocksPanel::DrawBlock(BlockOffer const& offer, std::size_t index)
 
 void BlocksPanel::DrawLibraries()
 {
+    std::string const locked = edits_.Locked();
     std::string removed;
     for (editor::ComponentLibrary const& library : edits_.Libraries())
     {
         ImGui::PushID(library.reference.c_str());
-        if (LibraryRow(library.reference, "remove", StudioIcon::Remove, "Remove this library from the network. Its blocks stay, and are reported."))
+        if (LibraryRow(library.reference, "remove", StudioIcon::Remove,
+                "Remove this library from the network. Its blocks stay, and are reported.", locked))
         {
             removed = library.reference;
         }
@@ -329,17 +350,19 @@ void BlocksPanel::DrawLibraries()
     DrawProjectLibraries();
     if (NativeDialogsAvailable() && !componentFolder_.empty())
     {
-        if (IconLabelButton("Add a library...", StudioIcon::New, nullptr))
+        if (IconLabelButton("Add a library...", StudioIcon::New, nullptr, locked.empty()))
         {
             if (std::optional<std::filesystem::path> const library = PickComponentLibrary(componentFolder_))
             {
                 UseLibrary(*library);
             }
         }
-        ItemTooltip("Choose a component library: it is copied into the project's components/ folder, and its blocks "
-                    "appear above, ready to drag onto the graph.");
+        ItemTooltip(!locked.empty() ? locked.c_str()
+                                    : "Choose a component library: it is copied into the project's components/ folder, and its blocks "
+                                      "appear above, ready to drag onto the graph.");
         return;
     }
+    ImGui::BeginDisabled(!locked.empty());
     ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 3.F);
     bool const entered = ImGui::InputTextWithHint("##library", "library name or path", libraryBuffer_.data(),
         libraryBuffer_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -351,8 +374,10 @@ void BlocksPanel::DrawLibraries()
         edits_.Apply("added library " + reference, [&](editor::GraphDocument& graph) { graph.AddComponentLibrary(reference); });
         libraryBuffer_[0] = '\0';
     }
-    ItemTooltip("A component DLL, by name (trackfilter finds trackfilter.dll or libtrackfilter.so) or path, relative to "
-                "network.json. Put it in the project's components/ folder to have it offered above.");
+    ImGui::EndDisabled();
+    ItemTooltip(!locked.empty() ? locked.c_str()
+                                : "A component DLL, by name (trackfilter finds trackfilter.dll or libtrackfilter.so) or path, relative to "
+                                  "network.json. Put it in the project's components/ folder to have it offered above.");
 }
 
 void BlocksPanel::SetComponentFolder(std::filesystem::path folder)
@@ -393,7 +418,10 @@ void BlocksPanel::DrawProjectLibraries()
         }
         offered = true;
         ImGui::PushID(reference.c_str());
-        if (LibraryRow(file.filename().string(), "use", StudioIcon::New, "Use this library: its blocks appear above.")) UseLibrary(file);
+        if (LibraryRow(file.filename().string(), "use", StudioIcon::New, "Use this library: its blocks appear above.", edits_.Locked()))
+        {
+            UseLibrary(file);
+        }
         ImGui::PopID();
     }
     if (componentFiles_.empty())
@@ -422,10 +450,18 @@ void BlocksPanel::UseLibrary(std::filesystem::path const& library)
     componentError_.clear();
     std::filesystem::path const target = componentFolder_ / library.filename();
     std::error_code error;
-    if (!std::filesystem::equivalent(library, target, error))
+    bool const there = std::filesystem::exists(target, error);
+    if (!there || !SameBytes(library, target))
     {
+        // A program that has the former one open could end if it was written over.
+        if (there)
+        {
+            componentError_ = "Not added: components/ already has a library named " + library.filename().string()
+                + ". Remove it from the folder first.";
+            return;
+        }
         std::filesystem::create_directories(componentFolder_, error);
-        std::filesystem::copy_file(library, target, std::filesystem::copy_options::overwrite_existing, error);
+        std::filesystem::copy_file(library, target, error);
         if (error)
         {
             componentError_ = "Cannot copy " + library.string() + " into components/: " + error.message();

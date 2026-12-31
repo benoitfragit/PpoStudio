@@ -56,6 +56,10 @@ void RequireProjectName(std::string const& name)
         throw std::invalid_argument("'" + name + "' is not a valid project name: use lowercase letters, digits and "
                                     "'_', starting with a letter (e.g. lander, patrol_2d)");
     }
+    if (ReservedProjectName(name))
+    {
+        throw std::invalid_argument("'" + name + "' is the name of the library: choose another one");
+    }
 }
 
 std::string Replace(std::string text, std::string const& placeholder, std::string const& value)
@@ -82,7 +86,8 @@ std::filesystem::path WriteProjectFiles(std::string const& name, std::filesystem
         throw std::runtime_error(folder.string() + " already exists and is not empty: nothing written");
     }
     std::error_code error;
-    bool const hadFolder = std::filesystem::exists(folder, error);
+    // A link counts even when its folder is away: it is not ours to remove.
+    bool const hadFolder = std::filesystem::exists(std::filesystem::symlink_status(folder, error));
     std::vector<std::filesystem::path> written;
     try
     {

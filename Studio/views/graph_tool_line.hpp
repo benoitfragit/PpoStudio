@@ -13,6 +13,7 @@
 #include <imgui.h>
 
 #include <optional>
+#include <string>
 
 namespace ppokit::studio {
 
@@ -20,8 +21,8 @@ namespace ppokit::studio {
 struct GraphTools final
 {
     editor::Network network = editor::Network::Actor;
-    /** @brief False while the network cannot be changed: what changes it is dimmed. */
-    bool editable = true;
+    /** @brief Why the network cannot be changed: what changes it is dimmed and says so. Empty when it can. */
+    std::string locked;
     /** @brief A block or a wire is selected. */
     bool selection = false;
     bool canUndo = false;

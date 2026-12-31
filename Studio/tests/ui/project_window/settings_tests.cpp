@@ -62,7 +62,7 @@ void SettingsByGroup(std::filesystem::path const& folder)
     studio::ProjectWindow window(folder, {RunnerProgram()});
     window.Show(Section::Environment);
     std::string page = Page(window);
-    Check(InOrder(page, {"Find a setting", "Arena", "Half width | { 2.5 } m", "Walls | [x]", "Start Arena", "Distance | { 0.2 } { 1.5 } m",
+    Check(InOrder(page, {"Search settings", "Arena", "Half width | { 2.5 } m", "Walls | [x]", "Start Arena", "Distance | { 0.2 } { 1.5 } m",
                       "Corner | { 0 } { 1 } { 2 } { 3 }", "Episode", "Max seconds | { 20 }", "Seeds | { 16 }", "Obstacles",
                       "| Name | Radius |", "| post | { 0.1 } |", "The whole file read only"}),
         "each group has its values, their unit after them, a list its numbers, a list of records its table: " + page);
@@ -99,7 +99,7 @@ void ChangedAndSaved(std::filesystem::path const& folder)
 
     Check(view.SetScalar("/episode/maxSeconds", 30.) && view.UnsavedScenarioChanges() == 1, "one value is changed");
     std::string page = Page(window);
-    Check(InOrder(page, {"1 unsaved change", "[ Revert ]", "[ Save ]", "Find a setting", "Max seconds | { 30 }"}),
+    Check(InOrder(page, {"1 unsaved change", "[ Revert ]", "[ Save ]", "Search settings", "Max seconds | { 30 }"}),
         "the header counts the change and offers Save: " + page);
     unmoved("with the change");
     ImVec2 const back = FindByTooltip(window, "Back to 20");
@@ -163,7 +163,7 @@ void ReadOnlySettings(std::filesystem::path const& folder)
     window.Show(Section::Environment);
     std::string const page = Page(window);
     Check(InOrder(page, {"The whole file", "read only", "scenario.json", "Environment module", "Format version | 1", "Arena", "Half width meters | 2.5"})
-            && !Has(page, "{ ") && !Has(page, "Find a setting") && !Has(page, "Save"),
+            && !Has(page, "{ ") && !Has(page, "Search settings") && !Has(page, "Save"),
         "the values are shown, without a field nor a Save: " + page);
 }
 
@@ -202,7 +202,7 @@ void LockedWhileAProgramRuns(std::filesystem::path const& folder)
     Frame(page, &locked);
     Check(Has(locked, "Read only while a program runs.") && !Has(locked, "lets no value of this scenario be edited"),
         "the header says why nothing can be changed, and that is not the environment: " + locked);
-    auto const settings = [](std::string const& text) { return text.substr(std::min(text.size(), text.find("Find a setting"))); };
+    auto const settings = [](std::string const& text) { return text.substr(std::min(text.size(), text.find("Search settings"))); };
     Check(Has(free, "Half width | { 2.5 } m") && settings(locked) == settings(free), "the settings are all still there: " + locked);
     Retype(page, field, "9");
     Press(page, ImGuiKey_Tab);
@@ -211,6 +211,12 @@ void LockedWhileAProgramRuns(std::filesystem::path const& folder)
     Retype(page, field, "9");
     Press(page, ImGuiKey_Tab);
     Check(page.view.Dirty(), "once the program ended, the same keys change it");
+    // A change waiting when a training starts elsewhere: its two buttons are dimmed, and say why.
+    page.view.SetEditingAllowed(false, true);
+    Frame(page);
+    Frame(page);
+    for (std::size_t const button : {0U, 1U})
+        Check(Has(TooltipAt(page, studio::ViewActionCenter(button)), "Read only while a program runs."), "Revert and Save say why they cannot be clicked");
 }
 
 /** @brief What a Save answers stays on its page: the settings and the curriculum are two files. */
@@ -243,7 +249,7 @@ void UnreadableSettings(std::filesystem::path const& folder)
     studio::ProjectWindow window(folder, {RunnerProgram()});
     window.Show(Section::Environment);
     std::string page = Page(window);
-    Check(InOrder(page, {"The scenario cannot be read.", "[ Read the file again ]"}) && !Has(page, "Find a setting"),
+    Check(InOrder(page, {"The scenario cannot be read.", "[ Read the file again ]"}) && !Has(page, "Search settings"),
         "the page says that the file does not read: " + page);
     WriteOrderedJson(folder / "scenario.json", Yard());
     ImVec2 const again = FindItem(window, "Read the file again");

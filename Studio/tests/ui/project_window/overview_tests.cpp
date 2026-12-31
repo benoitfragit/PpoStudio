@@ -130,6 +130,8 @@ void OverviewFigures()
     // The project itself may ask for it: the launch settings are not named.
     Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note == "Train starts from scratch.",
         "a start from scratch is said, wherever it was chosen");
+    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Environment).note == "The environment decides the start",
+        "no resume is promised in the place of an environment that decides");
     Check(studio::LatestFigure(std::nullopt, editor::TrainStart::Default).value == "\xE2\x80\x94", "without checkpoint the figure is a dash");
     Check(studio::LatestFigure(checkpoint, editor::TrainStart::Default, true).note == "Curriculum completed"
             && studio::LatestFigure(checkpoint, editor::TrainStart::Fresh, true).note.find("from scratch") != std::string::npos,
@@ -208,6 +210,11 @@ void OverviewFigures()
     Check(text.find("gamma") == std::string::npos && text.find("Actor") == std::string::npos,
         "the Overview shows neither PPO parameters nor the former diagram");
     ImVec2 const progress = FindItem(host, "Open progress");
+    // The curve is under this link: like any other, it gives its numbers under the pointer.
+    ImGui::GetIO().AddMousePosEvent(progress.x, progress.y + 5.F * ImGui::GetFontSize());
+    Frame(host);
+    Frame(host, &text);
+    Check(InOrder(text, {"Update 3", "0.6"}), "the pointer reads the curve: [" + text + "]");
     Check(progress.x > 0.F && !host.openRun, "the link to the curves is there");
     Click(host, progress);
     Check(host.openRun, "a click on Open progress is reported");
@@ -394,10 +401,26 @@ void OverviewAfterTraining(std::filesystem::path const& into)
         "with its curriculum switched off the Overview has no curriculum line");
 }
 
+/** @brief A new project whose network has blocks of its own: they are not built yet, and nothing else is wrong with the network. */
+void OverviewOfANewProject(std::filesystem::path const& into)
+{
+    for (char const* const example : {"team", "memory"})
+    {
+        std::string const name = std::string("new_") + example;
+        tools::WriteNewProject(name, into, false, example);
+        studio::ProjectWindow window(into / name, {RunnerProgram()});
+        std::string text;
+        for (int frame = 0; frame < 3; ++frame) Frame(window, &text);
+        Check(InOrder(text, {"Not built yet", name + "_environment, not built yet", "Network", "not built yet"}) && text.find("cannot train") == std::string::npos,
+            std::string(example) + ": the Overview says what is to build, not that the network is wrong: [" + text + "]");
+    }
+}
+
 void Checks(std::filesystem::path const& root)
 {
     OverviewFigures();
     OverviewAfterTraining(root / "overview");
+    OverviewOfANewProject(root / "new");
 }
 
 } // namespace

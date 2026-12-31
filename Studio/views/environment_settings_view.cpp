@@ -8,6 +8,7 @@
 
 #include "open_file.hpp"
 #include "page_keys.hpp"
+#include "search_field.hpp"
 #include "studio_theme.hpp"
 
 #include "ppokit/editor/number_text.hpp"
@@ -27,7 +28,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-/** @brief Width of the "Find a setting" field, and the narrowest line beside it, in font sizes. */
+/** @brief Width of the field that searches a setting, and the narrowest line beside it, in font sizes. */
 constexpr float FindWidthInEms = 22.F;
 constexpr float NarrowestAnswerInEms = 20.F;
 
@@ -103,8 +104,9 @@ void ScenarioView::DrawEnvironmentHeader()
         : AnswersForSettings() && !statusIsError_ ? status_ : std::string();
     std::optional<std::size_t> const action = ViewHeader("Environment",
         "What the simulation does in each episode. The environment checks every value before it is saved.",
-        {{"Revert", "Drop the unsaved changes and read the file again.", savable, false, keep},
-            {"Save", "Have the environment validate the values, then write the file (Ctrl+S). They apply at the next launch.",
+        {{"Revert", editingAllowed_ ? "Drop the unsaved changes and read the file again." : ReadOnlyWhileRunning, savable, false, keep},
+            {"Save", editingAllowed_ ? "Have the environment validate the values, then write the file (Ctrl+S). They apply at the next launch."
+                                     : ReadOnlyWhileRunning,
                 savable, true, keep},
             {"Open the file", place.c_str(), true, false, Place::Menu},
             {"Read the file again", "The unsaved changes are kept.", true, false, Place::Menu},
@@ -172,8 +174,7 @@ void ScenarioView::DrawEnvironmentSearch()
     float const em = ImGui::GetFontSize();
     float const width = ImGui::GetContentRegionAvail().x;
     ImVec2 const start = ImGui::GetCursorScreenPos();
-    ImGui::SetNextItemWidth(std::min(width, em * FindWidthInEms));
-    ImGui::InputTextWithHint("##find", "Find a setting\xE2\x80\xA6", find_.data(), find_.size());
+    SearchField("##find", "Search settings\xE2\x80\xA6", find_.data(), find_.size(), std::min(width, em * FindWidthInEms));
     // Why the environment refused the last Save. Its line is there from the start: an answer moves no setting.
     bool const refused = AnswersForSettings() && statusIsError_;
     bool const beside = width >= em * (FindWidthInEms + NarrowestAnswerInEms);

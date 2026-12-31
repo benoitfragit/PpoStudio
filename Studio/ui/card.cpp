@@ -132,9 +132,9 @@ bool Fold(char const* label, char const* summary, bool openAtFirst)
     ImGui::PushID("fold");
     ImGuiID const key = ImGui::GetID(label);
     bool open = storage->GetBool(key, openAtFirst);
-    bool const before = open;
     FoldLine(label, summary, open);
-    if (open != before) storage->SetBool(key, open);
+    // Kept from the first time on: a change of what the fold holds does not close it under the pointer.
+    storage->SetBool(key, open);
     ImGui::PopID();
     return open;
 }

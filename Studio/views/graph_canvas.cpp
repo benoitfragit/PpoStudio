@@ -58,12 +58,12 @@ constexpr int SettlingFrames = 2;
 /** @brief Title bar of a block the validation points at: a dark amber, readable under light text. */
 constexpr ImU32 FaultColor = IM_COL32(122, 96, 48, 255);
 constexpr ImU32 FaultHoveredColor = IM_COL32(134, 106, 54, 255);
-/** @brief imnodes sizes scaled with the zoom, so that nodes, pins and grid grow with the text. */
 /** @brief A block is dragged by whole pixels: less is the rounding of its place at a zoom, not a move. In pixels. */
 constexpr float SmallestMove = 0.5F;
 /** @brief Share of the canvas the small map of the whole network takes. */
 constexpr float MiniMapShare = 0.15F;
 
+/** @brief imnodes sizes scaled with the zoom, so that nodes, pins and grid grow with the text. */
 constexpr std::array<ImNodesStyleVar, 9> ZoomedNodeSizes{ImNodesStyleVar_GridSpacing,
     ImNodesStyleVar_NodeCornerRounding, ImNodesStyleVar_NodeBorderThickness, ImNodesStyleVar_LinkThickness,
     ImNodesStyleVar_PinCircleRadius, ImNodesStyleVar_PinQuadSideLength, ImNodesStyleVar_PinTriangleSideLength,
@@ -490,6 +490,7 @@ void GraphCanvas::HandleNodeClicks()
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
+    ItemTooltip(edits_.Locked().c_str());
     ImGui::EndPopup();
 }
 

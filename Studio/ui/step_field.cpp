@@ -24,6 +24,8 @@ namespace {
 constexpr float SignShare = 0.8F;
 /** @brief A number that starts at zero makes its first step at this share of its range, at most. */
 constexpr double FirstStepShare = 0.01;
+/** @brief What comes under a horizon of 1, which has no end to halve. */
+constexpr double LongestHorizon = 0.999;
 /** @brief Steps of One made at once with Ctrl. */
 constexpr double FastSteps = 10.;
 
@@ -40,9 +42,11 @@ double NextDigit(double value, NumberRange const& range, bool up)
     double const first = PowerOfTen((range.maximum - range.minimum) * FirstStepShare);
     double const size = std::abs(value);
     double const sign = up ? 1. : -1.;
-    bool const towardsZero = value != 0. && (value > 0.) != up;
-    if (towardsZero && size <= first * 1.0001) return 0.;
-    if (size < first) return sign * first;
+    if (value == 0.) return sign * first;
+    bool const towardsZero = (value > 0.) != up;
+    // The way back to zero goes through the first step, or its tenth for a number typed under it. A smaller one keeps its digits.
+    double const last = size < first * 0.9999 ? first * 0.1 : first;
+    if (towardsZero && std::abs(size - last) <= last * 1e-4) return 0.;
     double const step = PowerOfTen(size);
     // Below 0.1 comes 0.09, not zero.
     bool const leavesDecade = towardsZero && size < step * 1.0001;
@@ -106,7 +110,7 @@ double SteppedNumber(double value, NumberRange const& range, bool up, bool fast)
         if (up && value == 0.) next = 1.;
         break;
     case NumberStep::Horizon:
-        next = 1. - (1. - value) * (up ? 0.5 : 2.);
+        next = !up && value >= 1. ? LongestHorizon : 1. - (1. - value) * (up ? 0.5 : 2.);
         break;
     }
     return std::clamp(range.whole ? std::floor(next) : AsShown(next), range.minimum, range.maximum);

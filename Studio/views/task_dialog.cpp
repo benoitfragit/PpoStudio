@@ -372,6 +372,7 @@ void TaskDialog::DrawConfirmation(schema::Project const& project) const
         text = entry_.section == TaskSection::Observation ? "The agent no longer sees it. "
             : entry_.section == TaskSection::Action ? "The agent no longer controls it. " : "It no longer earns points. ";
     text += entry_.section == TaskSection::Reward ? "Change the game to match." : "Change the game and the network to match.";
+    if (editor::TaskUsesCppLayout(project)) text += " Then build the environment again.";
     ImGui::TextWrapped("%s", text.c_str());
     if (entry_.section == TaskSection::Action && !entry_.remove)
         HelpMark(("In the network, this kind uses a " + std::string(schema::ActionHeadName(entry_.kind.head)) + "_head block.").c_str());

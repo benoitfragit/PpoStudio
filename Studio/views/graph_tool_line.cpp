@@ -107,31 +107,33 @@ GraphToolClick DrawGraphTools(GraphTools const& tools, GraphToolPlaces& places)
     float const wished = SegmentsWidth(NetworkChoices()) + IconLabelButtonWidth(AddBlockLabel) + IconLabelButtonWidth(TeamCriticLabel)
         + ImGui::GetFrameHeight() * 3.F + ZoomWidth() + gap * 4.F;
     bool const words = width >= wished;
+    bool const editable = tools.locked.empty();
+    auto const help = [&tools, editable](char const* usual) { return editable ? usual : tools.locked.c_str(); };
     DrawNetworks(tools.network, click);
     ImGui::SameLine(0.F, gap);
-    if (PageButton(AddBlockLabel, StudioIcon::New, "Shows the blocks to add. Drag one onto the graph, or onto a wire to insert it there.",
-            tools.blocksShown, tools.editable, words))
+    if (PageButton(AddBlockLabel, StudioIcon::New, help("Shows the blocks to add. Drag one onto the graph, or onto a wire to insert it there."),
+            tools.blocksShown, editable, words))
     {
         click.tool = GraphTool::AddBlock;
     }
     places.addBlock = ItemCenter();
     ImGui::SameLine(0.F, gap);
     if (IconButton("remove", StudioIcon::Remove,
-            tools.selection ? "Remove what is selected, with its wires (Del)." : "Remove (Del): select a block or a wire first.",
-            tools.editable && tools.selection))
+            help(tools.selection ? "Remove what is selected, with its wires (Del)." : "Remove (Del): select a block or a wire first."),
+            editable && tools.selection))
     {
         click.tool = GraphTool::Remove;
     }
     places.remove = ItemCenter();
     ImGui::SameLine(0.F, 0.F);
-    if (IconButton("undo", StudioIcon::Undo, tools.canUndo ? "Undo (Ctrl+Z)." : "Undo (Ctrl+Z): nothing to undo.",
-            tools.editable && tools.canUndo))
+    if (IconButton("undo", StudioIcon::Undo, help(tools.canUndo ? "Undo (Ctrl+Z)." : "Undo (Ctrl+Z): nothing to undo."),
+            editable && tools.canUndo))
     {
         click.tool = GraphTool::Undo;
     }
     ImGui::SameLine(0.F, 0.F);
-    if (IconButton("redo", StudioIcon::Redo, tools.canRedo ? "Redo (Ctrl+Y)." : "Redo (Ctrl+Y): nothing to redo.",
-            tools.editable && tools.canRedo))
+    if (IconButton("redo", StudioIcon::Redo, help(tools.canRedo ? "Redo (Ctrl+Y)." : "Redo (Ctrl+Y): nothing to redo."),
+            editable && tools.canRedo))
     {
         click.tool = GraphTool::Redo;
     }

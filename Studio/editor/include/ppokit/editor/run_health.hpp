@@ -129,7 +129,7 @@ std::string GoalShortfall(runtime::RunLog const& log, std::string const& suite =
 /** @brief Where a run stands on its goal, for the figures of its page: one condition of its last test. */
 struct GoalStanding final
 {
-    /** @brief The metric in plain words: "Success", "Mean length". */
+    /** @brief The metric in plain words, those of Evaluation for one that is built in: "Termination rate". */
     std::string name;
     /** @brief Its value, and what it has to be: "56 %" and "goal 95 %", or "goal at most 10 %". */
     std::string value;
@@ -143,9 +143,19 @@ struct GoalStanding final
 
 /**
  * @brief The standing of the last test: the first condition that does not hold, else the first one.
+ * @param suite The suite whose test is read, once it has one; empty for those of the last update tested.
  * @return Nothing before the first test, or when no test has a condition.
  */
-std::optional<GoalStanding> StandingOnGoal(runtime::RunLog const& log);
+std::optional<GoalStanding> StandingOnGoal(runtime::RunLog const& log, std::string const& suite = {});
+
+/** @brief What a training is for: what ends it once it is reached. */
+struct RunGoal final
+{
+    /** @brief The suite it stops at when it passes (train --until-passed); empty, or never tested, every suite counts. */
+    std::string suite;
+    /** @brief The last stage of its curriculum is passed: training longer trains nothing more. */
+    bool curriculumCompleted = false;
+};
 
 /**
  * @brief Sums up a run that no longer trains: SummariseRun, except that the goal comes first: a run that
@@ -159,11 +169,11 @@ std::optional<GoalStanding> StandingOnGoal(runtime::RunLog const& log);
  * @param cards The cards of RunHealth.
  * @param log The journal the cards were read from.
  * @param assistantHasLeads Whether LearningAssistant found something for this journal.
- * @param curriculumCompleted The run passed the last stage of its curriculum: training longer
- *        trains nothing more, so the advice is to change the curriculum.
+ * @param goal What the run was for. With its curriculum completed, the advice is to change it. In a stage of a
+ *        curriculum that has others, only the suite the run stops at is its goal.
  */
 RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunLog const& log, bool assistantHasLeads,
-    bool curriculumCompleted = false);
+    RunGoal const& goal = {});
 
 /** @brief One statistic behind a learning question: its latest value and what it means. */
 struct LearningFigure final

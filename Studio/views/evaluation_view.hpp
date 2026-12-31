@@ -138,12 +138,12 @@ public:
 private:
     /** @brief Tabs and actions; true when "Evaluate now" was clicked. */
     bool DrawHeader(bool canEvaluate, std::string const& whyNot);
-    /** @brief The suites, "+", and why the last Save failed at the end of the same line. */
+    /** @brief The suites, "+", and why the last Save or Revert was refused at the end of the same line. */
     void DrawSuites();
     void DrawNoSuite();
     /** @brief What the page shows of the suite chosen. @return True when "Evaluate now" was clicked there. */
     bool DrawSuite(runtime::RunLog const* journal, bool canEvaluate, std::string const& whyNot);
-    /** @brief Shows another suite, or the same one with nothing unfolded. */
+    /** @brief Shows a suite; what was chosen for the results of the one shown before is forgotten. */
     void Choose(std::size_t suite) noexcept;
     void AddSuite();
     void RemoveSuite();
@@ -159,7 +159,10 @@ private:
     std::string projectName_;
     std::string opponent_;
     std::string status_;
-    bool statusIsError_ = false;
+    /** @brief What the page says of the last Save or Revert when it was refused; empty when it was done. */
+    std::string refusal_;
+    /** @brief That refusal is one of Save: it is said as long as there is something to save. */
+    bool saveRefused_ = false;
     bool editingAllowed_ = true;
     bool settingsShown_ = false;
     Hotspots hotspots_;

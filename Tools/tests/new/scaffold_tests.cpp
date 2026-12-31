@@ -190,6 +190,9 @@ void Refusals(fs::path const& root)
         "an unknown template is refused with the list of the templates: " + unknown);
     Check(Has(Refusal("Lander", root / "refused", false, "team"), "not a valid project name"),
         "an invalid name is refused whatever the template");
+    for (tools::ProjectTemplate const& known : tools::ProjectTemplates())
+        Check(Has(Refusal("ppokit", root / "refused", false, known.name), "'ppokit' is the name of the library"),
+            "the name of the library is refused whatever the template: its C++ would have the class of the library");
     Check(!fs::exists(root / "refused"), "a refused project writes nothing");
 }
 
@@ -230,6 +233,16 @@ void FullDiskLeavesNothing(fs::path const& root)
     Check(!fs::exists(root / "new" / "lander") && fs::is_empty(root / "empty" / "lander"),
         "a project that cannot be written whole leaves nothing, and an empty folder that was there stays");
     Check(!FilesOf(tools::WriteNewProject("lander", root / "new", false)).empty(), "the name is free for another try");
+}
+
+/** @brief A link of the user to a folder that is away, as a disk that is not mounted: nothing can be written, the link stays. */
+void LinkToMissingFolderStays(fs::path const& root)
+{
+    fs::create_directories(root);
+    fs::create_directory_symlink(root / "away", root / "lander");
+    std::string const said = RefusalOf([&] { tools::WriteNewProject("lander", root, false); });
+    Check(Has(said, "no project was created"), "a project is not written through a link to nothing: " + said);
+    Check(fs::is_symlink(root / "lander"), "the link is still there");
 }
 #endif
 
@@ -475,6 +488,12 @@ void CheckWatchableFiles(fs::path const& folder, std::string const& what)
     }
 }
 
+/** @brief Nothing refuses an observation the network has no input for, and it learns nothing from it: the README says so. */
+void CheckTellsWhatAnObservationNeeds(std::string const& readme, std::string const& what)
+{
+    Check(Has(readme, "an input in `network.json`"), what + ": the README tells the whole path of a new observation");
+}
+
 void TemplateWritesAProject(fs::path const& root, tools::ProjectTemplate const& known)
 {
     std::string const name = "probe_" + known.name;
@@ -519,6 +538,7 @@ void TemplateWritesAProject(fs::path const& root, tools::ProjectTemplate const& 
     Check(Has(FilesOf(folder).at("README.md"), known.name == tools::DefaultProjectTemplate ? "ppokit-new " + name
                                                                                            : "--template " + known.name),
         what + ": the README says how the project was created");
+    CheckTellsWhatAnObservationNeeds(FilesOf(folder).at("README.md"), what);
 }
 
 void TeamAndMemoryDeclareWhatTheyTeach(fs::path const& root)
@@ -609,6 +629,7 @@ void TaskProjectHoldsTheTask(fs::path const& root)
                 what + ": the README lists a file that is there: " + line);
     Check(Has(files.at("README.md"), "until you fill in `task.cpp`") && Has(files.at("README.md"), "\nppokit-run train --project .\n"),
         what + ": the README says which file to fill in and how to train");
+    CheckTellsWhatAnObservationNeeds(files.at("README.md"), what);
 }
 
 /** @brief The smallest tasks and a large one: always a network that fits and a line for each value. */
@@ -664,7 +685,17 @@ void TaskProjectRefusals(fs::path const& root)
              Case{"\"metrics\"", "\"scenario\": { \"wind\": { \"type\": \"bool\" } }, \"metrics\"", "cannot have scenario parameters"},
              Case{"{ \"fields\": [\"trunk_x\"] }", "{ \"size\": 3 }", "observation.trunk: name its values"},
              Case{"\"success\"", "\"landed\"", "metrics: declare whether an episode was won"},
-             Case{"\"flag\"", "\"number\"", "metrics: declare whether an episode was won"}})
+             Case{"\"flag\"", "\"number\"", "metrics: declare whether an episode was won"},
+             // The game holds floats.
+             Case{"[-1, 0.5]", "[-1e39, 0.5]", "actions.move.bounds: give two different numbers between -3.4e+38 and 3.4e+38"},
+             Case{"[-1, 0.5]", "[0, 1e300]", "actions.move.bounds: give two different numbers between -3.4e+38 and 3.4e+38"},
+             Case{"[-1, 0.5]", "[0, 1e-300]", "actions.move.bounds: give two different numbers between -3.4e+38 and 3.4e+38"},
+             // Macros of the headers the project includes: its C++ would not compile.
+             Case{"\"angle\"", "\"NAN\"", "observation.ship.NAN: 'NAN' is not a valid C++ name, rename it"},
+             Case{"\"trunk\": { \"fields\"", "\"EOF\": { \"fields\"", "observation.EOF: 'EOF' is not a valid C++ name"},
+             Case{"\"thrust\"", "\"INFINITY\"", "actions.INFINITY: 'INFINITY' is not a valid C++ name"},
+             Case{"\"move\"", "\"OVERFLOW\"", "actions.OVERFLOW: 'OVERFLOW' is not a valid C++ name"},
+             Case{"\"fuel_used\"", "\"BUFSIZ\"", "rewards.BUFSIZ: 'BUFSIZ' is not a valid C++ name"}})
     {
         std::string task = OwnTask;
         std::size_t const at = task.find(example.former);
@@ -675,6 +706,8 @@ void TaskProjectRefusals(fs::path const& root)
     }
     Check(Has(RefusalOf([&] { tools::WriteTaskProject("Lander", root, OwnTask); }), "not a valid project name"),
         "an invalid name is refused, as for a template");
+    Check(Has(RefusalOf([&] { tools::WriteTaskProject("ppokit", root, OwnTask); }), "'ppokit' is the name of the library"),
+        "so is the name of the library");
     Check(!fs::exists(root), "a refused project writes nothing");
     fs::create_directories(root / "lander");
     std::ofstream(root / "lander" / "notes.txt") << "mine\n";
@@ -697,6 +730,7 @@ int main()
         Refusals(root);
 #if !defined(_WIN32)
         FullDiskLeavesNothing(root / "full_disk");
+        LinkToMissingFolderStays(root / "links");
 #endif
         LinesToBuild(root / "build_lines");
         NamesAsTyped(root / "names");

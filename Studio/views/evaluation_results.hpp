@@ -61,8 +61,6 @@ public:
     /** @brief Whether an episode can be watched, and whether that may start now. */
     void SetWatchAvailable(bool available) noexcept { watchAvailable_ = available; }
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
-    /** @brief Lists every episode, or the first ones only, as the link under them does. */
-    void SetAllEpisodesShown(bool shown) noexcept { allEpisodesShown_ = shown; }
     /** @brief Opens the list of the evaluations of the training; with `all`, the oldest ones too. */
     void SetCampaignsShown(bool shown, bool all) noexcept { campaignsShown_ = shown; allCampaignsShown_ = all; }
     /** @brief Opens the metrics behind the figures. */

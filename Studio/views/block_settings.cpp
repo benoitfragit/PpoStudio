@@ -447,8 +447,7 @@ void BlockSettings::DrawExtraParameters(editor::EditorNode const& node, schema::
 void BlockSettings::DrawEpsilon(editor::EditorNode const& node)
 {
     float const shown = NumberParameter(node, "epsilon", graph::DefaultLayerNormEpsilon);
-    // Rarely changed: seen at once only when it was.
-    if (!Fold("Advanced settings", "1", shown != graph::DefaultLayerNormEpsilon)) return;
+    if (!AdvancedFold(node, shown != graph::DefaultLayerNormEpsilon)) return;
     nlohmann::ordered_json const* const held = HeldNumber(node, "epsilon");
     float epsilon = held != nullptr ? held->get<float>() : shown;
     PanelName("Epsilon", "Added to the variance: a constant input does not divide by zero. There is rarely a reason to change it.");
@@ -549,6 +548,16 @@ void BlockSettings::EndNumberField()
     ImGui::PopID();
 }
 
+bool BlockSettings::AdvancedFold(editor::EditorNode const& node, bool changed)
+{
+    ImGui::PushID(NetworkIndex(edits_.ShownNetwork()));
+    ImGui::PushID(node.name.c_str());
+    bool const open = Fold("Advanced settings", "1", changed);
+    ImGui::PopID();
+    ImGui::PopID();
+    return open;
+}
+
 void BlockSettings::CommitPendingNumber()
 {
     if (!pendingNumber_)
@@ -603,8 +612,7 @@ void BlockSettings::DrawMaskParameters(editor::EditorNode const& node, schema::B
         || (type == schema::BlockType::MaskedPool && node.parameters.value("mode", "mean") == "max");
     if (!encoder && !supportsFill) return;
     bool const custom = node.parameters.contains("mask_fill");
-    // Rarely changed: seen at once only when it was.
-    if (!Fold("Advanced settings", "1", custom || FlagParameter(node, "encode_absent"))) return;
+    if (!AdvancedFold(node, custom || FlagParameter(node, "encode_absent"))) return;
     if (encoder)
     {
         DrawSwitch(node, "Absent", "encode_absent", "On: the absent entities go through the encoder too, before they are masked.");

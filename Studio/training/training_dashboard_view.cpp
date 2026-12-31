@@ -37,6 +37,14 @@ constexpr double StoppedAfterSeconds = 120.0;
 /** @brief How often PollElsewhere looks. */
 constexpr auto ElsewherePeriod = std::chrono::seconds(1);
 
+/** @brief Whether the journal has something to read: a training creates it, then writes its first line. */
+bool Begun(std::filesystem::path const& journal)
+{
+    std::error_code error;
+    std::uintmax_t const size = std::filesystem::file_size(journal, error);
+    return !error && size != 0;
+}
+
 } // namespace
 
 TrainingDashboardView::TrainingDashboardView(std::filesystem::path journal, std::filesystem::path checkpoints,
@@ -55,10 +63,11 @@ void TrainingDashboardView::SetRewardView(editor::RewardView view)
 
 bool TrainingDashboardView::Refresh()
 {
-    std::error_code error;
-    if (!std::filesystem::exists(path_, error))
+    if (!Begun(path_))
     {
-        error_ = "Waiting for " + path_.filename().string() + " (no journal yet)";
+        std::error_code error;
+        // Emptied by a training that starts again: what is shown stays until its first line.
+        if (!log_ || !std::filesystem::exists(path_, error)) error_ = "Waiting for " + path_.filename().string() + " (no journal yet)";
         return false;
     }
     try
@@ -112,10 +121,10 @@ void TrainingDashboardView::PollSupervisor()
     }
 }
 
-void TrainingDashboardView::SetCurriculumCompleted(bool completed)
+void TrainingDashboardView::SetGoal(editor::RunGoal goal)
 {
-    if (completed == curriculumCompleted_) return;
-    curriculumCompleted_ = completed;
+    if (goal.suite == goal_.suite && goal.curriculumCompleted == goal_.curriculumCompleted) return;
+    goal_ = std::move(goal);
     RebuildSeries();
 }
 
@@ -134,7 +143,7 @@ void TrainingDashboardView::RebuildSeries()
     summary_ = editor::SummariseRun(health_);
     questions_ = editor::LearningQuestions(*log_);
     findings_ = editor::LearningAssistant(*log_, health_, questions_);
-    endedSummary_ = editor::SummariseEndedRun(health_, *log_, !findings_.empty(), curriculumCompleted_);
+    endedSummary_ = editor::SummariseEndedRun(health_, *log_, !findings_.empty(), goal_);
     breakdown_ = editor::ReturnBreakdown(*log_);
     lastTime_.reset();
     for (auto update = log_->updates.rbegin(); update != log_->updates.rend() && !lastTime_; ++update)
@@ -143,7 +152,7 @@ void TrainingDashboardView::RebuildSeries()
     }
     runTime_ = editor::RunTimeShares(*log_);
     stepsPerSecond_ = editor::StepsPerSecondSeries(*log_);
-    goal_ = editor::StandingOnGoal(*log_);
+    standing_ = editor::StandingOnGoal(*log_, goal_.suite);
     steps_ = 0;
     for (runtime::UpdateRecord const& update : log_->updates) steps_ += update.rewards.steps;
     std::vector<std::string> const networks = editor::ProbeNetworks(*log_);
@@ -154,17 +163,6 @@ void TrainingDashboardView::RebuildSeries()
     {
         weightChanges_.push_back(static_cast<double>(change.fromUpdate));
     }
-}
-
-std::string TrainingDashboardView::Subtitle() const
-{
-    if (!log_)
-    {
-        return {};
-    }
-    std::size_t const updates = log_->updates.size();
-    double const elapsed = updates == 0 ? 0.0 : log_->updates.back().elapsedSeconds;
-    return "Update " + std::to_string(updates) + " \xC2\xB7 trained " + editor::FormatDuration(elapsed);
 }
 
 void TrainingDashboardView::FollowJournal()
@@ -216,7 +214,7 @@ void TrainingDashboardView::Draw(ProgressPage const& page)
     FollowJournal();
     if (!log_)
     {
-        DrawNothingYet();
+        DrawNothingYet(page);
         return;
     }
     team_ = page.team;
@@ -246,11 +244,11 @@ void TrainingDashboardView::Draw(ProgressPage const& page)
     }
 }
 
-void TrainingDashboardView::DrawNothingYet()
+void TrainingDashboardView::DrawNothingYet(ProgressPage const& page)
 {
     BeginCard("nothing");
-    std::error_code error;
-    if (std::filesystem::exists(path_, error) && !error_.empty())
+    DrawCorner(page);
+    if (Begun(path_) && !error_.empty())
     {
         StatusLine(editor::Health::Watch, "The journal of the training cannot be read.", error_.c_str());
     }
@@ -314,12 +312,12 @@ void TrainingDashboardView::StartReport()
         bool const ended = !Trains() && !Starting();
         std::filesystem::path const file = path_.parent_path() / editor::RunReportFile;
         report_ = std::async(std::launch::async,
-            [log = *log_, project = project_, file, ended, completed = curriculumCompleted_]() -> std::string {
+            [log = *log_, project = project_, file, ended, goal = goal_]() -> std::string {
             try
             {
                 editor::RunReportOptions options;
                 options.ended = ended;
-                options.curriculumCompleted = completed;
+                options.goal = goal;
                 if (project)
                 {
                     options.projectName = project->name;

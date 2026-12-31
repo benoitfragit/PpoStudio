@@ -14,6 +14,7 @@
  */
 #pragma once
 
+#include "ppokit/editor/run_health.hpp"
 #include "ppokit/runtime/run_log.hpp"
 
 #include <cstddef>
@@ -44,8 +45,8 @@ struct RunReportOptions final
      *        not passed yet is not a verdict.
      */
     bool ended = false;
-    /** @brief The run passed the last stage of its curriculum: a goal it missed does not advise to train longer. */
-    bool curriculumCompleted = false;
+    /** @brief What the run was for, to say whether it got there. */
+    RunGoal goal;
 };
 
 /** @brief The PPOStudio version this library was built as ("0.2.1"). */

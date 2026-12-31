@@ -49,6 +49,8 @@ constexpr float LengthKindWidthInEms = 6.5F;
 /** @brief Frames before the panel knows the height of what was just opened. */
 constexpr int FramesToSettle = 3;
 constexpr char NothingToContinue[] = "Nothing to continue: this project is not trained yet.";
+/** @brief The start and the length of a project whose environment gives them (schema::Project::environmentRunProfile). */
+constexpr char EnvironmentDecides[] = "As the environment decides";
 /** @brief The button that opens the panel, named in the messages that send there. */
 constexpr char OpenerLabel[] = "Launch settings";
 constexpr char PanelId[] = "launch-settings";
@@ -174,12 +176,33 @@ bool DrawEvery(char const* box, bool& on, int& every)
     return changed;
 }
 
+/** @brief Whether the last training is there to continue. */
+bool Trained(schema::Project const& project)
+{
+    std::error_code error;
+    return std::filesystem::is_regular_file(project.LatestCheckpoint(), error);
+}
+
+/** @brief How the train command of a project starts when nothing else is asked; Project when only its environment knows. */
+LaunchSettings::Start StartOf(schema::Project const& project)
+{
+    editor::TrainStart const asked = project.program.train
+        ? editor::TrainStartOf(project.program.train->arguments, project.environmentRunProfile) : editor::TrainStart::Default;
+    if (asked == editor::TrainStart::Environment) return LaunchSettings::Start::Project;
+    // Without an option, the last training is continued when there is one.
+    bool const continues = asked == editor::TrainStart::Resume || (asked == editor::TrainStart::Default && Trained(project));
+    return continues ? LaunchSettings::Start::Resume : LaunchSettings::Start::Fresh;
+}
+
 /** @brief How long the train command of a project trains when nothing else is asked. */
 struct OwnLength final
 {
-    /** @brief Additional, Absolute, or Project for a training that lasts until its curriculum is completed. */
+    /** @brief Additional, Absolute, or Project for a training that ends without a number of updates. */
     LaunchSettings::Budget kind = LaunchSettings::Budget::Additional;
     std::uint64_t updates = UsualUpdates;
+    /** @brief The choice of a kind Project, and the words of the way back to it. */
+    char const* text = nullptr;
+    char const* back = nullptr;
 };
 
 OwnLength LengthOf(schema::Project const& project)
@@ -200,25 +223,27 @@ OwnLength LengthOf(schema::Project const& project)
         numbered = true;
         length = {total ? LaunchSettings::Budget::Absolute : LaunchSettings::Budget::Additional, updates};
     }
-    if (curriculum && !numbered) length.kind = LaunchSettings::Budget::Project;
+    if (numbered) return length;
+    if (curriculum) return {LaunchSettings::Budget::Project, UsualUpdates, "Until the curriculum ends", "the end of the curriculum"};
+    if (project.environmentRunProfile) return {LaunchSettings::Budget::Project, UsualUpdates, EnvironmentDecides, "the length of the environment"};
     return length;
 }
 
+/** @brief How a number of updates counts. */
 char const* LengthText(LaunchSettings::Budget kind)
 {
-    if (kind == LaunchSettings::Budget::Additional) return "more";
-    return kind == LaunchSettings::Budget::Absolute ? "in total" : "Until the curriculum ends";
+    return kind == LaunchSettings::Budget::Additional ? "more" : "in total";
 }
 
 /** @brief What the length counts, in the next item width. @return The other choice just made. */
-std::optional<LaunchSettings::Budget> PickLength(LaunchSettings::Budget shown, bool curriculum)
+std::optional<LaunchSettings::Budget> PickLength(LaunchSettings::Budget shown, OwnLength const& own)
 {
     std::optional<LaunchSettings::Budget> picked;
-    if (!ImGui::BeginCombo("##length", LengthText(shown))) return picked;
+    if (!ImGui::BeginCombo("##length", shown == LaunchSettings::Budget::Project ? own.text : LengthText(shown))) return picked;
     for (LaunchSettings::Budget const kind : {LaunchSettings::Budget::Project, LaunchSettings::Budget::Additional, LaunchSettings::Budget::Absolute})
     {
-        if (kind == LaunchSettings::Budget::Project && !curriculum) continue;
-        if (ImGui::Selectable(kind == LaunchSettings::Budget::Project ? LengthText(kind) : (std::string("Updates ") + LengthText(kind)).c_str(), kind == shown)
+        if (kind == LaunchSettings::Budget::Project && own.text == nullptr) continue;
+        if (ImGui::Selectable(kind == LaunchSettings::Budget::Project ? own.text : (std::string("Updates ") + LengthText(kind)).c_str(), kind == shown)
             && kind != shown) picked = kind;
     }
     ImGui::EndCombo();
@@ -227,6 +252,7 @@ std::optional<LaunchSettings::Budget> PickLength(LaunchSettings::Budget shown, b
 
 char const* StartText(LaunchSettings::Start start)
 {
+    if (start == LaunchSettings::Start::Project) return EnvironmentDecides;
     return start == LaunchSettings::Start::Resume ? "Continue the last training" : "Start from scratch";
 }
 } // namespace
@@ -411,18 +437,16 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
 
 void LaunchSettings::DrawStart(schema::Project const& project)
 {
-    std::error_code error;
-    bool const trained = std::filesystem::is_regular_file(project.LatestCheckpoint(), error);
-    editor::TrainStart const asked = project.program.train ? editor::TrainStartOf(project.program.train->arguments) : editor::TrainStart::Default;
-    // Without an option, the last training is continued when there is one.
-    Start const own = asked == editor::TrainStart::Resume || (asked == editor::TrainStart::Default && trained) ? Start::Resume : Start::Fresh;
+    bool const trained = Trained(project);
+    Start const own = StartOf(project);
     Start const shown = start == Start::Project ? own : start;
     SettingLabel("Start", "Continue goes on with the last agent. Start from scratch makes a new one and archives the former run.");
     if (ImGui::BeginCombo("##start", StartText(shown)))
     {
-        for (Start const choice : {Start::Resume, Start::Fresh})
+        for (Start const choice : {Start::Project, Start::Resume, Start::Fresh})
         {
-            bool const offered = choice == Start::Fresh || trained;
+            if (choice == Start::Project && own != Start::Project) continue;
+            bool const offered = choice != Start::Resume || trained;
             if (ImGui::Selectable(StartText(choice), choice == shown, offered ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled))
                 start = choice == own ? Start::Project : choice;
             if (!offered) ItemTooltip(NothingToContinue);
@@ -453,10 +477,11 @@ void LaunchSettings::DrawLength(schema::Project const& project)
         SettingState(SettingMark::None);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * LengthKindWidthInEms);
     }
-    if (std::optional<Budget> const picked = PickLength(kind, own.kind == Budget::Project))
+    if (std::optional<Budget> const picked = PickLength(kind, own))
     {
-        // "100 more" after 500 updates is "600 in total".
-        auto const checkpoint = editor::ReadTrainCheckpoint(project.LatestCheckpoint());
+        // "100 more" after 500 updates is "600 in total", and "100 in total" from scratch.
+        bool const fromScratch = (start == Start::Project ? StartOf(project) : start) == Start::Fresh;
+        auto const checkpoint = fromScratch ? std::nullopt : editor::ReadTrainCheckpoint(project.LatestCheckpoint());
         std::uint64_t const done = checkpoint ? checkpoint->update.value_or(0) : 0;
         if (*picked == Budget::Absolute) set(*picked, number + (kind == Budget::Additional ? done : 0));
         else set(*picked, kind == Budget::Absolute && number > done ? number - done : number);
@@ -464,8 +489,7 @@ void LaunchSettings::DrawLength(schema::Project const& project)
     if (kind == Budget::Project) SettingState(SettingMark::None);
     if (!changed) return;
     ContinueLine(ImGui::GetFrameHeight());
-    std::string const text = own.kind == Budget::Project ? std::string("the end of the curriculum")
-                                                         : editor::CountText(own.updates, "update") + ' ' + LengthText(own.kind);
+    std::string const text = own.back != nullptr ? std::string(own.back) : editor::CountText(own.updates, "update") + ' ' + LengthText(own.kind);
     if (IconButton("own-length", StudioIcon::Undo, ("Back to " + text).c_str())) budget = Budget::Project;
 }
 

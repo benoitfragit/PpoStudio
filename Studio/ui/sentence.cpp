@@ -97,7 +97,10 @@ bool NumberField(char const* id, double& value, char const* format)
     {
         std::optional<double> const number = WholeNumber(text);
         typed.readable = number.has_value();
-        if (number) value = *number;
+        // Escape gives the text of the start back: with it come the digits the field does not show.
+        char first[sizeof text];
+        std::snprintf(first, sizeof first, format, typed.before);
+        if (number) value = std::strcmp(text, first) == 0 ? typed.before : *number;
     }
     if (ImGui::IsItemDeactivated())
     {

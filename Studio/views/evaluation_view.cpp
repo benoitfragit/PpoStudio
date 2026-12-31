@@ -80,19 +80,22 @@ EvaluationView::EvaluationView(std::filesystem::path folder, std::filesystem::pa
 
 bool EvaluationView::Save()
 {
+    saveRefused_ = true;
     if (!editingAllowed_)
     {
         status_ = "Stop the active run before saving evaluation suites.";
-        statusIsError_ = true;
+        refusal_ = "Not saved. " + status_;
         return false;
     }
     std::string error;
     bool const saved = document_.Save(error);
-    statusIsError_ = !saved;
+    saveRefused_ = !saved;
     status_ = saved ? "Suites saved." : error;
+    refusal_ = saved ? std::string() : "Not saved. " + error;
     if (std::optional<std::size_t> const refused = saved ? std::nullopt : Refused())
     {
         // Its settings say what is wrong, where it is corrected.
+        refusal_.clear();
         Choose(*refused);
         settingsShown_ = true;
     }
@@ -101,10 +104,10 @@ bool EvaluationView::Save()
 
 void EvaluationView::Revert()
 {
+    saveRefused_ = false;
     if (!editingAllowed_)
     {
-        status_ = "Stop the active run before reverting evaluation suites.";
-        statusIsError_ = true;
+        refusal_ = status_ = "Stop the active run before reverting evaluation suites.";
         return;
     }
     try
@@ -113,14 +116,13 @@ void EvaluationView::Revert()
     }
     catch (std::exception const& error)
     {
-        status_ = "Cannot reload: " + editor::PlainReason(error.what());
-        statusIsError_ = true;
+        refusal_ = status_ = "Cannot reload: " + editor::PlainReason(error.what());
         return;
     }
     results_.Refresh();
     selected_ = std::min(selected_, document_.Suites().empty() ? 0 : document_.Suites().size() - 1);
     status_ = "Reloaded from the files.";
-    statusIsError_ = false;
+    refusal_.clear();
 }
 
 void EvaluationView::RefreshResults() noexcept
@@ -190,6 +192,13 @@ bool EvaluationView::Draw(runtime::RunLog const* journal, bool canEvaluate, std:
     hotspots_ = {};
     bool evaluate = false;
     bool const save = editingAllowed_ && SavePressed();
+    if (saveRefused_ && !document_.Dirty())
+    {
+        // Nothing is left of the change that was refused: nor is the reason.
+        saveRefused_ = false;
+        status_.clear();
+        refusal_.clear();
+    }
     if (BeginViewColumn("evaluation"))
     {
         selected_ = document_.Suites().empty() ? 0 : std::min(selected_, document_.Suites().size() - 1);
@@ -222,7 +231,7 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
     std::string const saveHelp = problem.empty() ? "Write the suites (Ctrl+S)." : problem;
     Place const editing = changed ? Place::Header : Place::Hidden;
     Place const onSuite = suites ? Place::Menu : Place::Hidden;
-    std::string const note = !editingAllowed_ ? ReadOnlyWhileRunning : !changed && !statusIsError_ ? status_ : std::string();
+    std::string const note = !editingAllowed_ ? ReadOnlyWhileRunning : !changed && refusal_.empty() ? status_ : std::string();
     std::optional<std::size_t> const action = ViewHeader("Evaluation", EvaluationPurpose,
         {{"Revert", "Drop the unsaved changes and read the files again.", true, false, editing},
             {"Save", saveHelp.c_str(), problem.empty(), true, editing},
@@ -276,13 +285,13 @@ void EvaluationView::DrawSuites()
     ImGui::SameLine();
     bool const add = IconButton("add-suite", StudioIcon::New, "Add a suite", editingAllowed_);
     hotspots_.addSuite = ItemCenter();
-    bool const failed = statusIsError_ && !status_.empty() && !Refused();
-    if (failed || (!editingAllowed_ && !WidePage()))
+    bool const refused = !refusal_.empty();
+    if (refused || (!editingAllowed_ && !WidePage()))
     {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        TrimmedText(failed ? ("Not saved. " + status_).c_str() : ReadOnlyWhileRunning, ImGui::GetContentRegionAvail().x,
-            failed ? HealthColor(editor::Health::Watch) : MutedText);
+        TrimmedText(refused ? refusal_.c_str() : ReadOnlyWhileRunning, ImGui::GetContentRegionAvail().x,
+            refused ? HealthColor(editor::Health::Watch) : MutedText);
     }
     if (chosen) Choose(*chosen);
     if (add) AddSuite();
@@ -298,6 +307,7 @@ void EvaluationView::DrawNoSuite()
     hotspots_.addSuite = ImVec2(ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x * 0.5F,
         ImGui::GetItemRectMin().y - ImGui::GetStyle().ItemSpacing.y - ImGui::GetFrameHeight() * 0.5F);
     EndCard();
+    if (!refusal_.empty()) StatusLine(editor::Health::Watch, refusal_.c_str());
 }
 
 bool EvaluationView::DrawSuite(runtime::RunLog const* journal, bool canEvaluate, std::string const& whyNot)

@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /**
  * @file
- * @brief Implementation of the "Try another input" section (input_shift_panel.hpp).
+ * @brief Implementation of "Try another input" (input_shift_panel.hpp).
  */
 #include "input_shift_panel.hpp"
 
+#include "sentence.hpp"
+#include "studio_icons.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -23,7 +25,12 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr float FieldWidthInEms = 12.F;
+constexpr float InputWidthInEms = 12.F;
+constexpr float StepWidthInEms = 5.F;
+/** @brief What the viewer does with the input, on the button that opens it. */
+constexpr char InTheViewer[] = "The replay opens paused. Space plays and pauses, F8 and F7 change the input, R puts it back.\n\n"
+                               "The \"input shift\" block compares the action and its probabilities before and after; actions are "
+                               "numbered from 0, in the order the environment defines. The picture itself does not move.";
 /** @brief Presses of F8 that cross the range of an input, about. */
 constexpr float StepsAcrossRange = 20.F;
 constexpr int RangeDigits = 3;
@@ -101,75 +108,57 @@ std::optional<InputShift> InputShiftPanel::Draw(schema::Project const& project, 
 {
     start_ = ImVec2();
     tools::ShiftInputs const* const offered = Read(project, fs::path(replay).replace_extension(".xray"), policy);
+    std::optional<InputShift> shift;
     ImGui::PushID("input-shift");
-    SectionHeader("Try another input", "would the agent have decided otherwise?");
-    if (offered == nullptr || !offered->problem.empty())
-    {
-        StatusLine(editor::Health::Unknown, offered == nullptr ? "Release the slider to read this snapshot."
-                                                               : offered->problem.c_str());
-        ImGui::PopID();
-        return std::nullopt;
-    }
-    auto const& inputs = offered->inputs;
-    auto chosen = std::find_if(inputs.begin(), inputs.end(), [this](auto const& input) { return input.name == chosen_; });
-    if (chosen == inputs.end())
-    {
-        chosen = inputs.begin();
-    }
-    // The step typed for an input comes back with it, after a snapshot where that input did not move.
-    float& step = steps_.try_emplace(chosen->name, SuggestedStep(*chosen)).first->second;
-    if (BeginSettings("shift"))
-    {
-        float const width = ImGui::GetFontSize() * FieldWidthInEms;
-        std::string const range = "from " + editor::GeneralText(chosen->lowest, RangeDigits) + " to "
-            + editor::GeneralText(chosen->highest, RangeDigits);
-        SettingLabel("Input", "The one input that changes. The change stays within the values it takes in this replay.");
-        ImGui::SetNextItemWidth(width);
-        if (ImGui::BeginCombo("##input", chosen->name.c_str()))
-        {
-            for (auto input = inputs.begin(); input != inputs.end(); ++input)
-            {
-                std::string const label = input->name + "##" + std::to_string(input->coordinate);
-                if (ImGui::Selectable(label.c_str(), input == chosen) && input != chosen)
-                {
-                    chosen = input;
-                    chosen_ = input->name;
-                }
-            }
-            ImGui::EndCombo();
-        }
-        SettingState(SettingMark::None, range.c_str());
-        SettingLabel("Step", "What each press of F8 adds and F7 removes, in the unit of the input.");
-        ImGui::SetNextItemWidth(width);
-        ImGui::InputFloat("##step", &step, 0.F, 0.F, "%.6g");
-        SettingState(SettingMark::None);
-        EndSettings();
-    }
-    float const range = chosen->highest - chosen->lowest;
-    bool const usable = std::isfinite(step) && step > 0.F && step <= range;
-    ImGui::BeginDisabled(!usable);
-    bool const clicked = AccentButton("Open in the viewer");
-    ImGui::EndDisabled();
-    start_ = ItemCenter();
-    if (usable)
-    {
-        MutedWrapped("The replay opens paused. Space plays and pauses, F8 and F7 change the input, R puts it back. The "
-                     "panel compares the action and its probabilities before and after; actions are numbered from 0, in "
-                     "the order the environment defines. The picture does not move: "
-                     "only the \"input shift\" block shows the change.");
-    }
-    else
-    {
-        std::string const why = "The step must be above 0 and at most " + editor::GeneralText(range, RangeDigits) + ".";
-        MutedWrapped(why.c_str());
-    }
+    if (offered == nullptr) StatusLine(editor::Health::Unknown, "Release the slider to read this snapshot.");
+    else if (!offered->problem.empty()) StatusLine(editor::Health::Unknown, offered->problem.c_str());
+    else shift = DrawChoice(offered->inputs);
     ImGui::PopID();
-    if (!clicked)
+    if (shift)
     {
-        return std::nullopt;
+        shift->project = fs::absolute(project.root);
+        shift->policy = fs::absolute(policy);
     }
-    return InputShift{chosen->name, fs::absolute(project.root), fs::absolute(policy), chosen->coordinate, step,
-        chosen->lowest, chosen->highest};
+    return shift;
+}
+
+std::optional<InputShift> InputShiftPanel::DrawChoice(std::vector<tools::ShiftInput> const& inputs)
+{
+    auto const former = std::find_if(inputs.begin(), inputs.end(), [this](auto const& input) { return input.name == chosen_; });
+    int index = former == inputs.end() ? 0 : static_cast<int>(former - inputs.begin());
+    std::vector<char const*> names;
+    for (tools::ShiftInput const& input : inputs) names.push_back(input.name.c_str());
+    // The step typed for an input comes back with it, after a snapshot where that input did not move.
+    auto const stepOf = [this](tools::ShiftInput const& input) -> float& {
+        return steps_.try_emplace(input.name, SuggestedStep(input)).first->second;
+    };
+    FillInSentence sentence;
+    sentence.Text("In the viewer, F8 adds");
+    double typed = stepOf(inputs[static_cast<std::size_t>(index)]);
+    if (sentence.Number("##step", typed, "%.6g", StepWidthInEms)) stepOf(inputs[static_cast<std::size_t>(index)]) = static_cast<float>(typed);
+    ItemTooltip("What each press adds or removes, in the unit of the input.");
+    sentence.Text("to");
+    if (sentence.Choice("##input", index, names.data(), static_cast<int>(names.size()), InputWidthInEms))
+        chosen_ = inputs[static_cast<std::size_t>(index)].name;
+    ItemTooltip("The one input that changes. The change stays within the values it takes in this replay.");
+    tools::ShiftInput const& input = inputs[static_cast<std::size_t>(index)];
+    sentence.Text(("and F7 removes it. Here it goes from " + editor::GeneralText(input.lowest, RangeDigits) + " to "
+        + editor::GeneralText(input.highest, RangeDigits) + ".").c_str());
+
+    float const step = stepOf(input);
+    float const range = input.highest - input.lowest;
+    bool const usable = std::isfinite(step) && step > 0.F && step <= range;
+    std::string const refusal = "The step must be above 0 and at most " + editor::GeneralText(range, RangeDigits) + ".";
+    bool const clicked = IconLabelButton("Open in the viewer", StudioIcon::Watch, usable ? InTheViewer : refusal.c_str(), usable);
+    start_ = ItemCenter();
+    if (!usable)
+    {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(MutedText, "%s", refusal.c_str());
+    }
+    if (!clicked) return std::nullopt;
+    return InputShift{input.name, {}, {}, input.coordinate, step, input.lowest, input.highest};
 }
 
 } // namespace ppokit::studio

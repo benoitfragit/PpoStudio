@@ -35,16 +35,35 @@ std::string HexLiteral(std::uint64_t value)
     return buffer;
 }
 
+[[noreturn]] void FailName(std::string const& name, std::string const& context)
+{
+    throw SchemaError(context + "." + name + ": '" + ToPascalCase(name) + "' is not a valid C++ name, rename it");
+}
+
 /** @brief `name` in PascalCase; fails when that is not a name C++ accepts, as "_1" gives "1". */
 std::string PascalName(std::string const& name, std::string const& context)
 {
     std::string pascal = ToPascalCase(name);
-    // NULL is a macro of the headers a layout includes.
-    if (!detail::IsIdentifier(pascal) || pascal == "NULL")
-    {
-        throw SchemaError(context + "." + name + ": '" + pascal + "' is not a valid C++ name, rename it");
-    }
+    // NULL is a macro of the headers a layout includes. RequireNewProjectNames knows those of the others.
+    if (!detail::IsIdentifier(pascal) || pascal == "NULL") FailName(name, context);
     return pascal;
+}
+
+/** @brief True for a macro of the standard headers, on Linux or on Windows. Those with a '_' are not here: PascalCase has none. */
+bool IsStandardMacro(std::string const& pascal)
+{
+    static std::set<std::string> const macros{"BUFSIZ", "DOMAIN", "EOF", "INFINITY", "MAXFLOAT", "NAN", "NDEBUG", "NULL",
+        "OVERFLOW", "PLOSS", "SING", "SNAN", "TLOSS", "UNDERFLOW", "WEOF",
+        // The errors of <cerrno>, which <string> includes.
+        "E2BIG", "EACCES", "EADDRINUSE", "EADDRNOTAVAIL", "EAFNOSUPPORT", "EAGAIN", "EALREADY", "EBADF", "EBADMSG", "EBUSY",
+        "ECANCELED", "ECHILD", "ECONNABORTED", "ECONNREFUSED", "ECONNRESET", "EDEADLK", "EDESTADDRREQ", "EDOM", "EEXIST",
+        "EFAULT", "EFBIG", "EHOSTUNREACH", "EIDRM", "EILSEQ", "EINPROGRESS", "EINTR", "EINVAL", "EIO", "EISCONN", "EISDIR",
+        "ELOOP", "EMFILE", "EMLINK", "EMSGSIZE", "ENAMETOOLONG", "ENETDOWN", "ENETRESET", "ENETUNREACH", "ENFILE", "ENOBUFS",
+        "ENODATA", "ENODEV", "ENOENT", "ENOEXEC", "ENOLCK", "ENOLINK", "ENOMEM", "ENOMSG", "ENOPROTOOPT", "ENOSPC", "ENOSR",
+        "ENOSTR", "ENOSYS", "ENOTCONN", "ENOTDIR", "ENOTEMPTY", "ENOTRECOVERABLE", "ENOTSOCK", "ENOTSUP", "ENOTTY", "ENXIO",
+        "EOPNOTSUPP", "EOVERFLOW", "EOWNERDEAD", "EPERM", "EPIPE", "EPROTO", "EPROTONOSUPPORT", "EPROTOTYPE", "ERANGE",
+        "EROFS", "ESPIPE", "ESRCH", "ETIME", "ETIMEDOUT", "ETXTBSY", "EWOULDBLOCK", "EXDEV"};
+    return macros.count(pascal) != 0;
 }
 
 /** @brief Converts names to PascalCase enumerators and rejects collisions, with the names `taken` too. */
@@ -487,6 +506,25 @@ std::string GenerateTaskLayoutHeader(TaskSchema const& schema, std::string_view 
     code.Line();
     code.Line("} // namespace " + schema.cppNamespace);
     return code.Text();
+}
+
+void RequireNewProjectNames(TaskSchema const& schema)
+{
+    (void)GenerateTaskLayoutHeader(schema, "task.json");
+    auto const require = [](std::string const& name, std::string const& context) {
+        if (IsStandardMacro(ToPascalCase(name))) FailName(name, context);
+    };
+    for (ObservationGroup const& group : schema.observation.groups)
+    {
+        require(group.name, "observation");
+        for (std::string const& value : group.featureNames) require(value, "observation." + group.name);
+    }
+    for (ActionGroup const& group : schema.actions)
+    {
+        require(group.name, "actions");
+        for (std::string const& component : group.componentNames) require(component, "actions");
+    }
+    for (RewardChannel const& channel : schema.rewards) require(channel.name, "rewards");
 }
 
 } // namespace ppokit::schema

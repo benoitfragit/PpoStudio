@@ -112,6 +112,8 @@ private:
         nlohmann::ordered_json value, std::string refusal);
     /** @brief Applies the held number when the field just drawn was left, and closes its identifier scope. */
     void EndNumberField();
+    /** @brief The fold of the setting of `node` that is rarely changed: seen at once only when it `changed`, whatever block was shown before. */
+    bool AdvancedFold(editor::EditorNode const& node, bool changed);
     /**
      * @brief Channels, filters, kernel, stride and padding of a convolution.
      * @param grid True for a Conv 2D: also the height and width of its input grid.

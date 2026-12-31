@@ -214,7 +214,7 @@ void NoiseIsNotARise()
     Check(ended == "'validation' at 40 % of 95 %, and the return has no clear rise: train longer, or check that the rewards "
                    "pay for the goal.",
         "a run that ended there is not told that it was rising: " + ended);
-    std::string const completed = editor::SummariseEndedRun(cards, spread, false, true).sentence;
+    std::string const completed = editor::SummariseEndedRun(cards, spread, false, {{}, true}).sentence;
     Check(completed == "'validation' at 40 % of 95 %, and the return has no clear rise: check that the rewards pay for the goal.",
         "a completed curriculum trains nothing more, however long: " + completed);
 
@@ -929,7 +929,7 @@ void GoalNotReached()
     Check(ended.health == editor::Health::Watch && ended.headline == "Goal not reached."
             && ended.sentence == "'pong_validation' at 40 % of 100 %. The return was still rising: train longer.",
         "once ended short of its test it does not go well, and says what to do: " + ended.headline + " " + ended.sentence);
-    editor::RunSummary const completed = editor::SummariseEndedRun(cards, log, false, true);
+    editor::RunSummary const completed = editor::SummariseEndedRun(cards, log, false, {{}, true});
     Check(completed.sentence == "'pong_validation' at 40 % of 100 %. The return was still rising: add a stage to the curriculum, "
                                 "or switch it off, to train longer.",
         "a completed curriculum trains nothing more: the advice says what does: " + completed.sentence);
@@ -996,9 +996,36 @@ void GoalNotReached()
     // The test missed is the one to read, on the condition that is missed.
     passed.evaluations.push_back(Campaign("speed", 30, {"mean_length", "<=", 200.0, 251.5, false}));
     std::optional<editor::GoalStanding> const slow = editor::StandingOnGoal(passed);
-    Check(slow && !slow->reached && slow->name == "Mean length" && slow->value == "251.5" && slow->target == "goal at most 200",
+    Check(slow && !slow->reached && slow->name == "Mean episode length" && slow->value == "251.5" && slow->target == "goal at most 200",
         "a limit is not to be exceeded: " + (slow ? slow->name + " " + slow->value + " " + slow->target : std::string("none")));
     passed.evaluations.pop_back();
+    // The metrics every evaluation has are named as on its page: an episode that ended may have been lost.
+    for (auto const& [metric, title] : {std::pair{"success_rate", "Termination rate"}, std::pair{"mean_return", "Return per episode"}})
+    {
+        runtime::RunLog tested = Journal(30, healthy);
+        tested.evaluations.push_back(Campaign("pong_validation", 30, {metric, ">=", 0.95, 0.5, false}));
+        std::optional<editor::GoalStanding> const standing = editor::StandingOnGoal(tested);
+        Check(standing && standing->name == title, std::string(metric) + " is called " + (standing ? standing->name : std::string("nothing")));
+    }
+    // A test passed in the first stage of a curriculum is not its end.
+    runtime::RunLog stopped = passed;
+    for (runtime::UpdateRecord& update : stopped.updates) update.stage = "near";
+    Check(editor::SummariseEndedRun(editor::RunHealth(stopped), stopped, false).headline != "Goal reached.",
+        "a run stopped before the last stages has not reached its goal");
+    Check(editor::SummariseEndedRun(editor::RunHealth(stopped), stopped, false, {{}, true}).headline == "Goal reached.",
+        "one that completed its curriculum has");
+    // A run told to stop at a suite is over when it passes, in any stage.
+    Check(editor::SummariseEndedRun(editor::RunHealth(stopped), stopped, false, {"pong_validation"}).headline == "Goal reached.",
+        "and one that was to stop at this suite too");
+    // Another suite does not decide, unless the one named was never tested in this run.
+    stopped.evaluations.push_back(Campaign("speed", 30, {"mean_length", "<=", 200.0, 251.5, false}));
+    std::optional<editor::GoalStanding> const own = editor::StandingOnGoal(stopped, "pong_validation");
+    Check(editor::SummariseEndedRun(editor::RunHealth(stopped), stopped, false, {"pong_validation"}).headline == "Goal reached." && own
+            && own->suite == "pong_validation" && own->reached,
+        "a test missed by another suite does not hide it");
+    std::optional<editor::GoalStanding> const any = editor::StandingOnGoal(stopped, "other");
+    Check(editor::SummariseEndedRun(editor::RunHealth(stopped), stopped, false, {"other"}).headline == "Goal not reached." && any && any->suite == "speed",
+        "a goal of another run leaves every suite to count");
     // The further conditions of the goal count too, and name their metric among several.
     passed.evaluations.back().goal = {{"mean_return", ">=", 5.0, 4.25, false}};
     Check(editor::GoalShortfall(passed) == "'pong_validation' at 4.25 of 5 (mean_return)",

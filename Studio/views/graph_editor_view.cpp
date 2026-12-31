@@ -137,9 +137,10 @@ void GraphEditorView::DrawHeader()
     std::string const note = dirty_ ? editor::CountText(std::max<std::size_t>(1, changes_.size()), "unsaved change") : std::string();
     std::string const file = files_.graph.filename().u8string();
     std::string const open = "Open " + file;
+    std::string const locked = Locked();
     std::optional<std::size_t> const action = ViewHeader("Network", Purpose,
         {{"Save",
-             ReadOnly()          ? ReadOnlyWhileRunning
+             ReadOnly()          ? locked.c_str()
              : validation_.valid ? "Save the network and its layout (Ctrl+S)."
                                  : "Save as a draft (Ctrl+S): this network cannot train until its problem is fixed.",
              !ReadOnly(), true, toSave ? ViewAction::Place::Header : ViewAction::Place::Hidden},
@@ -155,7 +156,7 @@ void GraphEditorView::DrawTools()
 {
     GraphTools tools;
     tools.network = network_;
-    tools.editable = !ReadOnly();
+    tools.locked = Locked();
     tools.selection = canvas_.HasSelection();
     tools.canUndo = document_.CanUndo();
     tools.canRedo = document_.CanRedo();
@@ -393,7 +394,11 @@ GraphEditorView::PanelClick GraphEditorView::DrawPanelHeader(PanelPage const& pa
     ImGui::SetCursorPos(ImVec2(rightEnd - buttons, lineY));
     if (block)
     {
-        if (IconButton("remove-block", StudioIcon::Remove, "Remove this block and its connections.", !ReadOnly())) click = PanelClick::Remove;
+        std::string const locked = Locked();
+        if (IconButton("remove-block", StudioIcon::Remove, ReadOnly() ? locked.c_str() : "Remove this block and its connections.", !ReadOnly()))
+        {
+            click = PanelClick::Remove;
+        }
         hotspots_.removeBlock = ItemCenter();
         ImGui::SameLine(0.F, 0.F);
     }
@@ -438,7 +443,7 @@ void GraphEditorView::AddInTheMiddle(std::string const& title)
     std::optional<BlockOffer> const offer = blocks_.Find(title);
     if (ReadOnly() || !offer) return;
     editor::Position position = canvas_.GraphPosition(canvas_.Middle());
-    auto const taken = [this, &position](editor::EditorNode const& node) {
+    auto const taken = [&position](editor::EditorNode const& node) {
         return std::abs(node.position.x - position.x) < AddedBlockStep && std::abs(node.position.y - position.y) < AddedBlockStep;
     };
     // A block added after another one does not hide it.
@@ -498,6 +503,12 @@ std::optional<GraphEditorView::InputToWire> GraphEditorView::FreeInput() const
     }
     std::string const free = document_.NextNumberedPort(*validation_.network, wire.target);
     return PortNumber(free) < PortNumber(wire.port) ? std::optional<InputToWire>({wire.target, free}) : std::nullopt;
+}
+
+std::string GraphEditorView::Locked() const
+{
+    if (!ReadOnly()) return {};
+    return readOnlyReason_.empty() ? std::string(ReadOnlyWhileRunning) : "Read only. " + readOnlyReason_;
 }
 
 bool GraphEditorView::LibraryMissing() const
@@ -568,13 +579,15 @@ void GraphEditorView::DrawState(float width)
         state.showable = validation_.teamCritic || (validation_.network && !ProblemBlock().empty());
     }
     state.message = message_;
-    state.refusal = refusal_;
+    state.refusal = refusal_ && !message_.empty();
     state.offerFile = theirs_ && dirty_ && !ReadOnly();
-    if (state.offerFile && message_.empty()) state.message = files_.graph.filename().u8string() + " changed on disk.";
-    if (state.message.empty() && ReadOnly())
+    // A refused Save says it already, and so does what is said of a file that does not read; another refusal comes after it.
+    if (state.offerFile && (message_.empty() || refusal_) && message_.find("changed on disk") == std::string::npos)
     {
-        state.message = readOnlyReason_.empty() ? std::string(ReadOnlyWhileRunning) : "Read only. " + readOnlyReason_;
+        state.message = files_.graph.filename().u8string() + " changed on disk." + (message_.empty() ? "" : " " + message_);
     }
+    // Why nothing can be changed comes before what was done last.
+    if (ReadOnly()) state.message = Locked() + (message_.empty() ? "" : " " + message_);
     GraphStateClick const click = DrawGraphState(state, width, hotspots_.useFile);
     if (click == GraphStateClick::Show) ShowProblem();
     if (click == GraphStateClick::TakeFile) fileAsked_ = true;
@@ -866,6 +879,7 @@ void GraphEditorView::EndMove()
     document_.EndMove();
     if (moved)
     {
+        message_.clear();
         changes_.emplace_back("moved blocks");
         undoneChanges_.clear();
         fileRemoved_ = false;

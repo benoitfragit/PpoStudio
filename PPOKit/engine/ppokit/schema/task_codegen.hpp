@@ -39,4 +39,12 @@ bool IsCppKeyword(std::string const& word);
  */
 std::string GenerateTaskLayoutHeader(TaskSchema const& schema, std::string_view sourceName);
 
+/**
+ * @brief Refuses the names that the C++ of a new project (tools::WriteTaskProject) cannot take: those the layout header
+ *        refuses, and the macros of the standard headers that project includes, such as EOF or NAN.
+ * @details GenerateTaskLayoutHeader accepts these macros: a project that includes none of their headers compiles.
+ * @throws SchemaError, with the key and the word.
+ */
+void RequireNewProjectNames(TaskSchema const& schema);
+
 } // namespace ppokit::schema

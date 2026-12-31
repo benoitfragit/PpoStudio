@@ -640,6 +640,12 @@ void EachStepSaysWhatItMisses(fs::path const& root)
     guide.Place().Fill("taken", parent);
     Check(guide.Place().Problem() == "Choose another name: this one already exists in the folder." && !guide.GoTo(Step::Observations),
         "a folder that holds something is not written in");
+    guide.Place().Fill("PPOKit", parent);
+    std::string shown;
+    Frame(app, &shown);
+    Check(guide.Place().Problem() == "Choose another name: ppokit is the name of the library." && !guide.GoTo(Step::Observations)
+            && Has(shown, "ppokit is the name of the library"),
+        "a project named like the library would not compile, and the field says so: [" + shown + "]");
     guide.Place().Fill("free", {});
     Check(guide.Place().Problem() == "Choose a folder first." && !guide.GoTo(Step::Observations), "a project has a folder");
     guide.Place().Fill("free", parent);
@@ -659,12 +665,14 @@ void EachStepSaysWhatItMisses(fs::path const& root)
     Refuses(app, Step::Rewards, {}, "Add a reward first.");
     Refuses(app, Step::Rewards, {Typed("goal", {}, std::numeric_limits<double>::quiet_NaN())}, "goal: Type a number.");
     Refuses(app, Step::Rewards, {Typed("goal"), Typed("Goal")}, "goal: This name is already used.");
+    Refuses(app, Step::Rewards, {Typed("goal"), Typed("", {}, -5.0)}, "Give it a name.");
     guide.Rows(Step::Rewards).Fill({Typed("goal")});
     Check(guide.GoTo(Step::Actions), "one reward is enough");
 
     Refuses(app, Step::Actions, {}, "Add an action first.");
     Refuses(app, Step::Actions, {Typed("move")}, "move: Name what it sets, such as x, y.");
     Refuses(app, Step::Actions, {Choice("gear", 1)}, "gear: Between 2 and 1000 choices.");
+    Refuses(app, Step::Actions, {Choice("gear", 3), Choice("", 3)}, "Give it a name.");
     guide.Rows(Step::Actions).Fill({Choice("gear", 3)});
     Check(guide.Project().has_value(), "one action completes the project");
     Check(!fs::exists(parent / "free"), "nothing was written on the way");
@@ -705,6 +713,44 @@ void StepsKeepTheirPlace(fs::path const& root)
     Frame(app, &text);
     Frame(app, &text);
     Check(Has(text, "The disk is full.") && std::abs(FormButtonCenter(FormAnswer::Accept).y - before) < 1.F, "a failure is shown and moves nothing: [" + text + "]");
+}
+
+/** @brief The name typed is taken while the guide waits: it opens on the step that says so, and Create says it too. */
+void ANameTakenMeanwhileIsSaid(fs::path const& root)
+{
+    fs::path const parent = root / "meanwhile";
+    fs::create_directories(parent);
+    std::string const taken = "Choose another name: this one already exists in the folder.";
+    studio::StudioApp app(root / "recent-meanwhile.txt", {}, studio::StudioFolders{parent, {}});
+    studio::ProjectGuide& guide = app.Start().Guide();
+    app.Start().Show(Page::Guide);
+    guide.Place().Fill("lander", parent);
+    guide.Rows(Step::Observations).Fill({Typed("ship", "x")});
+    guide.Rows(Step::Rewards).Fill({Typed("goal")});
+    guide.Rows(Step::Actions).Fill({Typed("move", "x")});
+    Check(guide.GoTo(Step::Actions), "the project is described");
+    for (int frame = 0; frame < 3; ++frame) Frame(app);
+    tools::WriteNewProject("lander", parent, false);
+
+    ImVec2 const create = FormButtonCenter(FormAnswer::Accept);
+    ImGui::GetIO().AddMousePosEvent(create.x, create.y);
+    std::string text;
+    for (int frame = 0; frame < 60; ++frame) Frame(app);
+    Frame(app, &text);
+    Check(Has(text, taken), "Create says what it waits for: [" + text + "]");
+    Click(app, create);
+    Check(app.Project() == nullptr && guide.Shown() == Step::Actions, "and is dimmed");
+
+    app.Start().Show(Page::Home);
+    Frame(app);
+    app.Start().Show(Page::Guide);
+    Frame(app);
+    Check(guide.Shown() == Step::Project, "the guide opens on the step to change");
+    guide.Place().Fill("lander_2", parent);
+    Check(guide.GoTo(Step::Actions) && guide.Rows(Step::Actions).Rows().size() == 1, "the rest is kept");
+    app.Start().Show(Page::Home);
+    app.Start().Show(Page::Guide);
+    Check(guide.Shown() == Step::Actions, "a guide that misses nothing opens where it was left");
 }
 
 /** @brief A step that is filled in is found as it was left; one more row is there when it is asked for. */
@@ -836,6 +882,7 @@ int Run()
     TheGuideWritesWhatWasTyped(root);
     EachStepSaysWhatItMisses(root);
     StepsKeepTheirPlace(root);
+    ANameTakenMeanwhileIsSaid(root);
     AFilledStepIsFoundAsItWas(root);
     EnterGoesOn(root);
     TheKindSaysWhatTheRowNeeds(root);

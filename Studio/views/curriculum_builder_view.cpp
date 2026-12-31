@@ -53,8 +53,12 @@ std::vector<Choice> Named(std::vector<std::string> const& names)
     return choices;
 }
 
-/** @brief The list of a row of settings. @return True when `value` changed. */
-bool Choose(char const* id, std::string& value, std::vector<Choice> const& choices)
+/**
+ * @brief The list of a row of settings.
+ * @param again Whether choosing the value it has counts too: something else goes with it.
+ * @return True when `value` was chosen.
+ */
+bool Choose(char const* id, std::string& value, std::vector<Choice> const& choices, bool again = false)
 {
     auto const held = std::find_if(choices.begin(), choices.end(), [&](Choice const& choice) { return choice.value == value; });
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * ListWidthInEms);
@@ -62,7 +66,7 @@ bool Choose(char const* id, std::string& value, std::vector<Choice> const& choic
     bool changed = false;
     for (Choice const& choice : choices)
     {
-        if (!ImGui::Selectable(choice.label.c_str(), choice.value == value) || choice.value == value) continue;
+        if (!ImGui::Selectable(choice.label.c_str(), choice.value == value) || (choice.value == value && !again)) continue;
         value = choice.value;
         changed = true;
     }
@@ -98,9 +102,9 @@ std::string HowSet(schema::TaskSchema const& task, schema::ScenarioParameter con
 std::vector<Choice> WaysToSet(schema::ScenarioParameter const& parameter, std::string const& now)
 {
     std::vector<Choice> ways{{NotSet, "As configured"}};
+    if (parameter.type == schema::ParameterType::Bool || now == AsWritten) ways.push_back({AsWritten, "Set here"});
     if (parameter.type == schema::ParameterType::Enum)
         for (Choice& value : Named(parameter.values)) ways.push_back(std::move(value));
-    else if (parameter.type == schema::ParameterType::Bool || now == AsWritten) ways.push_back({AsWritten, "Set here"});
     if (parameter.type == schema::ParameterType::Float || parameter.type == schema::ParameterType::Int)
     {
         ways.push_back({OneNumber, "One number"});
@@ -109,8 +113,11 @@ std::vector<Choice> WaysToSet(schema::ScenarioParameter const& parameter, std::s
     return ways;
 }
 
-/** @brief Sets a parameter another way: the number it held becomes both ends of a range, the first end the number. */
-void SetParameter(Json& payload, schema::ScenarioParameter const& parameter, std::string const& how)
+/**
+ * @brief Sets a parameter another way than `now`: the number it held becomes both ends of a range, the first end the number.
+ *        Without a number to keep, it starts from the value of the task.
+ */
+void SetParameter(Json& payload, schema::ScenarioParameter const& parameter, std::string const& now, std::string const& how)
 {
     if (how == NotSet)
     {
@@ -122,10 +129,10 @@ void SetParameter(Json& payload, schema::ScenarioParameter const& parameter, std
         payload[parameter.name] = how;
         return;
     }
-    auto const held = payload.find(parameter.name);
-    Json value = held == payload.end() ? editor::InitialStageValue(parameter) : *held;
+    bool const kept = now == OneNumber || now == OneRange;
+    Json value = kept ? payload.at(parameter.name) : editor::InitialStageValue(parameter);
     if (how == OneRange && value.is_number()) value = Json::array({value, value});
-    else if (how == OneNumber && value.is_array() && !value.empty()) value = Json(value.front());
+    else if (how == OneNumber && value.is_array()) value = Json(value.front());
     payload[parameter.name] = std::move(value);
 }
 
@@ -294,7 +301,8 @@ void ScenarioView::DrawRuleSource(Json& rule, std::vector<std::string> const& fl
     for (Choice& choice : Named(stageSuites_->MetricNames())) metrics.push_back(std::move(choice));
     std::string metric = rule.value("metric", "");
     SettingLabel("Metric", MetricHelp(metric));
-    if (!Choose("##metric", metric, metrics)) return;
+    // A threshold written for a whole suite can let a failed evaluation pass: "Suite passes" chosen again drops it.
+    if (!Choose("##metric", metric, metrics, metric.empty() && rule.contains("threshold"))) return;
     rule["metric"] = metric;
     if (!metric.empty()) return;
     rule.erase("metric");
@@ -309,10 +317,11 @@ void ScenarioView::DrawStageParameters(std::size_t index)
     ImGui::BeginDisabled(!editingAllowed_);
     for (auto const& parameter : task_->scenario)
     {
-        std::string how = HowSet(*task_, parameter, payload);
+        std::string const now = HowSet(*task_, parameter, payload);
+        std::string how = now;
         SettingLabel(editor::FieldCaption(parameter.name).c_str(), nullptr);
         ImGui::PushID(parameter.name.c_str());
-        if (Choose("##how", how, WaysToSet(parameter, how))) SetParameter(payload, parameter, how);
+        if (Choose("##how", how, WaysToSet(parameter, now))) SetParameter(payload, parameter, now, how);
         ItemTooltip("What the stage sets: its numbers are edited above. The environment decides whether it takes a range.");
         ImGui::PopID();
     }

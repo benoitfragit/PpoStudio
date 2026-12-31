@@ -63,10 +63,7 @@ std::string ScoreText(std::string const& metric, double value, std::vector<schem
 
 std::string MetricTitle(std::string const& name, std::vector<schema::EpisodeMetric> const& metrics)
 {
-    if (name == "success_rate") return "Termination rate";
-    if (name == "truncation_rate") return "Truncation rate";
-    if (name == "mean_length") return "Mean episode length";
-    if (name == "mean_return") return "Return per episode";
+    if (std::string_view const builtIn = editor::BuiltInMetricTitle(name); !builtIn.empty()) return std::string(builtIn);
     std::string title = name;
     for (auto const& metric : metrics)
         if (metric.name + (metric.kind == schema::MetricKind::Flag ? ".rate" : ".mean") == name && !metric.label.empty()) title = metric.label;

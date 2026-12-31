@@ -474,8 +474,8 @@ private:
      * @param goalMissed ppokit-run said itself that the suite to pass did not (exit code 3).
      */
     std::string TrainingEndText(std::string const& what, bool goalMissed);
-    /** @brief The suite a train command stops at ("--until-passed SUITE"); empty without one. */
-    static std::string GoalOf(std::vector<std::string> const& arguments);
+    /** @brief What the training on the page is for: the goal of the last Train, before one that of the project. */
+    editor::RunGoal GoalOfRun() const;
     /** @brief The arguments the next launch of `command` gives, with the choices of the launch settings; empty without such a command. */
     std::vector<std::string> NextArguments(schema::ProjectCommand command) const;
     /** @brief "BEST (update 150)" when Play, as the launch settings are, shows a BEST agent; empty otherwise. */
@@ -638,8 +638,17 @@ private:
     double TrainingGamma() const;
     /** @brief Reads the weights of task.json again when the file changed, here or in a text editor. */
     void ReadRewardWeights();
-    /** @brief "At the next Train: Ball missed 2 (now 1).", or what the training keeps; empty when nothing differs. */
-    std::string PendingWeightsText() const;
+    /** @brief The rewards whose weight is not the one the agent was trained with. */
+    struct WaitingWeights final
+    {
+        /** @brief "At the next Train: Ball missed 2 (now 1)."; empty when the next one takes none. */
+        std::string taken;
+        /** @brief "The training keeps Ball missed 1."; empty when none was changed out of the Studio. */
+        std::string kept;
+        /** @brief Both, one per line. */
+        std::string Text() const { return taken + (taken.empty() || kept.empty() ? "" : "\n") + kept; }
+    };
+    WaitingWeights ReadWaitingWeights() const;
     /** @brief Adds "--reward-weights FILE" to a Train that has weights to take (task_rewards.hpp). */
     void GiveRewardWeights(std::vector<std::string>& arguments);
     /** @brief One line of the program that runs, on its way to the console. */
@@ -799,8 +808,8 @@ private:
     bool userStopped_ = false;
     /** @brief The suite the training was to pass, when it was left out of the last Train (DropGoalWithoutTest). */
     std::string droppedGoal_;
-    /** @brief The suite the last Train stops at when it passes (GoalOf); empty without one. */
-    std::string goalSuite_;
+    /** @brief The suite the last Train of this window stops at when it passes, empty without one; nothing before a Train. */
+    std::optional<std::string> goalSuite_;
     /** @brief The update the last Train was to reach (`--until-update`), if it had one, and whether the launch settings set it. */
     std::optional<std::uint64_t> trainLimit_;
     bool limitFromLaunchSettings_ = false;
@@ -808,6 +817,8 @@ private:
     std::optional<std::filesystem::file_time_type> checkpointBefore_;
     /** @brief The checkpoint the last Train continued; none when it started from scratch. */
     std::optional<editor::TrainCheckpoint> trainedFrom_;
+    /** @brief Whether the last Train left its start to the environment, which may have started over. */
+    bool startLeftToEnvironment_ = false;
     /** @brief What the project has to evaluate or play, read again with trainStart_. */
     editor::TrainedAgents agents_;
     /** @brief The Play in progress has shown its game window: once that window is gone, Play ends. */
@@ -819,8 +830,8 @@ private:
     bool weightsGiven_ = false;
     /** @brief When the task.json the weights come from was written. */
     std::filesystem::file_time_type taskWrittenAt_{};
-    /** @brief PendingWeightsText(), read again with trainStart_. */
-    std::string waitingWeights_;
+    /** @brief ReadWaitingWeights(), again with trainStart_. */
+    WaitingWeights waitingWeights_;
     /** @brief The weight being typed, and the longest episode of the estimates. */
     RewardViewState rewardView_;
     /** @brief On demand only, independent of the program launched by Train. */
@@ -925,6 +936,8 @@ private:
     std::optional<std::chrono::steady_clock::time_point> trainStartReadAt_;
     /** @brief task.json as it was when task_ was read. */
     editor::FileTexts taskOnDisk_;
+    /** @brief What it does with the outputs of each group of task_->actions that is continuous; empty for the others. */
+    std::vector<std::string> actionMaps_;
     /** @brief The suite the Evaluation page showed when it was last forgotten: shown again when it is back. */
     std::string suiteShown_;
     /** @brief Problems found while opening the project. */

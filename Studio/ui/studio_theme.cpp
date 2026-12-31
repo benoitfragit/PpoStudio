@@ -463,17 +463,6 @@ void MutedWrapped(char const* text)
     ImGui::PopStyleColor();
 }
 
-bool ToggleChip(char const* label, bool selected, char const* tooltip)
-{
-    ImVec4 const fill = selected ? ImVec4(PrimaryAccent.x, PrimaryAccent.y, PrimaryAccent.z, 0.22F) : PanelSurface;
-    ImGui::PushStyleColor(ImGuiCol_Button, fill);
-    ImGui::PushStyleColor(ImGuiCol_Text, selected ? PrimaryAccent : MutedText);
-    bool const pressed = ImGui::Button(label);
-    ImGui::PopStyleColor(2);
-    ItemTooltip(tooltip);
-    return pressed;
-}
-
 bool BeginPanel(char const* id, ImVec2 size)
 {
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.F);

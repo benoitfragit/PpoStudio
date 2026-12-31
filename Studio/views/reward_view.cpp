@@ -36,6 +36,7 @@ constexpr double FadedShare = 0.1;
 /** @brief Shown in place of an estimate that is not known yet. */
 constexpr char NoEstimate[] = "\xE2\x80\x94";
 constexpr char NotPlayedYet[] = "Known once the game was played at random.";
+constexpr char NotPlayable[] = "The game could not be played at random: Check environment says why.";
 
 /** @brief The rewards over the longest episode, as random play lets them be seen. */
 struct Estimates final
@@ -156,6 +157,7 @@ void DrawEstimate(schema::RewardChannel const& channel, std::size_t index, Rewar
         ImGui::TextColored(color, "%s", text);
         ItemTooltip(help);
     };
+    if (model.refused) return word("not played", HealthColor(editor::Health::Watch), NotPlayable);
     if (!estimates.Known()) return word(NoEstimate, FaintText, NotPlayedYet);
     editor::RewardEstimate const& estimate = estimates.rewards[index];
     editor::RewardSample const& sample = model.probe->channels[index];
@@ -258,7 +260,8 @@ void DrawLongestEpisode(RewardModel const& rewards, Estimates const& estimates, 
     if (NumberField("##longest-episode", steps, known ? "%.0f" : "")) typed.longestEpisode = std::clamp(std::round(steps), 1.0, 1e7);
     bool const entered = ImGui::IsItemDeactivatedAfterEdit();
     ImGui::EndDisabled();
-    ItemTooltip(!known ? NotPlayedYet
+    ItemTooltip(rewards.refused ? NotPlayable
+            : !known ? NotPlayedYet
             : !measured ? "The length you typed. It changes the estimates, not the game."
             : rewards.probe->reachedTimeLimit
             ? "The time limit of the game, seen in random play. Another value changes the estimates, not the game."

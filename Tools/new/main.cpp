@@ -65,8 +65,8 @@ struct Request final
     /** @brief The template, when one is named: the default one otherwise. */
     std::optional<std::string> projectTemplate;
     bool curriculum = false;
-    /** @brief The task.json to start from; empty for a template. */
-    std::filesystem::path task;
+    /** @brief The task.json to start from, when one is given: a template otherwise. */
+    std::optional<std::filesystem::path> task;
 };
 
 /** @brief Reads the arguments that follow the program. @return False, once said why, when one is not known. */
@@ -87,7 +87,12 @@ bool Read(int argc, char** argv, Request& request)
             return false;
         }
     }
-    if (!request.task.empty() && (request.projectTemplate || request.curriculum))
+    if (request.task && request.task->empty())
+    {
+        std::cerr << "ppokit-new: --task needs the path of your task.json\n";
+        return false;
+    }
+    if (request.task && (request.projectTemplate || request.curriculum))
     {
         std::cerr << "ppokit-new: --task starts from your own task: it takes no "
                   << (request.projectTemplate ? "--template" : "--curriculum") << "\n";
@@ -108,12 +113,14 @@ struct Created final
     std::string toWrite;
 };
 
-/** @brief Writes the project around the task.json of `request`. @throws schema::SchemaError naming that file. */
-Created FromTask(Request const& request)
+/** @brief Writes the project `request` names around the task.json `task`. @throws schema::SchemaError naming that file. */
+Created FromTask(Request const& request, std::filesystem::path const& task)
 {
-    (void)ppokit::schema::LoadTaskSchema(request.task);
-    std::ifstream file(request.task, std::ios::binary);
+    // Read once: a pipe has nothing left to give the second time.
+    std::ifstream file(task, std::ios::binary);
+    if (!file) throw ppokit::schema::SchemaError(task.string() + ": cannot open the file");
     std::string const text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    (void)ppokit::schema::ParseTaskSchema(text, task.filename().string());
     return {ppokit::tools::WriteTaskProject(request.name, request.into, text), request.name + "_environment",
         "ppokit-run train --project .", "task.cpp"};
 }
@@ -185,7 +192,7 @@ int main(int argc, char** argv)
     }
     try
     {
-        PrintNextSteps(std::cout, request.task.empty() ? FromTemplate(request) : FromTask(request));
+        PrintNextSteps(std::cout, request.task ? FromTask(request, *request.task) : FromTemplate(request));
     }
     catch (std::invalid_argument const& error)
     {

@@ -675,7 +675,7 @@ void ShippedProjectNavigation()
         Frame(window, &rendered);
         // Either the settings to edit or the reason why there are none.
         Check(window.Shown() == Section::Environment
-                && (rendered.find("Find a setting") != std::string::npos
+                && (rendered.find("Search settings") != std::string::npos
                     || (rendered.find("read only") != std::string::npos
                         && rendered.find("the scenario is read-only") != std::string::npos)),
             project.name + ": the Environment view edits the settings, or says why it cannot: " + rendered);

@@ -6,6 +6,7 @@
  *        without result offers the way back, and nothing moves while a program writes.
  */
 #include "console_view.hpp"
+#include "segments.hpp"
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
@@ -174,6 +175,29 @@ void NothingMovesWhileAProgramWrites()
     }
 }
 
+/** @brief A click on a subject counts even when the program writes a line while the button is down. */
+void ASubjectIsChosenWhileAProgramWrites()
+{
+    Page page;
+    page.log.Add("episode 0");
+    page.state.filter = editor::ConsoleFilter::Warnings;
+    page.Frame();
+    page.Frame();
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const all = studio::SegmentCenter(0);
+    io.AddMousePosEvent(all.x, all.y);
+    page.Frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    page.Frame();
+    page.log.Add("episode 1");
+    page.Frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    page.Frame();
+    io.AddMousePosEvent(-1.F, -1.F);
+    page.Frame();
+    Check(page.state.filter == editor::ConsoleFilter::All, "the subject clicked is shown although a line came during the click");
+}
+
 } // namespace
 
 int main()
@@ -194,6 +218,7 @@ int main()
     CopiesAndClears();
     ASearchWithoutResultOffersTheWayBack();
     NothingMovesWhileAProgramWrites();
+    ASubjectIsChosenWhileAProgramWrites();
     ImNodes::DestroyContext();
     ImGui::DestroyContext();
     if (failures != 0)

@@ -129,8 +129,9 @@ void ScenarioView::DrawCurriculumHeader()
         : SavedInHeader() ? status_.c_str() : nullptr;
     std::optional<std::size_t> const action = ViewHeader("Curriculum",
         "Optional. Train on easy scenarios first and move on once the agent succeeds.",
-        {{"Revert", "Drop the unsaved changes and read the file again.", savable, false, keep},
-            {"Save", "Check the values, then write the curriculum file (Ctrl+S). They apply at the next Train.", savable, true, keep},
+        {{"Revert", editingAllowed_ ? "Drop the unsaved changes and read the file again." : ReadOnlyWhileRunning, savable, false, keep},
+            {"Save", editingAllowed_ ? "Check the values, then write the curriculum file (Ctrl+S). They apply at the next Train." : ReadOnlyWhileRunning,
+                savable, true, keep},
             {"Open the file", place.c_str(), true, false, Place::Menu}},
         note);
     if (action == std::optional<std::size_t>(Reverted)) RevertExternal();

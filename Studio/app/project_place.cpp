@@ -77,6 +77,7 @@ bool ProjectPlace::Taken() const
 std::string ProjectPlace::Problem() const
 {
     if (Name().empty()) return "Give it a name first.";
+    if (tools::ReservedProjectName(Name())) return "Choose another name: " + Name() + " is the name of the library.";
     if (Taken()) return "Choose another name: this one already exists in the folder.";
     if (location_[0] == '\0') return "Choose a folder first.";
     return {};
@@ -90,6 +91,11 @@ void ProjectPlace::DrawRemark() const
     {
         ImGui::SameLine();
         ImGui::TextColored(watch, "a-z, 0-9 and _ only, a letter first");
+    }
+    else if (tools::ReservedProjectName(name))
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(watch, "%s is the name of the library", name.c_str());
     }
     else if (Taken())
     {

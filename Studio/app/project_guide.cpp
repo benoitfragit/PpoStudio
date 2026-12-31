@@ -41,7 +41,8 @@ ProjectGuide::ProjectGuide(std::filesystem::path const& projects) : place_(proje
 
 void ProjectGuide::Open()
 {
-    Show(step_);
+    // Another project may have taken the name since.
+    Show(std::min(step_, FirstToComplete()));
 }
 
 void ProjectGuide::Forget()
@@ -73,6 +74,11 @@ std::size_t ProjectGuide::Reachable() const
     std::size_t complete = 0;
     while (complete < StepCount && Problem(static_cast<Step>(complete)).empty()) ++complete;
     return complete == StepCount ? StepCount : complete + 1;
+}
+
+ProjectGuide::Step ProjectGuide::FirstToComplete() const
+{
+    return static_cast<Step>(Reachable() - 1);
 }
 
 bool ProjectGuide::GoTo(Step step)
@@ -108,8 +114,9 @@ ProjectGuide::Answer ProjectGuide::Draw(float width)
     else Rows(step_).Draw();
     // A short step takes the same room as the others: the buttons stay where they are from one to the next.
     ImGui::Dummy(ImVec2(0.F, std::max(0.F, top + StepHeight() - ImGui::GetCursorPosY())));
-    std::string const problem = Problem(step_);
     bool const last = step_ == Step::Actions;
+    // Create writes what every step says, Next only leaves this one.
+    std::string const problem = Problem(last ? FirstToComplete() : step_);
     char const* const done = last ? "Write the project, with its C++ files to fill in, and open it." : nullptr;
     FormAnswer const answer = FormButtons({last ? "Create" : "Next", last ? StudioIcon::New : StudioIcon::Folded,
         problem.empty() ? done : problem.c_str(), problem.empty()},

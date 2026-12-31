@@ -33,6 +33,9 @@ namespace ppokit::editor {
  */
 bool IsRateMetric(std::string_view metric) noexcept;
 
+/** @brief The words of a metric every evaluation has: "Termination rate" for "success_rate"; empty for one of the task. */
+std::string_view BuiltInMetricTitle(std::string_view metric) noexcept;
+
 /** @brief A gate as the editor shows it: metric, comparison, threshold. */
 struct EditableGate final
 {
@@ -118,6 +121,8 @@ public:
     bool Dirty() const;
     /** @brief Whether another program changed, added or removed a suite file since the last load or save. */
     bool ChangedOnDisk() const { return JsonTextsOf(folder_) != onDisk_; }
+    /** @brief Whether Save would refuse the name of a suite for the one of another: the same, or, on some disks, the same file. */
+    bool SharesItsFile(std::size_t suite) const;
     /**
      * @brief Writes the suites that changed and removes the files of the suites that are gone.
      * @return False, with the reason in `error`: a suite is invalid, two share a name or the files

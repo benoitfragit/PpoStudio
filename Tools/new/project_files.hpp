@@ -22,7 +22,7 @@ struct ProjectFile final
     std::string text;
 };
 
-/** @throws std::invalid_argument, with the rule, for a name that is not one (ValidProjectName). */
+/** @throws std::invalid_argument, with the rule, for a name that is not one (ValidProjectName) or that is reserved. */
 void RequireProjectName(std::string const& name);
 
 /** @brief `text` with every `placeholder` replaced by `value`. */

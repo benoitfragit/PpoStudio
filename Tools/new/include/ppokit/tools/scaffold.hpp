@@ -63,6 +63,9 @@ ProjectTemplate const* FindProjectTemplate(std::string const& name) noexcept;
 /** @brief Lowercase letters, digits and '_', starting with a letter. */
 bool ValidProjectName(std::string const& name) noexcept;
 
+/** @brief True for "ppokit": the C++ of that project would have a class of the library, PpokitEnvironment. */
+bool ReservedProjectName(std::string const& name) noexcept;
+
 /**
  * @brief The valid project name closest to what someone typed: "My Game" -> "my_game".
  * @details Letters become lowercase; spaces, '-' and '.' become '_'; any other character is

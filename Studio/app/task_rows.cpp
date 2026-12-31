@@ -8,11 +8,11 @@
 
 #include "studio_icons.hpp"
 #include "studio_theme.hpp"
+#include "task_dialog.hpp"
 #include "view_layout.hpp"
 
 #include <algorithm>
 #include <cctype>
-#include <iterator>
 #include <optional>
 #include <utility>
 
@@ -46,19 +46,6 @@ Words const& WordsOf(TaskSection section)
     return section == TaskSection::Observation ? Observations : section == TaskSection::Reward ? Rewards : Actions;
 }
 
-/** @brief A kind of action, in plain words. */
-struct Kind final
-{
-    ActionHead head;
-    char const* label;
-    char const* help;
-};
-constexpr Kind Kinds[] = {
-    {ActionHead::Gaussian, "Amount", "Any number from -1 to 1: a steering wheel, a throttle."},
-    {ActionHead::Bernoulli, "On or off", "A button that is pressed or not."},
-    {ActionHead::Categorical, "Choice", "One option among several: left, stay or right."},
-};
-
 /** @brief Keeps what a name accepts while it is typed: a space becomes '_'; a list keeps its commas and its spaces too. */
 int KeepNameLetters(ImGuiInputTextCallbackData* data)
 {
@@ -89,9 +76,11 @@ bool NumberEntered()
     return ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
 }
 
+/** @brief Whether the row looks like a new one: nothing typed, the weight and the kind it starts with. */
 bool Untouched(TaskRows::Row const& row)
 {
-    return row.name[0] == '\0' && row.values[0] == '\0';
+    static TaskRows::Row const fresh;
+    return row.name[0] == '\0' && row.values[0] == '\0' && row.weight == fresh.weight && row.head == fresh.head;
 }
 
 void AddRow(editor::TaskDraft& draft, TaskSection section, TaskRows::Row const& row)
@@ -158,23 +147,9 @@ bool TaskRows::DrawValues(Row& row, bool focus)
     if (section_ == TaskSection::Action)
     {
         ImGui::SetNextItemWidth(-1.F);
-        auto const current = std::find_if(std::begin(Kinds), std::end(Kinds), [&row](Kind const& kind) { return kind.head == row.head; });
-        if (ImGui::BeginCombo("##kind", current->label))
-        {
-            for (Kind const& kind : Kinds)
-            {
-                // The list is a window of its own: its group does not see that the row changed.
-                if (ImGui::Selectable(kind.label, kind.head == row.head))
-                {
-                    row.head = kind.head;
-                    Check();
-                }
-                ItemTooltip(kind.help);
-            }
-            ImGui::EndCombo();
-        }
+        // The list is a window of its own: its group does not see that the row changed.
+        if (TaskActionSelector(row.head)) Check();
         kindCenter_ = ItemCenter();
-        ItemTooltip(current->help);
         ImGui::TableNextColumn();
         if (row.head == ActionHead::Categorical)
         {

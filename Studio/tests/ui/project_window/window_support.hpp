@@ -360,12 +360,11 @@ ImVec2 FindByTooltip(View& view, std::string const& help)
 }
 
 /**
- * @brief Opens, as the mouse does, a group folded in the form of a settings file.
- * @param above JSON pointers of the groups that hold it, outermost first.
- * @param path JSON pointer of the group to open.
+ * @brief Opens, as the mouse does, a fold of the page.
+ * @param above Identifiers of what holds it, outermost first.
  */
 template<typename View>
-inline void OpenGroup(View& view, std::vector<std::string> const& above, std::string const& path)
+inline void OpenFold(View& view, std::vector<std::string> const& above, std::string const& label)
 {
     ImGuiIO& io = ImGui::GetIO();
     for (float y = 3.F; y < io.DisplaySize.y; y += 8.F)
@@ -378,14 +377,51 @@ inline void OpenGroup(View& view, std::vector<std::string> const& above, std::st
             if (window == nullptr || ImGui::GetCurrentContext()->HoveredId == 0) continue;
             ImGuiID scope = window->ID;
             for (std::string const& group : above) scope = ImHashStr(group.c_str(), 0, scope);
-            if (ImGui::GetCurrentContext()->HoveredId != ImHashStr(("###" + path).c_str(), 0, ImHashStr("fold", 0, scope))) continue;
+            if (ImGui::GetCurrentContext()->HoveredId != ImHashStr(label.c_str(), 0, ImHashStr("fold", 0, scope))) continue;
             Click(view, ImVec2(x, y));
             return;
         }
     }
     io.AddMousePosEvent(-1.F, -1.F);
     Frame(view);
-    Check(false, "the form has the group " + path);
+    Check(false, "the page has the fold " + label);
+}
+
+/**
+ * @brief Opens, as the mouse does, a group folded in the form of a settings file.
+ * @param above JSON pointers of the groups that hold it, outermost first.
+ * @param path JSON pointer of the group to open.
+ */
+template<typename View>
+inline void OpenGroup(View& view, std::vector<std::string> const& above, std::string const& path)
+{
+    OpenFold(view, above, "###" + path);
+}
+
+/** @brief Where an item of the tables of the page is, by its label and by the entry of its row; negative without one. */
+inline ImVec2 FindInTables(studio::ProjectWindow& window, char const* label, char const* entry = nullptr)
+{
+    ImGuiContext& context = *ImGui::GetCurrentContext();
+    ImGuiIO& io = ImGui::GetIO();
+    for (int index = 0; index < context.Tables.GetMapSize(); ++index)
+    {
+        ImGuiTable const* const table = context.Tables.TryGetMapData(index);
+        if (table == nullptr || table->LastFrameActive != context.FrameCount) continue;
+        ImRect const area = table->OuterRect;
+        ImGuiID const wanted = ImHashStr(label, 0, entry ? ImHashStr(entry, 0, table->ID) : table->ID);
+        for (float y = area.Min.y + 3.F; y < std::min(area.Max.y, io.DisplaySize.y); y += 6.F)
+        {
+            for (float x = area.Min.x + 3.F; x < area.Max.x; x += 10.F)
+            {
+                io.AddMousePosEvent(x, y);
+                Frame(window);
+                if (context.HoveredId == wanted) return ImVec2(x, y);
+            }
+        }
+    }
+    io.AddMousePosEvent(-1.F, -1.F);
+    Frame(window);
+    return ImVec2(-1.F, -1.F);
 }
 
 /** @brief Whether the parts stand in `text` in that order. */

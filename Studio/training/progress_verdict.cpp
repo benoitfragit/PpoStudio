@@ -69,16 +69,8 @@ void TrainingDashboardView::DrawVerdict(ProgressPage const& page)
     editor::RunSummary const summary = !error_.empty()
         ? editor::RunSummary{editor::Health::Watch, "The journal cannot be read any further.", error_}
         : Trains() || Starting() ? summary_ : endedSummary_;
-    ImVec2 const corner = ImGui::GetCursorScreenPos();
-    float const right = corner.x + ImGui::GetContentRegionAvail().x;
+    DrawCorner(page);
     StatusLine(summary.health, summary.headline.c_str());
-    if (page.corner)
-    {
-        ImVec2 const next = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(right - page.cornerWidth, corner.y + (ImGui::GetTextLineHeight() - ImGui::GetFrameHeight()) * 0.5F));
-        page.corner();
-        ImGui::SetCursorScreenPos(next);
-    }
     // One line whatever its length: cut, it is whole in its tooltip.
     TrimmedText(summary.sentence.c_str(), ImGui::GetContentRegionAvail().x, MutedText);
     ImGui::Spacing();
@@ -92,27 +84,41 @@ void TrainingDashboardView::DrawVerdict(ProgressPage const& page)
     EndCard();
 }
 
+void TrainingDashboardView::DrawCorner(ProgressPage const& page)
+{
+    if (!page.corner) return;
+    ImVec2 const content = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(content.x + ImGui::GetContentRegionAvail().x - page.cornerWidth,
+        content.y + (ImGui::GetTextLineHeight() - ImGui::GetFrameHeight()) * 0.5F));
+    page.corner();
+    ImGui::SetCursorScreenPos(content);
+}
+
 void TrainingDashboardView::DrawFigures()
 {
     constexpr int Figures = 4;
     bool const measured = !log_->updates.empty();
     // The place of a figure in a narrow page is short of the whole name.
     float const place = ImGui::GetContentRegionAvail().x / static_cast<float>(Figures) - ImGui::GetStyle().ItemSpacing.x;
-    char const* const returned = ImGui::CalcTextSize("Return per episode").x < place ? "Return per episode" : "Return";
+    // A copy plays no episode: it has no return and no steps, but an agreement with its teacher.
+    char const* const whole = copies_ ? "Agreement with the teacher" : "Return per episode";
+    char const* const name = ImGui::CalcTextSize(whole).x < place ? whole : copies_ ? "Agreement" : "Return";
     BeginFigures("figures", Figures);
     DrawFigure({"Update", measured ? std::to_string(log_->updates.back().update) : NoFigure, StateText(), editor::Health::Unknown,
         "The updates of the network so far. The state is the one of the run, with the age of its last update."});
-    DrawFigure({"Trained", measured ? editor::FormatDuration(log_->updates.back().elapsedSeconds) : NoFigure, ShortCount(steps_) + " steps",
-        editor::Health::Unknown, "The time the training took, and the steps its agents took in the environments."});
-    if (health_.empty()) DrawFigure({returned, NoFigure, "no update yet"});
+    DrawFigure({"Trained", measured ? editor::FormatDuration(log_->updates.back().elapsedSeconds) : NoFigure,
+        copies_ ? std::string() : ShortCount(steps_) + " steps", editor::Health::Unknown,
+        copies_ ? "The time the training took." : "The time the training took, and the steps its agents took in the environments."});
+    if (health_.empty()) DrawFigure({name, NoFigure, "no update yet"});
     else
     {
-        editor::HealthCard const& card = health_.front();
-        DrawFigure({returned, card.value, TrendText(card), editor::Health::Unknown, card.message});
+        // The agreement is the last card of a copy: one that diverged says so before.
+        editor::HealthCard const& card = copies_ ? health_.back() : health_.front();
+        DrawFigure({name, card.value, TrendText(card), editor::Health::Unknown, card.message});
     }
-    if (goal_)
-        DrawFigure({goal_->name, goal_->value, goal_->target, goal_->reached ? editor::Health::Good : editor::Health::Watch,
-            "The test '" + goal_->suite + "' at update " + std::to_string(goal_->update) + "."});
+    if (standing_)
+        DrawFigure({standing_->name, standing_->value, standing_->target, standing_->reached ? editor::Health::Good : editor::Health::Watch,
+            "The test '" + standing_->suite + "' at update " + std::to_string(standing_->update) + "."});
     else DrawFigure({"Goal", NoFigure, "no test yet", editor::Health::Unknown, "The tests of Evaluation that run during a training say how far the goal is."});
     EndFigures();
 }

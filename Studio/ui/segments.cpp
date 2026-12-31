@@ -33,7 +33,7 @@ bool DrawChoice(Segment const& choice, bool chosen)
     float const em = ImGui::GetFontSize();
     ImVec2 const corner = ImGui::GetCursorScreenPos();
     ImVec2 const size(WidthOf(choice), ImGui::GetFrameHeight());
-    bool const pressed = ImGui::InvisibleButton(choice.label.c_str(), size);
+    bool const pressed = ImGui::InvisibleButton("choice", size);
     bool const hovered = ImGui::IsItemHovered();
     ItemTooltip(choice.help.c_str());
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
@@ -58,7 +58,7 @@ std::optional<std::size_t> DrawList(char const* id, std::vector<Segment> const& 
     {
         for (std::size_t index = 0; index < choices.size(); ++index)
         {
-            if (ImGui::Selectable(choices[index].label.c_str(), index == chosen)) picked = index;
+            if (ImGui::Selectable((choices[index].label + "###" + std::to_string(index)).c_str(), index == chosen)) picked = index;
             ItemTooltip(choices[index].help.c_str());
         }
         ImGui::EndCombo();
@@ -94,7 +94,10 @@ std::optional<std::size_t> Segments(char const* id, std::vector<Segment> const& 
     for (std::size_t index = 0; index < choices.size(); ++index)
     {
         if (index != 0) ImGui::SameLine(0.F, 0.F);
+        // Known by its rank: a count in its name may change during a click.
+        ImGui::PushID(static_cast<int>(index));
         if (DrawChoice(choices[index], index == chosen)) clicked = index;
+        ImGui::PopID();
         lastCenters.push_back(ItemCenter());
     }
     ImGui::GetWindowDrawList()->AddRect(corner, opposite, ImGui::GetColorU32(FrameOutline), ImGui::GetStyle().FrameRounding);

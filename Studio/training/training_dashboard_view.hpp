@@ -71,7 +71,7 @@ struct ProgressPage final
     std::string stage;
     /** @brief The project trains a team: its blocks are probed by a setting of the training, those of one agent by a launch setting. */
     bool team = false;
-    /** @brief What the window draws at the right end of the verdict, and its width in pixels; nothing when empty. */
+    /** @brief What the window draws at the right end of the first card, and its width in pixels; nothing when empty. */
     std::function<void()> corner;
     float cornerWidth = 0.F;
 };
@@ -109,8 +109,6 @@ public:
     bool DrawHeader(ViewAction const& viewer = {"Open viewer", nullptr, true, false, ViewAction::Place::Hidden, std::nullopt});
     /** @brief Draws the verdict of the run and the view chosen in the current ImGui window. */
     void Draw(ProgressPage const& page = {});
-    /** @brief "Update 4210 · trained 3 h 05": the run in a few words, for the header of the page; empty without journal. */
-    std::string Subtitle() const;
     /**
      * @brief The Training setting a verdict link asked to open, once.
      * @return The name of a PPO parameter ("actor_learning_rate") after a click on such a link, else nothing.
@@ -180,8 +178,8 @@ public:
     void OfferConnection(bool offered) noexcept { connectionOffered_ = offered; }
     /** @brief True once after a click on "Connect a terminal run". */
     bool TakeConnectionRequest() noexcept { return std::exchange(connectionRequested_, false); }
-    /** @brief Whether the training passed the last stage of its curriculum: a run that missed its goal is then not told to train longer. */
-    void SetCurriculumCompleted(bool completed);
+    /** @brief What the training is for: its summary says, once it ended, whether it got there. */
+    void SetGoal(editor::RunGoal goal);
     /** @brief Whether the journal on screen belongs to a run that still trains, also one started elsewhere. */
     bool Trains() const;
     /**
@@ -198,7 +196,9 @@ public:
 
 private:
     /** @brief The page of a project without a journal: what to do to get one. */
-    void DrawNothingYet();
+    void DrawNothingYet(ProgressPage const& page);
+    /** @brief What the window draws at the right end of the first line of the card that opens the page. */
+    static void DrawCorner(ProgressPage const& page);
     /** @brief The first card: the verdict, its reason, the figures of the run and the stage of its curriculum. */
     void DrawVerdict(ProgressPage const& page);
     void DrawFigures();
@@ -315,11 +315,11 @@ private:
     /** @brief The summary once the run no longer trains (editor::SummariseEndedRun). */
     editor::RunSummary endedSummary_;
     /** @brief Where the run stands on its goal, once it was tested, and the steps it was trained on. */
-    std::optional<editor::GoalStanding> goal_;
+    std::optional<editor::GoalStanding> standing_;
     std::size_t steps_ = 0;
     /** @brief A block of the last probes has a remark. */
     bool probesMarked_ = false;
-    bool curriculumCompleted_ = false;
+    editor::RunGoal goal_;
     std::vector<editor::LearningQuestion> questions_;
     std::vector<editor::ChannelShare> breakdown_;
     /** @brief Time of the last update that has a timing, and of the whole run (Speed). */

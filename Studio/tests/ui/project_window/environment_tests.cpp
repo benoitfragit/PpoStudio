@@ -25,32 +25,6 @@ ImGuiTable* TableWithWeights()
     return nullptr;
 }
 
-/** @brief Where an item of the tables of the page is, by its label and by the entry of its row; negative without one. */
-ImVec2 FindInTables(studio::ProjectWindow& window, char const* label, char const* entry = nullptr)
-{
-    ImGuiContext& context = *ImGui::GetCurrentContext();
-    ImGuiIO& io = ImGui::GetIO();
-    for (int index = 0; index < context.Tables.GetMapSize(); ++index)
-    {
-        ImGuiTable const* const table = context.Tables.TryGetMapData(index);
-        if (table == nullptr || table->LastFrameActive != context.FrameCount) continue;
-        ImRect const area = table->OuterRect;
-        ImGuiID const wanted = ImHashStr(label, 0, entry ? ImHashStr(entry, 0, table->ID) : table->ID);
-        for (float y = area.Min.y + 3.F; y < std::min(area.Max.y, io.DisplaySize.y); y += 6.F)
-        {
-            for (float x = area.Min.x + 3.F; x < area.Max.x; x += 10.F)
-            {
-                io.AddMousePosEvent(x, y);
-                Frame(window);
-                if (context.HoveredId == wanted) return ImVec2(x, y);
-            }
-        }
-    }
-    io.AddMousePosEvent(-1.F, -1.F);
-    Frame(window);
-    return ImVec2(-1.F, -1.F);
-}
-
 /** @brief Opens the "..." menu of the header, whose first action is the check. @return The text of the page and of the menu. */
 std::string OpenHeaderMenu(studio::ProjectWindow& window)
 {
@@ -343,8 +317,9 @@ void SwitchingRewardRows(studio::ProjectWindow& window)
     std::ofstream(file, std::ios::binary) << original;
 }
 
-/** @brief What stands where an estimate is not known yet. */
+/** @brief What stands where an estimate is not known yet, and where the game could not be played. */
 constexpr char NoEstimate[] = "\xE2\x80\x94";
+constexpr char NotPlayed[] = "not played";
 
 /** @brief Whether the page of the rewards has the estimate of every one. */
 bool HasEstimates(std::string const& page)
@@ -399,6 +374,28 @@ void EstimatesMoveNothing(std::filesystem::path const& folder, std::vector<std::
     RewardLayout const then = LayoutOfRewards();
     Check(first.columns > 0 && first.height > 0.F && first == then,
         "the weights stay where they were: " + first.Text() + ", then " + then.Text());
+}
+
+/** @brief A game that random play cannot start: the page of the rewards says so where it had promised the estimates, without moving. */
+void RewardsOfAGameThatCannotBePlayed(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    CopyReach(folder);
+    // The library was built for a task without this reward: it refuses to play.
+    auto task = ReadOrderedJson(folder / "task.json");
+    task["rewards"]["Bonus"] = {{"weight", 1.0}};
+    WriteOrderedJson(folder / "task.json", task);
+    studio::ProjectWindow window(folder, programs);
+    (void)TaskTab(window, "Rewards");
+    Frame(window);
+    RewardLayout const first = LayoutOfRewards();
+    auto const refused = [&] { return Occurrences(Shown(window), NotPlayed) == task["rewards"].size(); };
+    Check(PollUntil(window, refused, std::chrono::seconds(15)), "each reward says that the game was not played: " + Shown(window));
+    Frame(window);
+    Check(first.columns > 0 && LayoutOfRewards() == first, "without moving a field: " + first.Text() + ", then " + LayoutOfRewards().Text());
+    std::string const help = TooltipAt(window, FindInTables(window, "##longest-episode"));
+    Check(help.find("The game could not be played at random: Check environment says why.") != std::string::npos
+            && help.find("Known once") == std::string::npos,
+        "and the length of an episode says why it stays empty: " + help);
 }
 
 /** @brief A weight changed on the Rewards page: the next Train takes it, resumed, and the run after keeps it. */
@@ -458,7 +455,8 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
         WriteOrderedJson(folder / "task.json", reordered);
         (void)window.ChangeRewardWeight("Time", 1.0);
         std::string const other = written(reordered);
-        Check(other.find("Time spent") < other.find("Progress to the target") && Occurrences(other, NoEstimate) == names.size(),
+        Check(other.find("Time spent") < other.find("Progress to the target")
+                && Occurrences(other, NoEstimate) + Occurrences(other, NotPlayed) == names.size(),
             "rewards in another order: the page follows, without the measure of the former task: " + other);
         std::string const back = written(original);
         Check(HasEstimates(back), "and the measure is back with the task it is of: " + back);
@@ -473,7 +471,11 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     Check(page().find("At the next Train: Time spent 0.25 (now 1).") != std::string::npos, "the page says when it applies: " + page());
     Check(quiet.columns > 0 && LayoutOfRewards() == quiet, "without moving a field: " + quiet.Text() + ", then " + LayoutOfRewards().Text());
     Check(window.TrainStart().find("Time spent 0.25") != std::string::npos, "and so does Train: " + window.TrainStart());
-    train();
+    Check(window.Launch(schema::ProjectCommand::Train), "Train starts with it: " + window.Status());
+    std::string const during = page();
+    Check(during.find("Open progress") != std::string::npos && during.find("At the next Train") == std::string::npos,
+        "while the training that took it runs, nothing waits for the next one: " + during);
+    WaitForProgram(window);
     Check(given() && inForce() == 0.25, "the resumed training takes it: " + window.Status());
     Check(page().find("At the next Train") == std::string::npos, "then it no longer waits: " + page());
     train();
@@ -510,6 +512,64 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     train();
     Check(artifacts::ReadArtifactHeader(window.Project().LatestCheckpoint()).updates <= updates && !window.StatusIsError(),
         "and the next Train does: " + window.Status());
+}
+
+/** @brief What the page says of the weights stays true while a program runs: only the training that took one no longer waits. */
+void WeightsWhileAProgramRuns(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    CopyReach(folder);
+    {
+        studio::ProjectWindow window(folder, programs);
+        Check(window.Launch(schema::ProjectCommand::Train), "Train starts: " + window.Status());
+        WaitForProgram(window);
+        Check(window.ChangeRewardWeight("Time", 0.25), "a weight is changed: " + window.Status());
+        std::string const waits = TaskTab(window, "Rewards");
+        Check(waits.find("At the next Train: Time spent 0.25 (now 1).") != std::string::npos, "it waits: " + waits);
+        Check(window.Launch(schema::ProjectCommand::Evaluate), "an evaluation starts: " + window.Status());
+        std::string const evaluating = TaskTab(window, "Rewards");
+        Check(window.Running(), "the evaluation runs");
+        Check(evaluating.find("At the next Train: Time spent 0.25 (now 1).") != std::string::npos,
+            "an evaluation takes no weight: it still waits: " + evaluating);
+        WaitForProgram(window);
+        Check(window.Launch(schema::ProjectCommand::Train), "Train starts again: " + window.Status());
+        WaitForProgram(window);
+    }
+    auto task = ReadOrderedJson(folder / "task.json");
+    task["rewards"]["Time"]["weight"] = 0.75;
+    WriteOrderedJson(folder / "task.json", task);
+    std::filesystem::last_write_time(folder / "task.json", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
+    studio::ProjectWindow opened(folder, programs);
+    std::string const text = TaskTab(opened, "Rewards");
+    Check(text.find("The training keeps Time spent 0.25.") != std::string::npos, "the training keeps its weight: " + text);
+    Check(opened.Launch(schema::ProjectCommand::Train), "Train goes on: " + opened.Status());
+    std::string const during = TaskTab(opened, "Rewards");
+    Check(opened.Running(), "the training runs");
+    Check(during.find("The training keeps Time spent 0.25.") != std::string::npos,
+        "while it runs with 0.25, the page that shows 0.75 says so: " + during);
+    WaitForProgram(opened);
+}
+
+/** @brief A training whose length was reached before it started trained nothing, also when it takes another weight. */
+void NothingTrainedWithAnotherWeight(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    CopyReach(folder);
+    schema::Project project = schema::LoadProject(folder);
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--until-update", "1"}};
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, programs);
+    auto const train = [&] {
+        Check(window.Launch(schema::ProjectCommand::Train), "Train starts: " + window.Status());
+        WaitForProgram(window);
+        return window.Status();
+    };
+    std::string const first = train();
+    Check(first.find("Nothing was trained") == std::string::npos, "the first one trains: " + first);
+    std::string const again = train();
+    Check(again.find("Nothing was trained") == 0, "its length is reached: " + again);
+    Check(window.ChangeRewardWeight("Time", 0.25), "a weight is changed: " + window.Status());
+    std::string const weighted = train();
+    Check(weighted.find("Nothing was trained") == 0, "it is still reached with another weight: " + weighted);
+    Check(artifacts::ReadArtifactHeader(window.Project().LatestCheckpoint()).updates == 1, "no update was made");
 }
 
 /** @brief "Check environment" plays the library of the project: before it is built the button says so and starts nothing. */
@@ -586,7 +646,8 @@ void EntryDialog(std::filesystem::path const& folder)
     (void)type("wind");
     answer(studio::FormAnswer::Accept);
     text = Shown(window);
-    Check(text.find("Save 'wind'?") != std::string::npos && text.find("Change the game and the network to match.") != std::string::npos
+    Check(text.find("Save 'wind'?") != std::string::npos
+            && text.find("Change the game and the network to match. Then build the environment again.") != std::string::npos
             && observations() == "target clock ",
         "another observation changes the network: the dialog asks first: " + text);
     answer(studio::FormAnswer::Other);
@@ -618,6 +679,18 @@ void EntryDialog(std::filesystem::path const& folder)
     Check(bin.x > 0.F && text.find("The only action: add another one first.") != std::string::npos, "the bin of the only action says why it is dimmed: " + text);
     Click(window, bin);
     Check(!open(), "and does nothing");
+
+    // A game in Python is not built.
+    schema::Project project = schema::LoadProject(folder);
+    project.environmentLibrary = "game.py";
+    schema::SaveProject(project);
+    studio::ProjectWindow python(folder, {RunnerProgram()});
+    (void)TaskTab(python, "Observations");
+    Click(python, FindInTables(python, "delete", "clock"));
+    text = Shown(python);
+    Check(text.find("Delete 'clock'?") != std::string::npos && text.find("Change the game and the network to match.") != std::string::npos
+            && text.find("build the environment") == std::string::npos,
+        "there is nothing to build for a game in Python: " + text);
 }
 
 /** @brief A task that does not read: its three pages say why they are empty, and the first one has the mark. */
@@ -641,6 +714,31 @@ void TaskThatDoesNotRead(std::filesystem::path const& folder)
             Check(Occurrences(hovered, Problem) == (tab == Section::Task ? 2U : 1U), "one problem has one mark: " + hovered);
         }
     }
+    Check(TooltipAt(window, FindItem(window, "Check environment")).find("needs a valid task.json first") != std::string::npos,
+        "nothing can be checked, and the button says why");
+    // The pages that need the task say it with the same words, and the Overview names the file.
+    for (auto const& [page, why] : {std::pair{Section::Network, "The network needs a valid task.json first."},
+             std::pair{Section::Evaluation, "The suites need a valid task.json first."}, std::pair{Section::Overview, "task.json cannot be read"}})
+    {
+        window.Show(page);
+        std::string const text = Shown(window);
+        Check(Occurrences(text, why) == 1, std::string("the page says \"") + why + "\": " + text);
+    }
+}
+
+/** @brief A project without a suite: the page offers to add one, and does not say the same thing above it. */
+void ProjectWithoutSuite(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    for (auto const& file : std::filesystem::directory_iterator(folder / "eval")) std::filesystem::remove(file.path());
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Evaluation);
+    std::string const text = Shown(window);
+    Check(Occurrences(text, "No suite yet") == 1 && text.find("[ Add a suite ]") != std::string::npos
+            && text.find("no evaluation suite") == std::string::npos,
+        "the missing suite is said once: " + text);
+    std::string const hovered = HoverMenuEntry(window, Section::Evaluation);
+    Check(hovered.find("no evaluation suite") != std::string::npos, "and its entry of the menu keeps the mark: " + hovered);
 }
 
 /** @brief The rewards and the evaluation link to each other: the metrics of the one are what the other judges. */
@@ -695,12 +793,16 @@ void Checks(std::filesystem::path const& root)
     std::vector<std::filesystem::path> const programs{RunnerProgram()};
     EnvironmentCheckOnTask();
     EstimatesMoveNothing(root / "estimates", programs);
+    RewardsOfAGameThatCannotBePlayed(root / "not_played", programs);
     RewardWeightsOnTheTaskPage(root / "weights", programs);
+    WeightsWhileAProgramRuns(root / "weights_while", programs);
+    NothingTrainedWithAnotherWeight(root / "nothing", programs);
     AddCurriculumFromTask(root / "add_curriculum");
     ActionKindEditing(root / "action_kind");
     NoCheckBeforeTheBuild(root / "check_before_build");
     EntryDialog(root / "entry_dialog");
     TaskThatDoesNotRead(root / "broken_task");
+    ProjectWithoutSuite(root / "no_suite");
     LinksOfTheMetrics(root / "metrics_links");
     NarrowPages(root / "narrow");
 }

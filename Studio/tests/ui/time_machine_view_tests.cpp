@@ -650,8 +650,12 @@ void HistoryThenTimeline(fs::path const& root)
     // The task changed since: the page says so, and why; back to the task it played, no remark.
     page.context.sources.taskContract = "another task";
     text = Frame(page);
-    Check(Has(text, "The task changed since this timeline was built") && Has(text, "Build timeline again"),
-        "a timeline of another task is outdated, and the page says why: " + text);
+    Check(Has(text, "It clicked at update 10") && Has(text, "The task changed since this timeline was built") && Has(text, "Build timeline again"),
+        "a timeline of another task is outdated, and the page says why beside what it shows: " + text);
+    page.context.building = true;
+    text = Frame(page);
+    Check(Has(text, "It clicked at update 10") && Has(text, "Building the timeline"), "built again, it still says where it clicked: " + text);
+    page.context.building = false;
     page.context.sources = Recorded();
     text = Frame(page);
     Check(!Has(text, "changed since"), "the task it played: no remark");

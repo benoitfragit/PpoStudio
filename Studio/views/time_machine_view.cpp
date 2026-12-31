@@ -460,14 +460,14 @@ std::optional<TimeMachineAction> TimeMachineView::DrawTimeline(TimeMachineContex
         EndCard();
         return action;
     }
-    // One line, whatever it says: a build that starts does not move the curve.
+    StatusLine(model_.Passes() ? editor::Health::Good : editor::Health::Unknown, model_.headline.c_str());
+    // One line for the two: the build of an outdated timeline does not move the curve.
     if (context.building) DrawBuildProgress(context);
     else if (model_.Outdated())
     {
         StatusLine(editor::Health::Watch, model_.outdatedReason.c_str(), "Build timeline again.");
         ItemTooltip("It plays the snapshots kept, on the suite and the task as they are now.");
     }
-    else StatusLine(model_.Passes() ? editor::Health::Good : editor::Health::Unknown, model_.headline.c_str());
     DrawStrip();
     DrawSlider();
     action = DrawSnapshotActions(context);

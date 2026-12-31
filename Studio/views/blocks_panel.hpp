@@ -77,6 +77,9 @@ public:
     /** @brief The project's components/ folder: its libraries are offered, and "Add a library..." copies one there. */
     void SetComponentFolder(std::filesystem::path folder);
 
+    /** @brief Copies `library` into the components folder and uses it; another file of its name there is never replaced. */
+    void UseLibrary(std::filesystem::path const& library);
+
     /** @brief Middle of a block of the list in the last Draw, in screen pixels; zero when not drawn. */
     ImVec2 OfferCenter(std::string const& title) const;
     /** @brief Middle of the field where a library is typed, in the last Draw. */
@@ -93,8 +96,6 @@ private:
     void DrawProjectLibraries();
     /** @brief Reads the components folder again. */
     void ScanComponentFolder();
-    /** @brief Copies `library` into the components folder (unless it is there) and uses it. */
-    void UseLibrary(std::filesystem::path const& library);
 
     GraphEdits& edits_;
     /** @brief Search text, folded families and scroll: kept while the panel shows something else. */

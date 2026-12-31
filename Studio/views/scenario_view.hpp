@@ -57,7 +57,7 @@ public:
     bool CurriculumDirty() const noexcept { return externalDirty_; }
     /** @brief Number of values of the scenario that differ from the file. */
     std::size_t UnsavedScenarioChanges() const;
-    /** @brief Text typed in "Find a setting": only the settings whose name or place contains it are listed. */
+    /** @brief Text typed in "Search settings": only the settings whose name or place contains it are listed. */
     void SetFind(std::string const& text);
     /** @brief Shows or hides the whole file under the editable settings, as its link would. */
     void SetWholeFileShown(bool shown) noexcept { wholeFileShown_ = shown; }
@@ -252,7 +252,7 @@ private:
     void DrawEnvironmentHeader();
     /** @brief Under the header: the search, a card per group of editable settings, then the whole file. */
     void DrawEnvironmentSettings();
-    /** @brief "Find a setting", with the room of what the environment answers to a Save it refuses. */
+    /** @brief "Search settings", with the room of what the environment answers to a Save it refuses. */
     void DrawEnvironmentSearch();
     /**
      * @brief The card of a group of editable settings: a row per setting that matches the search.
@@ -290,7 +290,7 @@ private:
     bool statusIsError_ = false;
     /** @brief What the last Save of the settings of the environment answered: status_ also speaks of the curriculum. */
     std::string settingsAnswer_;
-    /** @brief Text of "Find a setting", and whether the whole file is shown. */
+    /** @brief Text of "Search settings", and whether the whole file is shown. */
     std::array<char, 64> find_{};
     bool wholeFileShown_ = false;
     nlohmann::ordered_json learnerSettings_;

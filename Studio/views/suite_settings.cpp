@@ -15,7 +15,6 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <utility>
@@ -72,13 +71,6 @@ float MetricWidth()
     return std::clamp(ImGui::GetContentRegionAvail().x - others, em * SmallestMetricInEms, em * WidestMetricInEms);
 }
 
-/** @brief The name of a suite as some disks know its file: without the case of its letters. */
-std::string FileKey(std::string name)
-{
-    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-    return name;
-}
-
 } // namespace
 
 bool SuiteSettings::Draw(std::size_t index)
@@ -115,9 +107,7 @@ std::string SuiteSettings::NameProblem(std::size_t suite) const
     std::string const& name = document_.Suites()[suite].name;
     // The results of a suite are filed under its name: the same rule for both.
     if (eval::EvaluationReportPath({}, name).empty()) return name.empty() ? "Give it a name" : "Letters, digits and _ only";
-    for (std::size_t other = 0; other < document_.Suites().size(); ++other)
-        if (other != suite && FileKey(document_.Suites()[other].name) == FileKey(name)) return "Another suite has this name";
-    return {};
+    return document_.SharesItsFile(suite) ? "Another suite has this name" : "";
 }
 
 std::string SuiteSettings::Problem(std::size_t suite) const
@@ -306,16 +296,22 @@ void SuiteSettings::DrawCriterion(std::vector<editor::EditableRank>& ranking, st
     if (IconButton("remove", StudioIcon::Remove, "Remove this criterion")) removed = index;
 }
 
+std::vector<editor::EditableRank> SuiteSettings::CriteriaToKeep(editor::EditableSuite const& suite) const
+{
+    if (!unchecked_.ranking.empty() && unchecked_.suite == suite.name) return unchecked_.ranking;
+    // Which one is the best: the metric of the first condition, until another is chosen.
+    if (!suite.gates.empty()) return {{suite.gates.front().metric, suite.gates.front().atLeast}};
+    return {{"mean_return", true}};
+}
+
 void SuiteSettings::DrawBest(editor::EditableSuite& suite)
 {
     Label("Keep as BEST");
     bool keep = !suite.ranking.empty();
     if (ImGui::Checkbox("the best agent that passes during the training", &keep))
     {
-        suite.ranking.clear();
-        // Which one is the best: the metric of the first condition, until another is chosen.
-        if (keep && !suite.gates.empty()) suite.ranking.push_back({suite.gates.front().metric, suite.gates.front().atLeast});
-        else if (keep) suite.ranking.push_back({"mean_return", true});
+        if (keep) suite.ranking = CriteriaToKeep(suite);
+        else unchecked_ = {suite.name, std::exchange(suite.ranking, {})};
     }
     hotspots_.keepBest = ImVec2(ImGui::GetItemRectMin().x + ImGui::GetFrameHeight() * 0.5F, ItemCenter().y);
     ItemTooltip("An agent that passes takes the place of the BEST when it wins on the first of these metrics where they differ. "

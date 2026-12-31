@@ -89,6 +89,25 @@ expect_refusal("--task" "unknown argument '--task'")
 expect_refusal("--task;missing.json" "missing.json: cannot open the file")
 file(WRITE "${WORK}/not_a_task.json" "{}")
 expect_refusal("--task;not_a_task.json" "not_a_task.json: schema: expected")
+# An empty variable of the shell is a mistake, not a request for the default template.
+execute_process(COMMAND "${NEW}" refused --task "" WORKING_DIRECTORY "${WORK}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
+if (result EQUAL 0 OR NOT printed MATCHES "--task needs the path of your task.json" OR EXISTS "${WORK}/refused")
+    message(FATAL_ERROR "ppokit-new refused --task \"\" (${result}) must ask for a file:\n${printed}")
+endif()
+# What another program writes can be given as it comes: it is read once.
+if (EXISTS "/dev/stdin")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E cat "${task}" COMMAND "${NEW}" my_piped --task /dev/stdin
+        WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE result OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
+    file(SHA256 "${task}" given)
+    if (NOT result EQUAL 0)
+        message(FATAL_ERROR "ppokit-new must read a task from a pipe (${result}):\n${printed}")
+    endif()
+    file(SHA256 "${WORK}/my_piped/task.json" written)
+    if (NOT written STREQUAL given)
+        message(FATAL_ERROR "the task.json read from a pipe is not the one given")
+    endif()
+endif()
 
 # A path is always between double quotes, which bash, PowerShell and cmd read the same way:
 # a space, a parenthesis or an & in it would otherwise split the line or end it.

@@ -75,9 +75,6 @@ constexpr char const* ChartedMetrics[] = {"approx_kl", "clip_fraction", "entropy
 constexpr char const* KlFallback = "max_approx_kl";
 
 /** @brief The parts of the time of an update, as the `timing` block names them. */
-constexpr char const* DecideSeconds = "decide_seconds";
-constexpr char const* EnvironmentSeconds = "environment_seconds";
-constexpr char const* RecordSeconds = "record_seconds";
 constexpr char const* CollectionSeconds = "collection_seconds";
 constexpr char const* UpdateSeconds = "update_seconds";
 constexpr char const* StepsPerSecond = "environment_steps_per_second";
@@ -928,7 +925,7 @@ std::string RunReportHtml(runtime::RunLog const& log, RunReportOptions const& op
     html += HeaderSection(log, options) + "\n";
     auto const findings = LearningAssistant(log, cards, questions);
     // The summary of Progress in the Studio: a run that ended short of its test says so first.
-    html += VerdictSection(options.ended ? SummariseEndedRun(cards, log, !findings.empty(), options.curriculumCompleted)
+    html += VerdictSection(options.ended ? SummariseEndedRun(cards, log, !findings.empty(), options.goal)
                                          : SummariseRun(cards),
                 cards, questions)
         + "\n";

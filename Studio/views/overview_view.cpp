@@ -15,7 +15,6 @@
 #include "ppokit/editor/settings_layout.hpp"
 
 #include <imgui.h>
-#include <implot.h>
 
 #include <algorithm>
 #include <array>
@@ -37,8 +36,8 @@ using Json = nlohmann::ordered_json;
 constexpr char NoFigure[] = "\xE2\x80\x94";
 /** @brief Separator of the parts of a line ("validation · update 4200"). */
 constexpr char Dot[] = " \xC2\xB7 ";
-/** @brief Height of the curve, in pixels at the studio font size. */
-constexpr float CurveHeight = 190.F;
+/** @brief Height of the curve, in font sizes. */
+constexpr float TrainingCurveInEms = 11.F;
 /** @brief Widest progress bar of the curriculum line, in font sizes. */
 constexpr float CurriculumBarInEms = 16.F;
 /** @brief A bar shorter than this shows nothing: the line goes without it. */
@@ -120,17 +119,9 @@ std::optional<std::size_t> CountOf(Json const& object, char const* field)
 void DrawCurve(editor::Series const& series, char const* title)
 {
     ImGui::TextColored(MutedText, "%s", title);
-    float const height = CurveHeight * ImGui::GetFontSize() / StudioFontSize;
-    constexpr ImPlotFlags flags = ImPlotFlags_NoLegend | ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect
-        | ImPlotFlags_NoMouseText;
-    if (!ImPlot::BeginPlot("##mean-episode-reward", ImVec2(-1.F, height), flags))
-    {
-        return;
-    }
-    ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-    ImPlot::SetNextLineStyle(PrimaryAccent);
-    PlotCurve(title, series);
-    ImPlot::EndPlot();
+    if (!BeginCurvePlot("##mean-episode-reward", {TrainingCurveInEms})) return;
+    PlotAccent(series);
+    EndCurvePlot();
 }
 
 /** @brief One line: the stage, a thin bar of the progress towards the next one, and the two shares. */
@@ -368,7 +359,8 @@ OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkp
     }
     char const* const note = training ? "Last save of this training"
         : start == editor::TrainStart::Fresh ? "Train starts from scratch."
-        : curriculumCompleted ? "Curriculum completed" : "Train resumes here";
+        : curriculumCompleted ? "Curriculum completed"
+        : start == editor::TrainStart::Environment ? "The environment decides the start" : "Train resumes here";
     return {std::to_string(*checkpoint->update), note};
 }
 

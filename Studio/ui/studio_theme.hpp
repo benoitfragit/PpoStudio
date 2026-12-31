@@ -85,15 +85,6 @@ void TitleText(char const* text, float scale = 1.F);
 bool AccentButton(char const* label);
 
 /**
- * @brief One choice of a segmented control: tinted and accented when selected.
- * @param label Visible text (also the ImGui identifier).
- * @param selected True for the current choice.
- * @param tooltip Explanation on hover.
- * @return True when clicked.
- */
-bool ToggleChip(char const* label, bool selected, char const* tooltip);
-
-/**
  * @brief Keeps the dialogs and the tooltips out of the right side of the window, which the game covers during a training.
  * @details Said again in each frame: they have the whole window otherwise.
  * @param width Width of that side, in pixels; 0 for none.

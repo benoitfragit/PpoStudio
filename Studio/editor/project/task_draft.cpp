@@ -125,7 +125,7 @@ std::string Refusal(std::string const& text)
 {
     try
     {
-        (void)schema::GenerateTaskLayoutHeader(schema::ParseTaskSchema(text, "task.json"), "task.json");
+        schema::RequireNewProjectNames(schema::ParseTaskSchema(text, "task.json"));
         return {};
     }
     catch (std::exception const& error)
@@ -172,14 +172,32 @@ std::string ClashProblem(Entries const& entries, std::size_t row)
     return {};
 }
 
-/** @brief A draft whose other sections are filled in, to check one entry with the real rules. */
+/** @brief A draft whose other sections are filled in, to check one entry, as it is written, with the real rules. */
 TaskDraft Alone(TaskDraft const& draft, TaskSection section, std::size_t row)
 {
     TaskDraft alone{{{"seen", {"seen"}}}, {{"points", 1.0}}, {{"move", ActionHead::Gaussian, {"move"}, 3}}};
-    if (section == TaskSection::Observation) alone.observations = {draft.observations[row]};
+    if (section == TaskSection::Observation) alone.observations = {{draft.observations[row].name, WrittenValues(draft.observations)[row]}};
     if (section == TaskSection::Reward) alone.rewards = {draft.rewards[row]};
-    if (section == TaskSection::Action) alone.actions = {draft.actions[row]};
+    if (section == TaskSection::Action)
+    {
+        alone.actions = {draft.actions[row]};
+        alone.actions[0].values = WrittenValues(WithComponents(draft.actions))[row];
+    }
     return alone;
+}
+
+/** @brief The word `alone` is refused for, each one of its `entry` tried in turn: a value, else the name. */
+template<typename Entry>
+std::string RefusedWord(TaskDraft const& alone, Entry& entry)
+{
+    std::string const name = std::exchange(entry.name, "entry");
+    std::vector<std::string> const values = entry.values;
+    for (std::string const& value : values)
+    {
+        entry.values = {value};
+        if (!Refusal(TextOf(alone, "draft")).empty()) return value;
+    }
+    return name;
 }
 
 } // namespace
@@ -222,8 +240,13 @@ std::string EntryProblem(TaskDraft const& draft, TaskSection section, std::size_
     }
     }
     if (!problem.empty()) return problem;
-    // What is left is a name the generated C++ keeps for itself.
-    return Refusal(TextOf(Alone(draft, section, row), "draft")).empty() ? std::string() : "Choose another name: this one is reserved.";
+    // What is left is a word the generated C++ keeps for itself.
+    TaskDraft alone = Alone(draft, section, row);
+    if (Refusal(TextOf(alone, "draft")).empty()) return {};
+    std::string const word = section == TaskSection::Observation ? RefusedWord(alone, alone.observations[0])
+        : section == TaskSection::Action                         ? RefusedWord(alone, alone.actions[0])
+                                                                 : alone.rewards[0].name;
+    return "Choose another name: '" + word + "' is reserved.";
 }
 
 std::string DraftTaskText(TaskDraft const& draft, std::string const& project)

@@ -128,6 +128,7 @@ public:
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
     /** @brief The network cannot be changed here, permanently or during an active run. */
     bool ReadOnly() const noexcept override { return !readOnlyReason_.empty() || !editingAllowed_; }
+    std::string Locked() const override;
 
     /** @brief Zoom of the network shown (1 = 100 %). */
     float Zoom() const noexcept { return canvas_.Zoom(); }

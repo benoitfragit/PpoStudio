@@ -17,7 +17,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <string>
 #include <thread>
 
@@ -52,12 +51,6 @@ void Frame(studio::ProjectWindow& window, std::string* text = nullptr)
     }
     ImGui::End();
     ImGui::Render();
-}
-
-std::string ReadFile(std::filesystem::path const& path)
-{
-    std::ifstream stream(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
 std::filesystem::path CopyCart(std::filesystem::path const& into)

@@ -25,6 +25,8 @@ struct RewardModel final
     bool running = false;
     /** @brief What random play measured; null before, and when the game cannot be played. */
     editor::RewardProbe const* probe = nullptr;
+    /** @brief Whether the game could not be played at random: no measure will come before it changes. */
+    bool refused = false;
     /** @brief Discount of the training. */
     double gamma = 0.0;
     /** @brief The weights the next Train takes, or those the training keeps; empty when nothing differs. */

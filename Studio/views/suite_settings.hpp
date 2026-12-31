@@ -55,6 +55,8 @@ private:
     void DrawGates(editor::EditableSuite& suite);
     void DrawTraining(editor::EditableSuite& suite);
     void DrawBest(editor::EditableSuite& suite);
+    /** @brief The criteria the box "Keep as BEST" starts with: those it had when it was unchecked, else one on what the suite asks. */
+    std::vector<editor::EditableRank> CriteriaToKeep(editor::EditableSuite const& suite) const;
     /** @brief A line per condition under the name `label` ("and" from the second one on), then "+ Add a condition". */
     void DrawConditions(char const* label, std::vector<editor::EditableGate>& conditions);
     /** @brief One condition: metric, comparison, threshold and its bin. @return True when the bin was clicked. */
@@ -64,8 +66,16 @@ private:
     /** @brief A list of the metrics, `width` pixels wide. */
     void MetricChoice(std::string& metric, float width) const;
 
+    /** @brief The criteria of the box "Keep as BEST" last unchecked, and the name of its suite. */
+    struct UncheckedBest final
+    {
+        std::string suite;
+        std::vector<editor::EditableRank> ranking;
+    };
+
     editor::EvaluationDocument& document_;
     bool metricsAsked_ = false;
+    UncheckedBest unchecked_;
     Hotspots hotspots_;
 };
 

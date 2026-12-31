@@ -333,7 +333,7 @@ void TrainSettingsView::SetAt(std::size_t index, double value)
     if (document_.Algorithm() != nullptr) document_.SetOwn(index, value, same);
     else document_.Set(static_cast<PpoParameter>(index), value, same);
     // Changed: the mark of a link has done its work.
-    if (focused_ == index) focused_.reset();
+    if (Marked(index)) focused_.reset();
 }
 
 void TrainSettingsView::ResetAt(std::size_t index)
@@ -395,7 +395,7 @@ void TrainSettingsView::DrawName(std::size_t index)
             if (entry.level == editor::AdviceLevel::Warning
                 && std::find(entry.parameters.begin(), entry.parameters.end(), static_cast<PpoParameter>(index)) != entry.parameters.end())
                 plain += entry.message + "\n\n";
-    bool const focused = focused_ == index;
+    bool const focused = Marked(index);
     BeginSettingRow(help != nullptr ? help->title : spec.name, !plain.empty() || focused);
     if (focused && scrollToFocused_) focusedRowY_ = ImGui::GetItemRectMin().y;
     plain += PlainExplanation(spec.name, ValueAt(index));
@@ -473,6 +473,7 @@ std::vector<PpoParameter> TrainSettingsView::ActingSettings(std::vector<PpoParam
 void TrainSettingsView::FocusOn(std::size_t index)
 {
     focused_ = index;
+    focusedAlgorithm_ = document_.Algorithm();
     scrollToFocused_ = true;
     focusedRowY_.reset();
     std::vector<std::size_t> const main = Main();
@@ -488,6 +489,7 @@ void TrainSettingsView::Focus(std::string const& setting)
 {
     for (std::size_t index = 0; index < SettingCount(); ++index)
         if (setting == SpecAt(index).name) FocusOn(index);
+    if (setting == "probe_every" && document_.Algorithm() == nullptr) FocusOn(ProbesPlace);
 }
 
 void TrainSettingsView::SetTask(schema::TaskSchema const& task)
@@ -589,10 +591,12 @@ void TrainSettingsView::DrawProbes()
     std::size_t const every = document_.ProbeEvery();
     bool enabled = every != 0;
     ImGui::PushID("probes");
-    SettingLabel("Probe the network blocks",
-        "Measures every block of the actor and critic during a probed update: what it outputs and how much "
-        "gradient reaches it. Shown in Progress > Probes; a probed update is a little slower.\n"
-        "Teams (MAPPO) only. For a single agent, use Launch settings > Probes.");
+    bool const focused = Marked(ProbesPlace);
+    BeginSettingRow("Probe the network blocks", focused);
+    if (focused && scrollToFocused_) focusedRowY_ = ImGui::GetItemRectMin().y;
+    SettingExplanation("Measures every block of the actor and critic during a probed update: what it outputs and how much "
+                       "gradient reaches it. Shown in Progress > Probes; a probed update is a little slower.\n"
+                       "Teams (MAPPO) only. For a single agent, use Launch settings > Probes.");
     ImGui::BeginDisabled(!editingAllowed_);
     if (ImGui::Checkbox("##enabled", &enabled)) document_.SetProbeEvery(enabled ? DefaultProbeEvery : 0);
     if (enabled)
@@ -608,6 +612,7 @@ void TrainSettingsView::DrawProbes()
     bool const back = SettingState(enabled && editingAllowed_ ? SettingMark::Changed : SettingMark::Default, enabled && editingAllowed_ ? "off" : nullptr);
     ImGui::EndDisabled();
     if (back) document_.SetProbeEvery(0);
+    if (focused && document_.ProbeEvery() != every) focused_.reset();
     ImGui::PopID();
 }
 

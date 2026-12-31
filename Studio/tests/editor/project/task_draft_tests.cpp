@@ -138,7 +138,10 @@ void EntriesAreChecked()
         draft.observations[0].values.clear();
         for (int value = 0; value <= 1000; ++value) draft.observations[0].values.push_back("v" + std::to_string(value));
     }, "Keep at most 1000 values.");
-    RefusedEntry(Observation, 1, [](auto& draft) { draft.observations[1].name = "size"; }, "Choose another name: this one is reserved.");
+    RefusedEntry(Observation, 1, [](auto& draft) { draft.observations[1].name = "size"; }, "Choose another name: 'size' is reserved.");
+    // The headers of the project define them: its C++ would not compile.
+    RefusedEntry(Observation, 1, [](auto& draft) { draft.observations[1].values = {"x", "NAN"}; }, "Choose another name: 'NAN' is reserved.");
+    RefusedEntry(TaskSection::Reward, 1, [](auto& draft) { draft.rewards[1].name = "EOF"; }, "Choose another name: 'EOF' is reserved.");
 
     RefusedEntry(TaskSection::Reward, 0, [](auto& draft) { draft.rewards[0].name.clear(); }, "Give it a name.");
     RefusedEntry(TaskSection::Reward, 0, [](auto& draft) { draft.rewards[1].name = "goal"; }, "This name is already used.");
@@ -149,6 +152,22 @@ void EntriesAreChecked()
     RefusedEntry(Action, 1, [](auto& draft) { draft.actions[1].values.clear(); }, "Name what it sets, such as x, y.");
     RefusedEntry(Action, 2, [](auto& draft) { draft.actions[2].choices = 1; }, "Between 2 and 1000 choices.");
     RefusedEntry(Action, 2, [](auto& draft) { draft.actions[2].choices = 1001; }, "Between 2 and 1000 choices.");
+}
+
+/** @brief The words the generated C++ keeps for itself: the one to change is named, and a value is looked at as it is written. */
+void ReservedWordsAreNamed()
+{
+    auto const enemies = [](editor::TaskDraft& draft) { draft.observations[1] = {"enemies", {"near", "count"}}; };
+    RefusedEntry(TaskSection::Observation, 1, enemies, "Choose another name: 'count' is reserved.");
+    RefusedEntry(TaskSection::Action, 0, [](auto& draft) { draft.actions[0].values = {"thrust", "count"}; }, "Choose another name: 'count' is reserved.");
+    RefusedEntry(TaskSection::Action, 2, [](auto& draft) { draft.actions[2].name = "size"; }, "Choose another name: 'size' is reserved.");
+    editor::TaskDraft draft = Ship();
+    enemies(draft);
+    draft.observations.push_back({"allies", {"count"}});
+    Check(editor::EntryProblem(draft, TaskSection::Observation, 1).empty() && editor::EntryProblem(draft, TaskSection::Observation, 2).empty(),
+        "beside another count it is written enemies_count: " + editor::EntryProblem(draft, TaskSection::Observation, 1));
+    std::string const text = editor::DraftTaskText(draft, "lander");
+    Check(text.find(R"(["near", "enemies_count"])") != std::string::npos && text.find(R"(["allies_count"])") != std::string::npos, "both are in the task: " + text);
 }
 
 /** @brief The x of ship is written ship_x beside another x: a third value may already have this name. */
@@ -188,6 +207,7 @@ int main()
         ADraftBecomesATask();
         SharedValuesTakeTheNameOfTheirEntry();
         EntriesAreChecked();
+        ReservedWordsAreNamed();
         NamesThatMeetOnceWritten();
         ATaskHasEachOfTheThree();
     }

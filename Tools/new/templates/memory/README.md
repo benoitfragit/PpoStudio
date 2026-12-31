@@ -90,7 +90,9 @@ Time machine ("Play").
 ## Make it yours
 
 1. Change the game in `task.hpp` (`Reset`, `Step`, `Observe`) and keep `task.json` in step:
-   the layout header `@NAME@_layout.hpp` is generated from it at build time.
+   the layout header `@NAME@_layout.hpp` is generated from it at build time. The agent sees a
+   new observation only once it has an input in `network.json` too, in the actor and in the
+   critic.
 2. A memory is useful when one observation does not say everything (something seen
    earlier, a speed to work out from two positions). With complete observations a `dense`
    block costs less and learns faster.

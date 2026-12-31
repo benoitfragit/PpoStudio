@@ -435,9 +435,15 @@ void NumbersMoveByOneStep()
         {1., {1., 1e6, NumberStep::Factor, true}, 2., 1.},
         {0.0003, {0., 1., NumberStep::Factor}, 0.0006, 0.00015},
         {0.99, {0., 0.9999, NumberStep::Horizon}, 0.995, 0.98},
+        {1., {0., 1., NumberStep::Horizon}, 1., 0.999},
         {0.2, {0., 1., NumberStep::Digit}, 0.3, 0.1},
         {0.1, {0., 1., NumberStep::Digit}, 0.2, 0.09},
         {0., {0., 1., NumberStep::Digit}, 0.01, 0.},
+        {0.01, {0., 1., NumberStep::Digit}, 0.02, 0.},
+        {0.5, {0., 100., NumberStep::Digit}, 0.6, 0.4},
+        {0.1, {0., 100., NumberStep::Digit}, 0.2, 0.},
+        {-0.5, {-100., 100., NumberStep::Digit}, -0.4, -0.6},
+        {0.05, {0., 100., NumberStep::Digit}, 0.06, 0.04},
     };
     for (Case const& tried : cases)
     {
@@ -885,6 +891,35 @@ void TooltipsStayBesideTheGame()
     Frame(page);
 }
 
+/** @brief Escape, or the same text typed again, gives back the number of the start with the digits the field does not show. */
+void ANumberLeftAsItWasKeepsItsDigits()
+{
+    constexpr double Rate = 0.000123456789;
+    double rate = Rate;
+    ImVec2 field{};
+    auto const draw = [&] {
+        ImGui::SetNextItemWidth(200.F);
+        studio::StepField("##rate", rate, {0., 1., studio::NumberStep::Factor});
+        field = ImVec2(ImGui::GetItemRectMin().x + 20.F, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5F);
+    };
+    auto const type = [&](char const* text) {
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        for (int frame = 0; frame < 3; ++frame) Frame(draw);
+    };
+    Frame(draw);
+    Click(draw, field);
+    type("9");
+    Check(rate == 1., "the number typed is taken at once, within its range: " + std::to_string(rate));
+    Press(draw, ImGuiKey_Escape);
+    Frame(draw);
+    Check(rate == Rate, "Escape gives the number back whole");
+    Click(draw, field);
+    type("0.000123457");
+    Press(draw, ImGuiKey_Enter);
+    Frame(draw);
+    Check(rate == Rate, "what the field showed is no other number");
+}
+
 /** @brief Tab goes through the fields of a page, whatever the cards they are in. */
 void TabLeavesACard()
 {
@@ -984,6 +1019,7 @@ int Run()
     DialogsAnswerTheSameEverywhere();
     DialogsStayBesideTheGame();
     TooltipsStayBesideTheGame();
+    ANumberLeftAsItWasKeepsItsDigits();
     TabLeavesACard();
     StepsAreNamedAndClicked();
     // Last: with the colors and the outlines of the studio.

@@ -108,7 +108,8 @@ public:
     /** @brief The setting of PPO marked by Focus, until another page is shown or it is changed. */
     std::optional<core::PpoParameter> Focused() const noexcept
     {
-        return focused_ && document_.Algorithm() == nullptr ? std::optional(static_cast<core::PpoParameter>(*focused_)) : std::nullopt;
+        return focused_ && *focused_ != ProbesPlace && Marked(*focused_) && document_.Algorithm() == nullptr
+            ? std::optional(static_cast<core::PpoParameter>(*focused_)) : std::nullopt;
     }
     /** @brief Shows or hides the advanced settings, as a click on their link would. */
     void SetAdvancedShown(bool shown) noexcept { advancedShown_ = shown; }
@@ -196,6 +197,11 @@ private:
     /** @brief Setting a link asked to show, and whether its row still has to be scrolled into view. */
     std::optional<std::size_t> focused_;
     bool scrollToFocused_ = false;
+    /** @brief The algorithm that setting belongs to: another one has other settings under the same numbers. */
+    editor::AlgorithmEntry const* focusedAlgorithm_ = nullptr;
+    bool Marked(std::size_t index) const { return focused_ == index && focusedAlgorithm_ == document_.Algorithm(); }
+    /** @brief The number of the probes, that are no parameter of PPO, for that mark. */
+    static constexpr std::size_t ProbesPlace = core::PpoParameterCount;
     /** @brief Screen position of the row of the focused setting in the frame being drawn. */
     std::optional<float> focusedRowY_;
     /** @brief Per entry of AlgorithmCatalog: why it cannot learn the task, or empty. */

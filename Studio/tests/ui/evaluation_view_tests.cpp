@@ -9,6 +9,7 @@
  */
 #include "evaluation_view.hpp"
 #include "competition_panel.hpp"
+#include "segments.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/eval/best_store.hpp"
@@ -179,6 +180,7 @@ void RenamedByItsCaseOnly(fs::path const& folder)
     if (document.Suites().size() == 3)
     {
         document.Suite(0).episodesPerSeed = 4;
+        Check(!document.SharesItsFile(0) && !document.SharesItsFile(1) && !document.SharesItsFile(2), "two such files of the disk keep their names");
         Check(document.Save(error) && SuiteFiles(folder).size() == 3, "two such files of the disk are saved in place: " + error);
         std::size_t const third = document.Add();
         document.Suite(third).name = document.Suites()[1].name;
@@ -378,6 +380,86 @@ void SaveWhenThereIsSomethingToSave(fs::path const& root)
         "and the settings of the refused suite are shown: " + sent);
 }
 
+/** @brief A Save or a Revert the files refuse: the page says why, also once no suite is left, and does not call one the other. */
+void SaysWhyTheFilesWereRefused(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    Check(view.Save(), "the suite is saved");
+    view.Document().Suite(0).episodesPerSeed = 3;
+    std::ofstream(root / "eval" / "other.json") << "{ broken";
+    Frame(view, nullptr);
+    Click(view, nullptr, view.LastHotspots().revert);
+    std::string const reverted = Frame(view, nullptr);
+    Check(Has(reverted, "Cannot reload: ") && !Has(reverted, "Not saved."), "a refused Revert is not called a refused Save: " + reverted);
+    fs::remove(root / "eval" / "other.json");
+
+    view.Document().Remove(0);
+    std::ofstream(root / "eval" / "landing.json", std::ios::app) << "\n";
+    Frame(view, nullptr);
+    Click(view, nullptr, view.LastHotspots().save);
+    std::string const empty = Frame(view, nullptr);
+    Check(view.Dirty() && Has(empty, "No suite yet") && Has(empty, ("Not saved. " + view.Status()).c_str()),
+        "without any suite left, a refused Save says why: " + empty);
+}
+
+/** @brief What refused a Save is not said any more once the suites are again those of the files. */
+void ARefusalGoesWithItsChange(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    Check(view.Save(), "the suite is saved");
+    view.Document().Suite(0).name = "not a name";
+    Check(!view.Save(), "a name that is not one is refused");
+    view.Document().Suite(0).name = "landing";
+    std::string const back = Frame(view, nullptr);
+    Check(!view.Dirty() && !Has(back, "not a name"), "the page says nothing of a name it no longer has: " + back);
+
+    // Stopped by a run, then nothing is left to save.
+    view.Document().Suite(0).episodesPerSeed = 3;
+    view.SetEditingAllowed(false);
+    Check(!view.Save(), "a run refuses it");
+    view.SetEditingAllowed(true);
+    view.Document().Suite(0).episodesPerSeed = 1;
+    std::string const free = Frame(view, nullptr);
+    Check(!view.Dirty(), "nothing is left to save");
+    Check(!Has(free, "Stop the active run"), "without a run nor a change, nothing asks to stop a run: " + free);
+}
+
+/** @brief The page marks a name when, and only when, Save refuses it for the one of another suite. */
+void ANameIsMarkedWhenSaveRefusesIt(fs::path const& root)
+{
+    char const* const names[] = {"reach", "Reach", "REACH", "land", "Land"};
+    unsigned state = 12345;
+    auto const pick = [&state](unsigned count) { state = state * 1103515245U + 12345U; return (state >> 16) % count; };
+    int marked = 0;
+    int accepted = 0;
+    for (int round = 0; round < 400; ++round)
+    {
+        fs::path const folder = root / std::to_string(round);
+        fs::create_directories(folder);
+        unsigned const onDisk = pick(4);
+        for (unsigned file = 0; file < onDisk; ++file)
+        {
+            std::ofstream(folder / ("f" + std::to_string(file) + ".json")) << "{ \"schema\": \"ppokit.eval/1\", \"suite\": \"" << names[pick(5)]
+                << "\", \"seeds\": [1], \"episodes\": 1, \"gates\": { \"success_rate\": \">= 0.5\" } }";
+        }
+        EvaluationView view(folder, root / "checkpoints", LandingMetrics());
+        for (unsigned change = pick(4); change-- > 0;)
+        {
+            if (view.Document().Suites().empty() || pick(2) == 0) view.Document().Add();
+            view.Document().Suite(pick(static_cast<unsigned>(view.Document().Suites().size()))).name = names[pick(5)];
+        }
+        bool shares = false;
+        for (std::size_t suite = 0; suite < view.Document().Suites().size(); ++suite) shares = shares || view.Document().SharesItsFile(suite);
+        std::string error;
+        bool const saved = view.Document().Save(error);
+        (shares ? marked : accepted)++;
+        Check(saved != shares, "round " + std::to_string(round) + ": " + (shares ? "marked but saved" : "not marked but refused: " + error));
+    }
+    Check(marked > 50 && accepted > 50, "both cases were met: " + std::to_string(marked) + " marked, " + std::to_string(accepted) + " accepted");
+}
+
 /** @brief A name that is refused says why beside the field, once, and moves nothing. */
 void ANameErrorMovesNothing(fs::path const& root)
 {
@@ -445,6 +527,17 @@ void SettingsByHand(fs::path const& root)
         "the box keeps a BEST, compared on what the suite asks: " + kept);
     Click(view, nullptr, view.LastHotspots().suite.keepBest);
     Check(suite().ranking.empty() && !Has(Frame(view, nullptr), "compared on"), "unchecked, no BEST is kept");
+    // Unchecked by mistake: the criteria are not to choose again.
+    view.Document().Suite(added).ranking = {{"stop_m", false}, {"mean_return", true}};
+    Frame(view, nullptr);
+    Frame(view, nullptr);
+    Click(view, nullptr, view.LastHotspots().suite.keepBest);
+    Check(suite().ranking.empty(), "the box unchecks two criteria too");
+    Click(view, nullptr, view.LastHotspots().suite.keepBest);
+    Check(suite().ranking.size() == 2 && suite().ranking[0].metric == "stop_m" && !suite().ranking[0].higher
+            && suite().ranking[1].metric == "mean_return",
+        "checked again, they come back: " + std::to_string(suite().ranking.size()));
+    Click(view, nullptr, view.LastHotspots().suite.keepBest);
     // Beside the player, the bin of a condition is still inside the page.
     ImGuiIO& io = ImGui::GetIO();
     float const wide = io.DisplaySize.x;
@@ -593,6 +686,21 @@ void TrainingResults(fs::path const& root)
         "settings stay readable and locked during a run");
     Click(view, &journal, view.LastHotspots().results);
     Check(!view.Dirty() && Has(Frame(view, &journal), "Return per episode"), "return to results during a run");
+}
+
+/** @brief Two suites under one name while it is typed: each is still chosen by a click. */
+void TwoSuitesOfTheSameName(fs::path const& root)
+{
+    EvaluationView view(root / "eval", root / "checkpoints", LandingMetrics());
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    view.Document().Suite(view.Document().Add()).name = "landing";
+    view.Document().Suite(1).episodesPerSeed = 7;
+    view.ShowSettings(true);
+    Frame(view, nullptr);
+    Frame(view, nullptr);
+    Click(view, nullptr, ppokit::studio::SegmentCenter(1));
+    std::string const page = Frame(view, nullptr);
+    Check(page.find("70 in all") != std::string::npos, "the second suite of the same name is shown when it is clicked: " + page);
 }
 
 int Run()
@@ -1092,8 +1200,12 @@ int Run()
     StaysInPlaceWhenLocked(root / "locked");
     NotEvaluatedYet(root / "not_evaluated");
     SaveWhenThereIsSomethingToSave(root / "save");
+    SaysWhyTheFilesWereRefused(root / "refused");
+    ANameIsMarkedWhenSaveRefusesIt(root / "random_names");
+    ARefusalGoesWithItsChange(root / "refusal_goes");
     ANameErrorMovesNothing(root / "name");
     SettingsByHand(root / "settings");
+    TwoSuitesOfTheSameName(root / "same_name");
     SuitesSideBySide(root / "suites");
     fs::remove_all(root, ignored);
     ImGui::DestroyContext();

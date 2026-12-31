@@ -591,6 +591,8 @@ void EndedShortOfItsGoal()
         "once ended, the report gives the summary Progress gives: " + ended);
     log.evaluations.back().passed = true;
     log.evaluations.back().gates = {{"reached.rate", ">=", 0.5, 0.83, true}};
+    Check(!Contains(editor::RunReportHtml(log, options), "Goal reached."), "a test passed in a stage is not the goal: the curriculum is not finished");
+    options.goal.curriculumCompleted = true;
     Check(Contains(editor::RunReportHtml(log, options), "Goal reached."), "an ended run that passed its test reached its goal");
 }
 

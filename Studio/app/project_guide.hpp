@@ -46,7 +46,7 @@ public:
     };
     static constexpr std::size_t StepCount = 4;
 
-    /** @brief The guide opens where it was left. */
+    /** @brief The guide opens where it was left, or on a step before that now misses something. */
     void Open();
     /** @brief The project now exists: the next one starts from nothing. */
     void Forget();
@@ -87,6 +87,8 @@ private:
     std::string Problem(Step step) const;
     /** @brief Steps that can be shown: those complete, and the one after them. */
     std::size_t Reachable() const;
+    /** @brief The first step that misses something; the last one when none does. */
+    Step FirstToComplete() const;
     void Show(Step step);
 
     ProjectPlace place_;

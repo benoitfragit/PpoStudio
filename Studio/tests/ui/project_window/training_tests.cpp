@@ -209,6 +209,36 @@ void CommandsForSeveralComputers(std::filesystem::path const& folder, std::files
     UseComputersFolder(unused);
 }
 
+/** @brief An environment that decides the start may start over: what the window says before and after such a training stays true. */
+void EnvironmentThatDecides(std::filesystem::path const& folder)
+{
+    using Command = schema::ProjectCommand;
+    std::filesystem::path const project = CopyReach(folder / "project");
+    {
+        studio::ProjectWindow trained(project, {RunnerProgram()});
+        Check(trained.Launch(Command::Train), "an agent to go on from");
+        WaitForProgram(trained);
+    }
+    schema::Project decided = schema::LoadProject(project);
+    decided.environmentRunProfile = true;
+    schema::SaveProject(decided);
+    // A ppokit-run that ends at once: what a training leaves is written here.
+    std::filesystem::path const runner = folder / RunnerProgram().filename();
+    std::filesystem::copy_file(PPOKIT_COMPUTERS_PROGRAM, runner, std::filesystem::copy_options::overwrite_existing);
+    studio::ProjectWindow window(project, {runner});
+    Frame(window);
+    Check(window.TrainStart().find("as the environment decides") != std::string::npos, "Train promises no resume: " + window.TrainStart());
+    Check(window.Launch(Command::Train), "Train starts: " + window.Status());
+    WaitForProgram(window);
+    Check(window.Status().find("Nothing was trained") == 0, "an agent left as it was: nothing was trained: " + window.Status());
+    Check(window.Launch(Command::Train), "Train starts again: " + window.Status());
+    std::filesystem::path const agent = decided.LatestCheckpoint();
+    std::filesystem::last_write_time(agent, std::filesystem::last_write_time(agent) + std::chrono::seconds(5));
+    WaitForProgram(window);
+    Check(window.Status().find("Nothing was trained") == std::string::npos,
+        "another agent trained up to the same update is a training: " + window.Status());
+}
+
 /**
  * @brief A training of several environments shows, next to the viewer button, the selector of
  *        the environment the viewer watches; choosing one reaches the running ppokit-run.
@@ -625,6 +655,11 @@ void GoalOfTheTraining(std::filesystem::path const& folder, std::vector<std::fil
         WaitForProgram(window);
         Check(window.Status() == "Goal reached at update 1. Press Play to watch it.",
             "the goal reached is said, with what to do next: " + window.Status());
+        window.Show(studio::ProjectWindow::Section::Run);
+        std::string progress;
+        Frame(window);
+        Frame(window, &progress);
+        Check(progress.find("Goal reached.") != std::string::npos, "and Progress says it too: " + progress);
     }
     suite["gates"] = {{"mean_length", ">= 1000000000"}};
     WriteOrderedJson(file, suite);
@@ -962,6 +997,116 @@ void AdvancedChoicesOpenInView(std::filesystem::path const& folder)
     io.DisplaySize = previousSize;
 }
 
+/** @brief The launch settings of a project, chosen with the mouse. */
+struct LaunchPanel final
+{
+    LaunchSettingsHost host;
+    /** @brief What it shows, and who is asking, for the messages. */
+    std::string text;
+    std::string who;
+
+    void Draw()
+    {
+        Frame(host);
+        Frame(host, &text);
+    }
+    void Open()
+    {
+        Draw();
+        Click(host, host.buttonCenter);
+        Draw();
+    }
+    /** @brief The command line of the next Train. */
+    std::string Command() const
+    {
+        std::string line;
+        for (std::string const& argument : host.settings.Arguments(schema::ProjectCommand::Train, host.project.program.train->arguments))
+            line += (line.empty() ? "" : " ") + argument;
+        return line;
+    }
+    void Choose(char const* list, std::string const& choice)
+    {
+        Click(host, FindItem(host, list, LaunchSettingsHost::Rows("launch")));
+        Frame(host);
+        ImVec2 const place = FindItem(host, choice.c_str());
+        Check(place.x > 0.F, who + "'" + choice + "' is offered");
+        Click(host, place);
+        Draw();
+        Check(text.find(choice == "Updates more" ? "more" : choice == "Updates in total" ? "in total" : choice) != std::string::npos,
+            who + "'" + choice + "' is what the panel shows: " + text);
+    }
+};
+
+/**
+ * @brief The command line each start and each length gives, chosen with the mouse, for a trained project.
+ * @param environmentDecides The project has a run profile: ppokit-run then asks the environment where nothing is chosen, so
+ *        that every choice of the user has to be an option. Elsewhere, what the command does already adds none.
+ */
+void ChoicesBecomeOptions(std::filesystem::path const& folder, bool environmentDecides)
+{
+    std::filesystem::remove_all(folder);
+    LaunchPanel panel;
+    schema::Project& project = panel.host.project;
+    project.root = folder;
+    project.environmentRunProfile = environmentDecides;
+    project.program.train.emplace();
+    project.program.train->arguments = {"train"};
+    std::filesystem::create_directories(project.LatestCheckpoint().parent_path());
+    std::ofstream(project.LatestCheckpoint(), std::ios::binary) << "trained";
+    std::string const who = panel.who = environmentDecides ? "the environment decides: " : "ppokit-run decides: ";
+    std::string const own = "As the environment decides";
+    panel.Open();
+    bool const saysSo = panel.text.find(own) != std::string::npos && panel.text.find("{ 100 }") == std::string::npos
+        && panel.text.find("Continue the last training") == std::string::npos;
+    Check(saysSo == environmentDecides && panel.Command() == "train", who + "nothing chosen, nothing added: " + panel.text);
+    panel.Choose("##start", "Start from scratch");
+    Check(panel.Command() == "train --fresh", who + "from scratch gives " + panel.Command());
+    panel.Choose("##start", "Continue the last training");
+    Check(panel.Command() == (environmentDecides ? "train --resume" : "train"), who + "continuing gives " + panel.Command());
+    if (environmentDecides) panel.Choose("##start", own);
+    if (environmentDecides) panel.Choose("##length", "Updates more");
+    Check(panel.Command() == (environmentDecides ? "train --updates 100" : "train"), who + "100 updates more give " + panel.Command());
+    Retype(panel.host, FirstTextField(panel.host), "900");
+    Press(panel.host, ImGuiKey_Enter);
+    Check(panel.Command() == "train --updates 900", who + "900 updates more give " + panel.Command());
+    panel.Choose("##length", "Updates in total");
+    Check(panel.Command() == "train --until-update 900", who + "900 updates in total give " + panel.Command());
+    panel.Choose("##start", "Start from scratch");
+    Check(panel.Command() == "train --fresh --until-update 900", who + "both choices give " + panel.Command());
+    Click(panel.host, FindItem(panel.host, "own-length", LaunchSettingsHost::Rows("launch")));
+    panel.Draw();
+    Check(panel.Command() == "train --fresh", who + "one click takes the length back: " + panel.Command());
+    Click(panel.host, FindItem(panel.host, "Done"));
+    Frame(panel.host);
+}
+
+/** @brief The updates already made count in the total of a training that continues, not in one that starts from scratch. */
+void UpdatesInTotal(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
+{
+    CopyReach(folder);
+    schema::Project project = schema::LoadProject(folder);
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "3"}};
+    schema::SaveProject(project);
+    {
+        studio::ProjectWindow window(folder, programs);
+        Check(window.Launch(schema::ProjectCommand::Train), "Train starts: " + window.Status());
+        WaitForProgram(window);
+    }
+    LaunchPanel panel;
+    panel.host.project = project;
+    panel.host.project.program.train->arguments = {"train"};
+    panel.Open();
+    panel.Choose("##length", "Updates in total");
+    Check(panel.Command() == "train --until-update 103", "100 more after 3 are 103 in total: " + panel.Command());
+    panel.Choose("##length", "Updates more");
+    Check(panel.Command() == "train", "and 100 more again: " + panel.Command());
+    panel.Choose("##start", "Start from scratch");
+    panel.Choose("##length", "Updates in total");
+    Check(panel.Command() == "train --fresh --until-update 100", "from scratch, 100 more are 100 in total: " + panel.Command());
+    Click(panel.host, FindItem(panel.host, "Done"));
+    Frame(panel.host);
+}
+
 /** @brief Start and Length say what the next Train does, in words: the choices of the project are read, not named. */
 void StartAndLengthSayWhatTrainDoes(std::filesystem::path const& folder)
 {
@@ -1038,6 +1183,10 @@ void Checks(std::filesystem::path const& root)
     LaunchPanelKeepsItsButton(folder);
     AdvancedChoicesOpenInView(folder);
     StartAndLengthSayWhatTrainDoes(root / "start_and_length");
+    ChoicesBecomeOptions(root / "choices", false);
+    ChoicesBecomeOptions(root / "choices", true);
+    UpdatesInTotal(root / "in_total", programs);
+    EnvironmentThatDecides(root / "decided");
     StopTimeoutIsTyped(folder);
 }
 

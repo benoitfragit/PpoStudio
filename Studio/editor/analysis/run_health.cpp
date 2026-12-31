@@ -1618,9 +1618,10 @@ std::string Distance(runtime::EvaluationGate const& condition)
     return texts.atLeast ? "at " + texts.value + " of " + texts.limit : "at " + texts.value + ", over the limit of " + texts.limit;
 }
 
-/** @brief A metric in plain words: "success.rate" reads "Success", "mean_length" reads "Mean length". */
+/** @brief A metric in plain words: "crash.rate" reads "Crash", "mean_length" reads "Mean episode length". */
 std::string PlainMetric(std::string name)
 {
+    if (std::string_view const builtIn = BuiltInMetricTitle(name); !builtIn.empty()) return std::string(builtIn);
     for (std::string_view const ending : {".rate", "_rate", ".mean", "_mean"})
     {
         if (name.size() > ending.size() && name.compare(name.size() - ending.size(), ending.size(), ending) == 0)
@@ -1638,6 +1639,13 @@ std::string PlainMetric(std::string name)
 bool Reached(runtime::EvaluationRecord const& campaign)
 {
     return campaign.passed && (campaign.goal.empty() || campaign.goalReached);
+}
+
+/** @brief Whether `suite` names a goal this journal holds no test of: it is the one of another run, and says nothing of this one. */
+bool NeverTested(runtime::RunLog const& log, std::string const& suite)
+{
+    return !suite.empty() && std::none_of(log.evaluations.begin(), log.evaluations.end(),
+        [&suite](runtime::EvaluationRecord const& campaign) { return campaign.suite == suite; });
 }
 
 /** @brief How far `campaign` is from passing with its goal; empty when it does. */
@@ -1686,18 +1694,21 @@ std::string GoalShortfall(runtime::RunLog const& log, std::string const& suite)
     return {};
 }
 
-std::optional<GoalStanding> StandingOnGoal(runtime::RunLog const& log)
+std::optional<GoalStanding> StandingOnGoal(runtime::RunLog const& log, std::string const& suite)
 {
-    if (log.evaluations.empty())
+    if (NeverTested(log, suite)) return StandingOnGoal(log);
+    auto const asked = [&suite](runtime::EvaluationRecord const& campaign) { return suite.empty() || campaign.suite == suite; };
+    auto const latest = std::find_if(log.evaluations.rbegin(), log.evaluations.rend(), asked);
+    if (latest == log.evaluations.rend())
     {
         return std::nullopt;
     }
     // The tests of one update belong together: the one that is missed is the one to read.
-    std::uint64_t const last = log.evaluations.back().update;
+    std::uint64_t const last = latest->update;
     runtime::EvaluationRecord const* read = nullptr;
     for (runtime::EvaluationRecord const& campaign : log.evaluations)
     {
-        if (campaign.update != last || campaign.gates.size() + campaign.goal.size() == 0) continue;
+        if (campaign.update != last || !asked(campaign) || campaign.gates.size() + campaign.goal.size() == 0) continue;
         if (read == nullptr || (Reached(*read) && !Reached(campaign))) read = &campaign;
     }
     if (read == nullptr)
@@ -1714,17 +1725,21 @@ std::optional<GoalStanding> StandingOnGoal(runtime::RunLog const& log)
 }
 
 RunSummary SummariseEndedRun(std::vector<HealthCard> const& cards, runtime::RunLog const& log, bool assistantHasLeads,
-    bool curriculumCompleted)
+    RunGoal const& goal)
 {
+    if (NeverTested(log, goal.suite)) return SummariseEndedRun(cards, log, assistantHasLeads, {{}, goal.curriculumCompleted});
     RunSummary summary = SummariseRun(cards);
-    std::string const shortfall = GoalShortfall(log);
+    bool const curriculumCompleted = goal.curriculumCompleted;
+    std::string const shortfall = GoalShortfall(log, goal.suite);
     if (shortfall.empty())
     {
-        std::optional<GoalStanding> const goal = StandingOnGoal(log);
-        if (!goal || !goal->reached || log.updates.empty() || goal->update != log.updates.back().update) return summary;
+        std::optional<GoalStanding> const test = StandingOnGoal(log, goal.suite);
+        if (!test || !test->reached || log.updates.empty() || test->update != log.updates.back().update) return summary;
+        // Passed in a stage of a curriculum that has others: the goal is at its end, unless this suite is the one that ends the run.
+        if (goal.suite.empty() && !log.updates.back().stage.empty() && !curriculumCompleted) return summary;
         // The goal is what the run was for: reached, how the return moves no longer matters. What the checks found still does.
         bool const diagnosed = OverallHealth(cards) != Health::Good;
-        summary.sentence = "'" + goal->suite + "' passed at the last update." + (diagnosed ? " " + summary.headline : std::string());
+        summary.sentence = "'" + test->suite + "' passed at the last update." + (diagnosed ? " " + summary.headline : std::string());
         summary.headline = "Goal reached.";
         summary.health = Health::Good;
         return summary;

@@ -399,6 +399,15 @@ void CommonCurriculumEditing(std::filesystem::path const& folder)
     }
     io.DisplaySize = originalSize;
     NothingEditedWhileRunning(running);
+    // A change waiting when a training starts elsewhere: its two buttons are dimmed, and say why.
+    running.view.SetEditingAllowed(true);
+    Check(running.view.SetExternalScalar("/stages/0/promotion/window", std::uint64_t{41}) && running.view.Dirty(), "a change waits to be saved");
+    running.view.SetEditingAllowed(false, true);
+    Frame(running);
+    Frame(running);
+    for (std::size_t const button : {0U, 1U})
+        Check(TooltipAt(running, studio::ViewActionCenter(button)).find("Read only while a program runs.") != std::string::npos,
+            "Revert and Save say why they cannot be clicked");
 
     // Hovering the name of a value says what the task allows, never where the value is in the file.
     RunningHost hovered{studio::ScenarioView(project)};
@@ -887,6 +896,72 @@ void BuildCurriculumInStudio(std::filesystem::path const& folder)
     Check(!window.Unsaved() && view.CurriculumStageCount() == 3, "revert restores the saved plan");
 }
 
+/** @brief A suite written with a threshold of 0 accepts a failed evaluation: "Suite passes" chosen again, as the page advises, requires a pass. */
+void RequireAPassAgain(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto const file = folder / "curriculum.json";
+    auto curriculum = ReadOrderedJson(file);
+    curriculum["stages"][0]["promotion"] = {{"source", "evaluation"}, {"suite", "reach_smoke"}, {"threshold", 0.0}};
+    WriteOrderedJson(file, curriculum);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    std::string page = Shown(window);
+    Check(page.find("even a failed evaluation") != std::string::npos, "the page warns: " + page);
+    OpenFold(window, {}, "Promotion and evaluation");
+    auto const choose = [&] {
+        Click(window, FindInTables(window, "##metric"));
+        Click(window, FindItem(window, "Suite passes"));
+        return Shown(window);
+    };
+    page = choose();
+    Check(page.find("even a failed evaluation") == std::string::npos && page.find("when the evaluation passes") != std::string::npos && window.Unsaved(),
+        "the suite has to pass, once saved: " + page);
+    Check(window.SaveAll() && !ReadOrderedJson(file)["stages"][0]["promotion"].contains("threshold"), "no threshold is left in the file: " + window.Status());
+    (void)choose();
+    Check(!window.Unsaved(), "choosing it once more changes nothing");
+}
+
+/** @brief A value written by hand that is neither one number nor a range: its list says "Set here", and another way replaces it. */
+void ParametersWrittenByHand(std::filesystem::path const& folder)
+{
+    using Json = nlohmann::ordered_json;
+    CopyReach(folder);
+    auto task = ReadOrderedJson(folder / "task.json");
+    task["scenario"]["mode"] = Json::parse(R"({"type": "enum", "values": ["easy", "hard"]})");
+    task["scenario"]["count"] = Json::parse(R"({"type": "int", "range": [1, 5]})");
+    task["scenario"]["speed"] = Json::parse(R"({"type": "float", "range": [2, 4]})");
+    WriteOrderedJson(folder / "task.json", task);
+    auto const file = folder / "curriculum.json";
+    auto curriculum = ReadOrderedJson(file);
+    curriculum["stages"][0]["payload"]["mode"] = Json::parse(R"(["easy", "hard"])");
+    curriculum["stages"][0]["payload"]["count"] = "many";
+    curriculum["stages"][0]["payload"]["speed"] = Json::parse("[2, 3, 4]");
+    WriteOrderedJson(file, curriculum);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Curriculum);
+    Frame(window);
+    OpenFold(window, {}, "Choose parameters");
+    std::string page = Shown(window);
+    Check(InOrder(page, {"Choose parameters", "Mode | { Set here }", "Count | { Set here }", "Speed | { Set here }"}),
+        "each list says that the stage sets the parameter: " + page);
+    auto const choose = [&](char const* parameter, char const* way) {
+        Click(window, FindInTables(window, "##how", parameter));
+        Click(window, FindItem(window, way));
+    };
+    choose("mode", "hard");
+    choose("count", "One number");
+    choose("speed", "A range");
+    page = Shown(window);
+    Check(InOrder(page, {"Choose parameters", "Mode | { hard }", "Count | { One number }", "Speed | { A range }"}),
+        "each list has what was chosen: " + page);
+    Check(window.SaveAll(), "the stage is saved: " + window.Status());
+    Json const payload = ReadOrderedJson(file)["stages"][0]["payload"];
+    Check(payload["mode"] == "hard" && payload["count"] == 1 && payload["speed"] == Json::array({2., 2.}),
+        "the parameters start again from the values of the task: " + payload.dump());
+}
+
 /**
  * @brief ppokit-run runs the curriculum file project.json declares and no other: without one
  *        the page says so, and a training.json that holds stages is refused as ppokit-run
@@ -1032,7 +1107,7 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     std::string const countLabel = ppokit::editor::FieldCaption("activeCount");
     std::string text;
     Frame(page, &text);
-    Check(text.find("Find a setting") != std::string::npos && text.find(teamTitle) != std::string::npos
+    Check(text.find("Search settings") != std::string::npos && text.find(teamTitle) != std::string::npos
             && text.find(countLabel) != std::string::npos,
         "the Environment page lists the settings the environment lets edit, by group: " + text);
     Check(text.find("unsaved") == std::string::npos && text.find("Reset") == std::string::npos
@@ -1293,6 +1368,8 @@ void Checks(std::filesystem::path const& root)
     BrokenCurriculumFile(root / "broken_curriculum");
     CurriculumWrittenLater(root / "curriculum_written_later");
     BuildCurriculumInStudio(root / "build_curriculum");
+    RequireAPassAgain(root / "require_a_pass");
+    ParametersWrittenByHand(root / "written_by_hand");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
     ControlSSavesTheCurriculum(root / "control_s");
     SwitchedFromItsPage(root / "switched_from_its_page");

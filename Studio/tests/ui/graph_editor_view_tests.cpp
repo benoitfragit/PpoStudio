@@ -2171,6 +2171,106 @@ void TitlesAreReadable(HeadlessImGui& imgui, schema::TaskSchema const& task)
     ImNodes::GetStyle() = plainNodes;
 }
 
+/** @brief Train saves the network, then locks it: the page says why nothing can be changed, on its line and on each dimmed tool. */
+void SaysWhyTheNetworkIsLocked(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_locked_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    studio::GraphEditorView view(task, Chain(), {folder / "network.json", {}});
+    view.DropBlock("MLP", ImVec2(500.F, 400.F));
+    Settle(imgui, view);
+    Check(view.Save(), "the network is saved");
+    view.SetEditingAllowed(false);
+    std::string const reason = "Read only while a program runs.";
+    std::string const text = imgui.FrameText(view);
+    Check(text.find(reason + " Saved network.json") != std::string::npos, "the reason comes before what was done last: " + text);
+    // The line says it once; the tooltip of what is under the pointer, a second time.
+    auto const under = [&](ImVec2 const& tool) {
+        ImGui::GetIO().AddMousePosEvent(tool.x, tool.y);
+        for (int frame = 0; frame < 40; ++frame) imgui.Frame(view);
+        return imgui.FrameText(view);
+    };
+    auto const saidTwice = [&reason](std::string const& page) { return page.find(reason) != page.rfind(reason); };
+    std::string page = under(view.LastHotspots().addBlock);
+    Check(saidTwice(page), "the tooltip of Add block says it too: " + page);
+    page = under(view.LastHotspots().remove);
+    Check(saidTwice(page), "and so does the one of Remove: " + page);
+    Click(imgui, view, view.NodeCenter("dense_2"), ImGuiMouseButton_Right);
+    page = under(MenuEntry(1));
+    Check(saidTwice(page), "and the one of Remove in the menu of a block: " + page);
+    Click(imgui, view, ImVec2(view.CanvasOrigin().x + 30.F, view.CanvasOrigin().y + 600.F));
+    view.SetEditingAllowed(true);
+    page = under(view.LastHotspots().remove);
+    Check(page.find("Remove what is selected") != std::string::npos && page.find(reason) == std::string::npos,
+        "once the program ended, a tool says what it does: " + page);
+    ImGui::GetIO().AddMousePosEvent(-1.F, -1.F);
+    std::filesystem::remove_all(folder);
+}
+
+/** @brief The libraries of a network that is locked stay as they are; one of the project is never replaced without a word. */
+void KeepsTheLibrariesOfTheProject(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_library_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder / "components");
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    for (studio::OfferedCategory const& family : view.Blocks().Offered())
+        view.Blocks().SetCollapsed(family.title, family.title != "Custom");
+    Settle(imgui, view);
+    view.SetEditingAllowed(false);
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().library);
+    imgui.Type(view, "filter");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(view.Document().ComponentReferences().empty() && !view.Dirty(), "a network used by a run takes no library");
+
+    view.SetEditingAllowed(true);
+    view.SetComponentFolder(folder / "components");
+    std::ofstream(folder / "components" / "filter.so") << "the one of the project";
+    std::ofstream(folder / "filter.so") << "another one";
+    view.Blocks().UseLibrary(folder / "filter.so");
+    std::string const text = imgui.FrameText(view);
+    Check(ReadFile(folder / "components" / "filter.so") == "the one of the project" && view.Document().ComponentReferences().empty(),
+        "a library of the project is not replaced by another file of its name");
+    Check(text.find("components/ already has a library named filter.so") != std::string::npos, "and the panel says why: " + text);
+    std::ofstream(folder / "filter.so") << "the one of the project";
+    view.Blocks().UseLibrary(folder / "filter.so");
+    Check(view.Document().ComponentReferences() == std::vector<std::string>{"components/filter.so"}, "the same file is the one the project has");
+    std::ofstream(folder / "scale.so") << "a new one";
+    view.Blocks().UseLibrary(folder / "scale.so");
+    Check(ReadFile(folder / "components" / "scale.so") == "a new one"
+            && view.Document().ComponentReferences() == std::vector<std::string>{"components/filter.so", "components/scale.so"},
+        "one the project does not have is copied there and used");
+    std::filesystem::remove_all(folder);
+}
+
+/** @brief Saved, a block moved, then the file written by another program: the line says so beside the link that opens it. */
+void SaysThatTheFileChanged(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_changed_file_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    studio::GraphEditorView view(task, Chain(), {folder / "network.json", {}});
+    view.DropBlock("MLP", ImVec2(500.F, 400.F));
+    Settle(imgui, view);
+    Check(view.Save(), "the network is saved");
+    Drag(imgui, view, view.NodeCenter("dense_1"), ImVec2(40.F, 30.F));
+    Check(view.Dirty(), "a block was moved");
+    std::ofstream(folder / "network.json", std::ios::app) << "\n";
+    view.WatchFile();
+    std::string const offered = imgui.FrameText(view);
+    Check(offered.find("network.json changed on disk. Open the file and lose this drawing") != std::string::npos,
+        "the reason of the link is said, not the Save before it: " + offered);
+    view.Change("a wire", [](editor::GraphDocument&) { throw std::invalid_argument("This wire closes a loop."); });
+    std::string const refused = imgui.FrameText(view);
+    Check(refused.find("network.json changed on disk. This wire closes a loop.") != std::string::npos,
+        "a refusal is still said: " + refused);
+    std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -2199,6 +2299,44 @@ void DrawsComponents(HeadlessImGui& imgui)
     Check(!view.Dirty(), "drawing a component node does not modify the graph");
 }
 #endif
+
+/** @brief The rare settings of a block are in sight when its own value is not the usual one, whatever block was looked at before. */
+void EachBlockHasItsOwnFold(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::string const graph = R"({ "schema": "ppokit.graph/2", "actor": { "nodes": {
+        "red": { "type": "input", "from": "observation.red_tracks" },
+        "usual": { "type": "masked_pool", "mode": "max" },
+        "own": { "type": "masked_pool", "mode": "max", "mask_fill": -5.0 } }, "edges": [["red", "usual"], ["red", "own"]] } })";
+    studio::GraphEditorView view(task, editor::GraphDocument::Open(graph, ""), {});
+    Settle(imgui, view);
+    // As in a program that was just opened: no fold was seen yet.
+    for (ImGuiWindow* const window : ImGui::GetCurrentContext()->Windows) window->StateStorage.Clear();
+    view.OpenSettings("usual");
+    Settle(imgui, view);
+    std::string const usual = imgui.FrameText(view);
+    Check(usual.find("Own mask") == std::string::npos, "the usual mask is folded away: " + usual);
+    view.OpenSettings("own");
+    Settle(imgui, view);
+    std::string const own = imgui.FrameText(view);
+    Check(own.find("Own mask") != std::string::npos, "the mask of the next block, that was changed, is in sight: " + own);
+}
+
+/** @brief A fold opened by a value stays open when this value goes: nothing closes under the pointer. */
+void AFoldStaysOpen(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::string const graph = R"({ "schema": "ppokit.graph/2", "actor": { "nodes": {
+        "red": { "type": "input", "from": "observation.red_tracks" },
+        "pool": { "type": "masked_pool", "mode": "max", "mask_fill": -5.0 } }, "edges": [["red", "pool"]] } })";
+    studio::GraphEditorView view(task, editor::GraphDocument::Open(graph, ""), {});
+    Settle(imgui, view);
+    view.OpenSettings("pool");
+    Settle(imgui, view);
+    Check(imgui.FrameText(view).find("Own mask") != std::string::npos, "the mask that was changed is in sight");
+    view.Change("mask", [](editor::GraphDocument& document) { document.SetParameter(Network::Actor, "pool", "mask_fill", nlohmann::ordered_json()); });
+    imgui.FrameText(view);
+    std::string const text = imgui.FrameText(view);
+    Check(text.find("Own mask") != std::string::npos, "the mask put back stays in sight: " + text);
+}
 
 /** @brief A library typed in the Blocks panel: `~` is the home folder, as in the other paths of Studio. */
 void ReadsTheHomeFolderOfALibrary(HeadlessImGui& imgui, schema::TaskSchema const& task)
@@ -2262,7 +2400,12 @@ int main()
         ZoomsAboutTheMiddle(imgui, blue);
         OpensAtAReadableSize(imgui, blue);
         TitlesAreReadable(imgui, blue);
+        EachBlockHasItsOwnFold(imgui, blue);
+        AFoldStaysOpen(imgui, blue);
         ReadsTheHomeFolderOfALibrary(imgui, blue);
+        SaysWhyTheNetworkIsLocked(imgui, blue);
+        KeepsTheLibrariesOfTheProject(imgui, blue);
+        SaysThatTheFileChanged(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

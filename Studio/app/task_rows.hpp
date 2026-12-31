@@ -31,7 +31,7 @@ public:
         double weight = 1.0;
         schema::ActionHead head = schema::ActionHead::Gaussian;
         int choices = 3;
-        /** @brief What is wrong with the row; empty when it can be written or when nothing is typed in it yet. */
+        /** @brief What is wrong with the row; empty when it can be written or is still as it was added. */
         std::string problem;
     };
 
@@ -39,7 +39,7 @@ public:
     void Fill(std::vector<Row> rows);
     std::vector<Row> const& Rows() const noexcept { return rows_; }
 
-    /** @brief The entries typed; a row nothing was typed in is left out. */
+    /** @brief The entries typed; a row still as it was added is left out. */
     void AddTo(editor::TaskDraft& draft) const;
     /** @brief What keeps the list from being used, as a short instruction; empty when nothing does. */
     std::string Problem() const;

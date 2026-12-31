@@ -449,7 +449,9 @@ from `task.json` at build time, so a field added there is a named offset in C++.
 
 ## Make it yours
 
-1. Describe your observation, actions and rewards in `task.json`.
+1. Describe your observation, actions and rewards in `task.json`. The agent sees a
+   new observation only once it has an input in `network.json` too, in the actor and in the
+   critic.
 2. Rewrite `Reset` and `Step` in `task.hpp`. Keep the episode ends honest: `Terminated`
    when the task is over (success or failure), `Truncated` when time runs out.
 3. Build, then Train, Evaluate and Play from the studio.
@@ -541,6 +543,11 @@ std::string TemplateNames()
 }
 
 } // namespace
+
+bool ReservedProjectName(std::string const& name) noexcept
+{
+    return name == "ppokit";
+}
 
 bool ValidProjectName(std::string const& name) noexcept
 {
