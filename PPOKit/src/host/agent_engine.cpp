@@ -196,7 +196,8 @@ struct EngineAgent final
     void OpenRun()
     {
         fs::create_directories(project.Checkpoints());
-        writer = std::make_unique<runtime::WriterLock>(runtime::TrainingOutputs(project));
+        // Made in its place: a lock does not move.
+        writer.reset(new runtime::WriterLock(runtime::HoldTraining(project)));
         runtime::RecoverPublication(project);
         bool const saved = fs::is_regular_file(project.LatestCheckpoint());
         if (!saved && options.resume && fs::exists(project.Checkpoints() / "generation.json"))

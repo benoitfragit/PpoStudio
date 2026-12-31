@@ -394,6 +394,47 @@ void TestWeightsOfTheJournal()
         "the weights in force at the next update are those of the journal");
 }
 
+/**
+ * @brief An eval that finishes a save interrupted by a kill holds the project for a moment: the agent waits for it, as
+ *        ppokit-run does, and does not refuse to open.
+ */
+void TestWaitsForAnInterruptedSave()
+{
+    ProjectFolder const folder("ppokit-host-interrupted-save");
+    schema::Project const project = folder.Project();
+    fs::path const generation = project.Checkpoints() / "generation.json";
+    fs::path const pending = project.Checkpoints() / ".publication-ready";
+    host::AgentOptions options = folder.Options();
+    options.updates = 1;
+    {
+        host::Agent agent(options);
+        Loop loop(agent);
+        loop.TurnUntil([&] { return !agent.Learning(); }, "the run does not end");
+    }
+    fs::create_directory(pending);
+    fs::copy_file(project.LatestCheckpoint(), pending / "training");
+    fs::copy_file(project.TrainingPolicy(), pending / "policy");
+    fs::rename(generation, pending / "generation.json");
+    auto held = std::make_unique<runtime::WriterLock>(std::vector<fs::path>{generation});
+    std::thread eval([&held] {
+        std::this_thread::sleep_for(300ms);
+        held.reset();
+    });
+    std::string refusal;
+    try
+    {
+        host::Agent const agent(options);
+        Check(agent.Updates() == 1, "the agent resumes the save that was interrupted");
+    }
+    catch (std::exception const& error)
+    {
+        refusal = error.what();
+    }
+    eval.join();
+    Check(refusal.empty(), ("the agent does not wait for the save: " + refusal).c_str());
+    Check(!fs::exists(pending) && fs::exists(generation), "the interrupted save is finished");
+}
+
 /** @brief Numbers as a French or German program writes them: a decimal comma, digits grouped by three. */
 class CommaNumbers final : public std::numpunct<char>
 {
@@ -604,6 +645,7 @@ int main()
         TestFailedUpdate();
         TestCurriculumIsKeptPaused();
         TestWeightsOfTheJournal();
+        TestWaitsForAnInterruptedSave();
         TestLocaleOfTheProgram();
         TestBounds();
         TestSacCommands();
