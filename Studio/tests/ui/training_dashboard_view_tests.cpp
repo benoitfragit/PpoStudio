@@ -537,6 +537,26 @@ void EmptyJournalIsATrainingThatStarts()
     std::filesystem::remove(path);
 }
 
+/** @brief The first line can come between two looks at the journal: the page still waits, it says nothing of a journal that cannot be read. */
+void FirstLineBetweenTwoLooksIsNoError()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_first_line.jsonl";
+    std::filesystem::remove(path);
+    {
+        studio::TrainingDashboardView view(path);
+        WriteRun(path, true);
+        std::string text;
+        Frame(view, nullptr);
+        Frame(view, &text);
+        Check(Has(text, "No curves yet") && !Has(text, "cannot be read"), "the page waits for its next look: " + text);
+        view.Refresh();
+        Frame(view, nullptr);
+        Frame(view, &text);
+        Check(Has(text, "Return per episode"), "then the run is there: " + text);
+    }
+    std::filesystem::remove(path);
+}
+
 /** @brief The summary line, the breakdown of the return and the questions of Learning, read as text. */
 void VerdictsFirst()
 {
@@ -1191,6 +1211,7 @@ int Run()
     RefusedWeightsSayWhy();
     CopyShowsItsAgreement();
     EmptyJournalIsATrainingThatStarts();
+    FirstLineBetweenTwoLooksIsNoError();
     VerdictsFirst();
     ThinnedCurve();
     LongRunIsDrawnWhole();

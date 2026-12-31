@@ -63,7 +63,8 @@ void TrainingDashboardView::SetRewardView(editor::RewardView view)
 
 bool TrainingDashboardView::Refresh()
 {
-    if (!Begun(path_))
+    waiting_ = !Begun(path_);
+    if (waiting_)
     {
         std::error_code error;
         // Emptied by a training that starts again: what is shown stays until its first line.
@@ -248,7 +249,7 @@ void TrainingDashboardView::DrawNothingYet(ProgressPage const& page)
 {
     BeginCard("nothing");
     DrawCorner(page);
-    if (Begun(path_) && !error_.empty())
+    if (!waiting_ && !error_.empty())
     {
         StatusLine(editor::Health::Watch, "The journal of the training cannot be read.", error_.c_str());
     }
