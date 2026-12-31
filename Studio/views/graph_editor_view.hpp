@@ -345,6 +345,12 @@ private:
     std::string AddOffered(BlockOffer const& offer, editor::Position position);
     /** @brief Hands to imnodes the selection asked through SelectNode or SelectWire. */
     void ApplySelectionRequests();
+    /** @brief After a change, selects again on the canvas what was selected before it and still exists. */
+    void RestoreSelection();
+    /** @brief Notes what is selected on the canvas just drawn. */
+    void RememberSelection();
+    /** @brief The rank of a wire of the network shown, if it still has it. */
+    std::optional<std::size_t> FindWire(editor::EditorEdge const& wire) const;
     /** @brief The node `name` of the network shown, or null. */
     editor::EditorNode const* FindNode(std::string const& name) const;
     void DrawParameters(editor::EditorNode const& node);
@@ -540,6 +546,14 @@ private:
         std::size_t node = 0;
     };
     std::optional<Wiring> wiring_;
+    /** @brief What is selected on each canvas. imnodes knows blocks and wires by their rank only, which a change moves. */
+    struct Selection final
+    {
+        std::vector<std::string> nodes;
+        std::vector<editor::EditorEdge> wires;
+    };
+    std::array<Selection, NetworkCount> selected_{};
+    std::array<bool, NetworkCount> selectionStale_{};
     /** @brief A block or a wire to select on the canvas at the next frame (SelectNode, SelectWire). */
     std::optional<std::string> nodeSelectRequest_;
     std::optional<std::size_t> wireSelectRequest_;

@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -110,6 +111,28 @@ float NodeSize(ImNodesStyle const& style, ImNodesStyleVar variable) noexcept
         break;
     }
     return 0.F;
+}
+
+/** @brief Blocks selected on the current canvas, by the identifiers they were drawn with, in the order of the selection. */
+std::vector<int> SelectedNodeIds()
+{
+    std::vector<int> ids(static_cast<std::size_t>(ImNodes::NumSelectedNodes()));
+    if (!ids.empty())
+    {
+        ImNodes::GetSelectedNodes(ids.data());
+    }
+    return ids;
+}
+
+/** @brief The same for the wires. */
+std::vector<int> SelectedWireIds()
+{
+    std::vector<int> ids(static_cast<std::size_t>(ImNodes::NumSelectedLinks()));
+    if (!ids.empty())
+    {
+        ImNodes::GetSelectedLinks(ids.data());
+    }
+    return ids;
 }
 
 /** @brief Number of an input such as "in2" (a Concat, an Add); 0 for any other port. */
@@ -789,7 +812,9 @@ void GraphEditorView::DrawCanvas()
         ImVec2 const mouse = ImGui::GetMousePos();
         ZoomCanvas(std::pow(ZoomStep, wheel), ImVec2(mouse.x - origin.x, mouse.y - origin.y));
     }
+    RestoreSelection();
     ApplySelectionRequests();
+    RememberSelection();
     HandleNodeClicks();
     if (!ReadOnly())
     {
@@ -797,6 +822,78 @@ void GraphEditorView::DrawCanvas()
         HandleWiring();
         HandleDeletion();
     }
+}
+
+void GraphEditorView::RestoreSelection()
+{
+    int const networkIndex = NetworkIndex(network_);
+    if (!std::exchange(selectionStale_[networkIndex], false))
+    {
+        return;
+    }
+    // The change may have moved the ranks by which imnodes knows blocks and wires. In the order they were
+    // selected: a drag that has begun keeps the distances between them in that order.
+    editor::NetworkDocument const& network = document_.At(network_);
+    Selection const& kept = selected_[networkIndex];
+    std::vector<int> nodes;
+    for (std::string const& name : kept.nodes)
+    {
+        editor::EditorNode const* const node = FindNode(name);
+        if (node != nullptr)
+        {
+            nodes.push_back(static_cast<int>(node - network.nodes.data()) + 1);
+        }
+    }
+    std::vector<int> wires;
+    for (editor::EditorEdge const& wire : kept.wires)
+    {
+        std::optional<std::size_t> const edge = FindWire(wire);
+        ImVec2 start;
+        ImVec2 end;
+        if (edge && WireEnds(*edge, start, end))
+        {
+            wires.push_back(static_cast<int>(*edge));
+        }
+    }
+    if (nodes == SelectedNodeIds() && wires == SelectedWireIds())
+    {
+        return;
+    }
+    ImNodes::ClearNodeSelection();
+    ImNodes::ClearLinkSelection();
+    std::for_each(nodes.begin(), nodes.end(), [](int id) { ImNodes::SelectNode(id); });
+    std::for_each(wires.begin(), wires.end(), [](int id) { ImNodes::SelectLink(id); });
+}
+
+void GraphEditorView::RememberSelection()
+{
+    editor::NetworkDocument const& network = document_.At(network_);
+    Selection& kept = selected_[NetworkIndex(network_)];
+    kept.nodes.clear();
+    kept.wires.clear();
+    for (int const id : SelectedNodeIds())
+    {
+        if (static_cast<std::size_t>(id - 1) < network.nodes.size())
+        {
+            kept.nodes.push_back(network.nodes[static_cast<std::size_t>(id - 1)].name);
+        }
+    }
+    for (int const id : SelectedWireIds())
+    {
+        if (static_cast<std::size_t>(id) < network.edges.size())
+        {
+            kept.wires.push_back(network.edges[static_cast<std::size_t>(id)]);
+        }
+    }
+}
+
+std::optional<std::size_t> GraphEditorView::FindWire(editor::EditorEdge const& wire) const
+{
+    std::vector<editor::EditorEdge> const& edges = document_.At(network_).edges;
+    auto const found = std::find_if(edges.begin(), edges.end(), [&wire](editor::EditorEdge const& edge) {
+        return edge.source == wire.source && edge.target == wire.target && edge.port == wire.port;
+    });
+    return found == edges.end() ? std::nullopt : std::optional<std::size_t>(found - edges.begin());
 }
 
 void GraphEditorView::ApplySelectionRequests()
@@ -1274,8 +1371,8 @@ bool GraphEditorView::HasSelection() const
     {
         return true;
     }
-    ImNodes::EditorContextSet(contexts_[NetworkIndex(network_)]);
-    return ImNodes::NumSelectedNodes() + ImNodes::NumSelectedLinks() > 0;
+    Selection const& selected = selected_[NetworkIndex(network_)];
+    return !selected.nodes.empty() || !selected.wires.empty();
 }
 
 void GraphEditorView::SelectNode(std::string name)
@@ -1314,33 +1411,16 @@ void GraphEditorView::RemoveSelection()
     }
     else
     {
-        std::vector<int> links(static_cast<std::size_t>(ImNodes::NumSelectedLinks()));
-        if (!links.empty())
-        {
-            ImNodes::GetSelectedLinks(links.data());
-        }
-        for (int const link : links)
-        {
-            if (static_cast<std::size_t>(link) < network.edges.size())
-            {
-                wires.push_back(network.edges[static_cast<std::size_t>(link)]);
-            }
-        }
-        std::vector<int> nodes(static_cast<std::size_t>(ImNodes::NumSelectedNodes()));
-        if (!nodes.empty())
-        {
-            ImNodes::GetSelectedNodes(nodes.data());
-        }
-        for (int const node : nodes)
-        {
-            if (static_cast<std::size_t>(node - 1) < network.nodes.size())
-            {
-                names.push_back(network.nodes[static_cast<std::size_t>(node - 1)].name);
-            }
-        }
+        // By name: the document may have changed since the canvas was drawn.
+        Selection const& selected = selected_[NetworkIndex(network_)];
+        std::copy_if(selected.wires.begin(), selected.wires.end(), std::back_inserter(wires),
+            [this](editor::EditorEdge const& wire) { return FindWire(wire).has_value(); });
+        std::copy_if(selected.nodes.begin(), selected.nodes.end(), std::back_inserter(names),
+            [this](std::string const& name) { return FindNode(name) != nullptr; });
     }
     ImNodes::ClearLinkSelection();
     ImNodes::ClearNodeSelection();
+    selected_[NetworkIndex(network_)] = {};
     nodeSelectRequest_.reset();
     wireSelectRequest_.reset();
     if (wires.empty() && names.empty())
@@ -1871,6 +1951,8 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
                     page.node = newName;
                 }
             }
+            std::vector<std::string>& selected = selected_[NetworkIndex(network_)].nodes;
+            std::replace(selected.begin(), selected.end(), oldName, newName);
         }
         return;
     }
@@ -2775,6 +2857,7 @@ void GraphEditorView::Changed()
     fileRemoved_ = false;
     Revalidate();
     positionsStale_ = {true, true, true};
+    selectionStale_ = {true, true, true};
     RefreshDirty();
 }
 

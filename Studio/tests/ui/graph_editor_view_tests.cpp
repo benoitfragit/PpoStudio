@@ -1590,6 +1590,51 @@ void SavesFromAField(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::filesystem::remove_all(folder);
 }
 
+/** @brief What is selected stays selected when an undo or a redo brings back or takes away a block or a wire before it. */
+void KeepsTheSelection(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    imgui.Press(view, ImGuiKey_Delete);
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_2"));
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Check(NodeCount(view) == 3 && WireCount(view) == 2, "undo brings the first block back");
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2 && Wired(view, "input_1", "dense_1"),
+        "Delete then removes the block that was selected, not the one that came back");
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+
+    // The block selected goes away with a redo: nothing is selected in its place.
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    imgui.Press(view, ImGuiKey_Delete);
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    imgui.Chord(view, ImGuiKey_Y);
+    Settle(imgui, view);
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2, "a block that a redo removed leaves no other block selected");
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Check(NodeCount(view) == 3 && WireCount(view) == 2, "and the network is back");
+
+    // The same for a wire.
+    view.SelectWire(0);
+    view.RemoveSelection();
+    Settle(imgui, view);
+    ImVec2 const middle = view.WireMiddle(0);
+    Click(imgui, view, ImVec2(view.CanvasOrigin().x + middle.x, view.CanvasOrigin().y + middle.y));
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 3 && WireCount(view) == 1 && Wired(view, "input_1", "dense_1"),
+        "Delete removes the wire that was selected, not the one that came back");
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1651,6 +1696,7 @@ int main()
         Saves(imgui, blue);
         KeepsTheInputsInOrder(imgui, blue);
         SavesFromAField(imgui, blue);
+        KeepsTheSelection(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif
