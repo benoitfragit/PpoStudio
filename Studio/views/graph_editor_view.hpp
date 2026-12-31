@@ -143,7 +143,8 @@ public:
     /**
      * @brief Zooms and pans so that the whole network fits the canvas (at most 100 %).
      * @details Needs one drawn frame to know the node sizes; before that, the fit is done
-     *          at the next frame. Each network is fitted once when it is first shown.
+     *          at the next frame. Each network is fitted once when it is first shown, at a zoom
+     *          that can be read: a large one is then not shown whole.
      */
     void FitCanvas();
     /**
@@ -525,6 +526,8 @@ private:
     std::array<Extent, NetworkCount> extents_{};
     /** @brief A fit waits for the node sizes of the next frame. */
     std::array<bool, NetworkCount> fitPending_{true, true, true};
+    /** @brief The pending fit was asked for (FitCanvas): it shows the whole network. Else the network is being opened. */
+    std::array<bool, NetworkCount> fitAsked_{};
     /** @brief Frames drawn since positions were last pushed to imnodes. */
     std::array<int, NetworkCount> settledFrames_{};
     /** @brief Size and top left corner of the canvas in pixels, from the last frame. */

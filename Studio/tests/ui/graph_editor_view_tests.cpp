@@ -174,7 +174,7 @@ void DrawsTheBlueGraph(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(!view.Dirty(), "drawing does not modify the graph");
 }
 
-/** @brief The Blue graph opens fitted (below 100 %), zooms around a point, stays unmodified and fits again. */
+/** @brief The Blue graph is fitted (below 100 %), zooms around a point, stays unmodified and fits again. */
 void ZoomsAndFits(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
     auto document = editor::GraphDocument::Open(ReadFile(PPOKIT_BLUE_GRAPH_BLOCKS));
@@ -183,9 +183,14 @@ void ZoomsAndFits(HeadlessImGui& imgui, schema::TaskSchema const& task)
     {
         imgui.Frame(view);
     }
+    view.FitCanvas();
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        imgui.Frame(view);
+    }
     float const fitted = view.Zoom();
     std::string const layout = view.Document().LayoutJson();
-    Check(fitted < 1.F && fitted >= 0.3F, "the Blue actor opens fitted to the canvas, below 100 %");
+    Check(fitted < 1.F && fitted >= 0.3F, "the Blue actor is fitted to the canvas, below 100 %");
     view.ZoomCanvas(1.5F, ImVec2(100.F, 100.F));
     imgui.Frame(view);
     Check(std::abs(view.Zoom() - fitted * 1.5F) < 1e-4F, "zooming multiplies the zoom");
@@ -1010,6 +1015,8 @@ void ShowsTheProblem(HeadlessImGui& imgui, schema::TaskSchema const& task)
     studio::GraphEditorView view(task, editor::GraphDocument::Open(ReadFile(PPOKIT_BLUE_GRAPH_BLOCKS)), {});
     Settle(imgui, view);
     Check(view.LastValidation().valid, "the Blue actor validates: " + view.ValidationText());
+    view.FitCanvas();
+    Settle(imgui, view);
     float const fitted = view.Zoom();
     std::size_t const blocks = NodeCount(view);
     view.SelectWire(0);
@@ -1824,6 +1831,28 @@ void ZoomsAboutTheMiddle(HeadlessImGui& imgui, schema::TaskSchema const& task)
             + std::to_string(after));
 }
 
+/** @brief A large network opens at a size one can read, from its inputs; Fit then shows the whole of it, smaller. */
+void OpensAtAReadableSize(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string last = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 60});
+    for (int layer = 1; layer <= 14; ++layer)
+    {
+        std::string const next = document.AddNode(Network::Actor, schema::BlockType::Dense, {40.F + 280.F * static_cast<float>(layer), 60});
+        document.Connect(Network::Actor, last, next, "");
+        last = next;
+    }
+    studio::GraphEditorView view(task, std::move(document), {});
+    Settle(imgui, view);
+    Check(view.Zoom() > 0.69F && view.Zoom() <= 1.F, "a network wider than the canvas opens readable: " + std::to_string(view.Zoom()));
+    ImVec2 const input = view.NodeCenter("input_1");
+    Check(input.x > view.CanvasOrigin().x && input.x < view.CanvasOrigin().x + 300.F, "with its inputs in view");
+    view.FitCanvas();
+    Settle(imgui, view);
+    ImVec2 const end = view.NodeCenter(last);
+    Check(view.Zoom() < 0.6F && end.x < ImGui::GetIO().DisplaySize.x, "Fit shows the whole network: " + std::to_string(view.Zoom()));
+}
+
 } // namespace
 
 #ifdef PPOKIT_TEST_COMPONENTS
@@ -1890,6 +1919,7 @@ int main()
         TakesTheTextOfAFieldLeft(imgui, blue);
         MovesTheCanvasWithShift(imgui, blue);
         ZoomsAboutTheMiddle(imgui, blue);
+        OpensAtAReadableSize(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
 #endif

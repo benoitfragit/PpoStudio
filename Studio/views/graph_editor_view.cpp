@@ -75,6 +75,8 @@ constexpr float OutputIndent = 40.F;
 constexpr float MinimumZoom = 0.3F;
 constexpr float MaximumZoom = 2.5F;
 constexpr float ZoomStep = 1.12F;
+/** @brief A network opens at this zoom or larger, whatever its size: its text can be read. */
+constexpr float SmallestOpeningZoom = 0.7F;
 
 /** @brief Free border around the network when it is fitted to the canvas, in pixels. */
 constexpr float FitMargin = 30.F;
@@ -1143,10 +1145,12 @@ void GraphEditorView::MeasureNodes(bool settled)
 void GraphEditorView::FitCanvas()
 {
     fitPending_[NetworkIndex(network_)] = true;
+    fitAsked_[NetworkIndex(network_)] = true;
 }
 
 /**
  * @brief Picks the largest zoom (up to 100 %) that shows every node, then pans the network to the top left.
+ *        When the network is opened the zoom stays readable, even if that leaves its end out of view.
  * @details Runs after a frame, once imnodes knows the node sizes of the network shown.
  */
 void GraphEditorView::ApplyPendingFit()
@@ -1171,7 +1175,7 @@ void GraphEditorView::ApplyPendingFit()
     float const width = std::max(extent.maximum.x - extent.minimum.x, 1.F);
     float const height = std::max(extent.maximum.y - extent.minimum.y, 1.F);
     float const fitted = std::min((canvasSize_.x - 2.F * FitMargin) / width, (canvasSize_.y - 2.F * FitMargin) / height);
-    float const zoom = std::clamp(fitted, MinimumZoom, 1.F);
+    float const zoom = std::clamp(fitted, std::exchange(fitAsked_[networkIndex], false) ? MinimumZoom : SmallestOpeningZoom, 1.F);
     zoom_[networkIndex] = zoom;
     ImNodes::EditorContextSet(contexts_[networkIndex]);
     ImNodes::EditorContextResetPanning(
