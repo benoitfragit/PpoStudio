@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ppokit::studio {
@@ -21,6 +22,8 @@ public:
     /** @param agents What the project has to export (ReadTrainedAgents); without it, ppokit-run says what is missing. */
     ExportPanel(schema::Project const& project, std::vector<std::filesystem::path> const& programs,
         editor::ExportAction action, std::optional<editor::TrainedAgents> agents = std::nullopt);
+    /** @brief What the project has to export now: a training may save its first agent while the panel is open. */
+    void SetAgents(editor::TrainedAgents agents) { agents_ = std::move(agents); }
     /** @return False once closed. */
     bool Draw(LaunchSettings* settings, std::filesystem::path& lastOnnxExport);
 

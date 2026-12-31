@@ -2276,7 +2276,8 @@ void ProjectWindow::Draw()
     if (evaluation_)
     {
         if (auto const action = evaluation_->TakeExportRequest())
-            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action, ReadAgents());
+            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action, agents_);
+        else if (exportPanel_) exportPanel_->SetAgents(agents_);
     }
     if (exportPanel_)
     {

@@ -3507,10 +3507,28 @@ void NothingToPlayBeforeTraining(std::filesystem::path const& folder, std::vecto
     window.Launching().inference.role = "LATEST";
     Check(window.NothingToRun(Command::Inference) == "Train first.", "LATEST is the agent of a training too");
     window.Launching().inference.role.clear();
+    window.Show(studio::ProjectWindow::Section::Evaluation);
+    Frame(window);
+    Frame(window);
+    Click(window, window.Evaluation()->LastHotspots().exportMenu);
+    Click(window, window.Evaluation()->LastHotspots().exportC99);
+    std::string panel;
+    Frame(window, &panel);
+    Check(panel.find("Check compatibility") != std::string::npos && panel.find("Train first.") != std::string::npos,
+        "the export panel has no agent to export: " + panel);
 
     Check(window.Launch(Command::Train), "Train starts: " + window.Status());
     WaitForProgram(window);
     Frame(window);
+    PollUntil(window, [] { return false; }, std::chrono::milliseconds(1200));
+    Frame(window, &panel);
+    Check(panel.find("LATEST uses the last training save.") != std::string::npos && panel.find("Train first.") == std::string::npos,
+        "the export panel still open sees the agent just saved: " + panel);
+    for (bool const down : {true, false})
+    {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, down);
+        Frame(window);
+    }
     Check(window.NothingToRun(Command::Evaluate).empty() && window.NothingToRun(Command::Inference).empty(),
         "once a training saved an agent the two buttons are back by themselves: " + window.NothingToRun(Command::Evaluate));
     Check(HoverTopBarFor(window, "Train first.") < 0.F, "and no button says to train first");
