@@ -316,9 +316,10 @@ std::string DescribeBiggestJump(Timeline const& timeline, std::size_t index)
 {
     TimelineSnapshot const& before = timeline.snapshots[index - 1];
     TimelineSnapshot const& after = timeline.snapshots[index];
-    return "No snapshot passes '" + timeline.suite + "' yet. The biggest jump is between updates "
-        + std::to_string(before.update) + " and " + std::to_string(after.update) + ": the mean return goes from "
-        + Score(before.meanReturn) + " to " + Score(after.meanReturn) + ".";
+    // Short enough for the line of the page: a sentence that wraps may be cut inside a number, after its dot.
+    return "No snapshot passes '" + timeline.suite + "' yet. Biggest jump of the mean return: "
+        + Score(before.meanReturn) + " to " + Score(after.meanReturn) + ", updates " + std::to_string(before.update)
+        + " to " + std::to_string(after.update) + ".";
 }
 
 /** @brief Whether `line` starts with `prefix`. */

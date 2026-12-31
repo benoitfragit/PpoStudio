@@ -480,10 +480,9 @@ void TimeMachineView::DrawState(TimeMachineContext const& context)
     {
         StatusLine(editor::Health::Watch, problem.c_str());
     }
-    bool const ready = model_.state == TimeMachineModel::State::Ready;
     // The box the detail points to is not offered to a project that trains with its own program.
     bool const noBox = model_.state == TimeMachineModel::State::NoHistory && !context.runner;
-    StatusLine(ready ? editor::Health::Good : editor::Health::Unknown, model_.headline.c_str(),
+    StatusLine(model_.Passes() ? editor::Health::Good : editor::Health::Unknown, model_.headline.c_str(),
         noBox ? nullptr : model_.detail.c_str());
     if (model_.Outdated() && !context.building)
     {

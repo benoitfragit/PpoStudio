@@ -10,6 +10,7 @@
  */
 #include "time_machine_view.hpp"
 #include "competition_panel.hpp"
+#include "studio_theme.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
@@ -786,6 +787,39 @@ void TryAnotherInput(fs::path const& root)
         "the numbers read back as the same floats");
 }
 
+/** @brief Whether the last frame drew something in the green of what is good. */
+bool DrewGreen()
+{
+    ImU32 const green = ImGui::GetColorU32(studio::HealthColor(editor::Health::Good));
+    for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+    {
+        for (ImDrawVert const& vertex : list->VtxBuffer)
+        {
+            if (vertex.col == green) return true;
+        }
+    }
+    return false;
+}
+
+/** @brief Green says that the suite is passed: until a snapshot passes it, neither a point nor the headline is green. */
+void GreenIsForAPass(fs::path const& root)
+{
+    fs::path const checkpoints = root / "green";
+    KeepHistory(checkpoints, {0, 5, 10, 15});
+    WriteText(runtime::TimelineFolder(checkpoints, "validation") / runtime::TimelineFile,
+        TimelineText("validation", {Entry(0, -0.5, false, true), Entry(5, -0.25, false, true),
+                                       Entry(10, 0.5, false, true), Entry(15, 0.75, false, true)}));
+    Page rising(checkpoints);
+    Frame(rising);
+    std::string const text = Frame(rising);
+    Check(Has(text, "No snapshot passes 'validation' yet.") && !DrewGreen(),
+        "a suite that is not passed yet is not green: " + text);
+    WriteValidationTimeline(checkpoints, true);
+    Page passed(checkpoints);
+    Frame(passed);
+    Check(Has(Frame(passed), "It clicked at update 10") && DrewGreen(), "a suite that is passed is");
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -808,6 +842,7 @@ int Run()
     EmptyProject(root);
     HistoryThenTimeline(root);
     TwoSnapshotsOfOneDate(root);
+    GreenIsForAPass(root);
     TryAnotherInput(root);
     fs::remove_all(root);
     ImGui::DestroyContext();

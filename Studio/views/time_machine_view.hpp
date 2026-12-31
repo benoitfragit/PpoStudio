@@ -31,6 +31,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -90,6 +91,11 @@ struct TimeMachineModel final
 
     /** @brief Name of the suite shown; empty when the project has none. */
     std::string SuiteName() const { return suite < suites.size() ? suites[suite] : std::string(); }
+    /** @brief True when a snapshot passes the suite shown. */
+    bool Passes() const noexcept
+    {
+        return std::any_of(points.begin(), points.end(), [](TimeMachinePoint const& point) { return point.passed; });
+    }
     /** @brief True when the timeline shown no longer shows the project: Build timeline is suggested. */
     bool Outdated() const noexcept { return staleness != editor::TimelineStaleness::Current; }
 };

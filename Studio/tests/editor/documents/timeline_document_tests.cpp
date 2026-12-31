@@ -398,8 +398,7 @@ void SaysWhereItClicked()
     editor::Timeline const rising = Scores("validation", {-0.6, -0.3, 1.1, 1.0, 1.8}, {false, false, false, false, false});
     Check(editor::BiggestJump(rising) == std::optional<std::size_t>(2), "the biggest rise is found");
     Check(editor::DescribeClick(rising)
-            == "No snapshot passes 'validation' yet. The biggest jump is between updates 5 and 10: the mean return "
-               "goes from -0.3 to 1.1.",
+            == "No snapshot passes 'validation' yet. Biggest jump of the mean return: -0.3 to 1.1, updates 5 to 10.",
         "without a passing snapshot, the biggest jump is told: " + editor::DescribeClick(rising));
 
     editor::Timeline const falling = Scores("v", {1.0, 0.5, 0.5}, {false, false, false});
