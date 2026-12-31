@@ -45,10 +45,12 @@ std::string WithRewardWeight(std::string const& taskText, std::string const& sou
 
 /**
  * @brief Changes the weight of a reward in the task.json of `project` (atomically).
+ * @param expectedTask Optional task snapshot to check before replacing the file.
  * @throws std::runtime_error as WithRewardWeight, or when a file cannot be read or written;
  *         task.json is then unchanged.
  */
-void SaveRewardWeight(schema::Project const& project, std::string const& channel, double weight);
+void SaveRewardWeight(schema::Project const& project, std::string const& channel, double weight,
+    std::string const* expectedTask = nullptr);
 
 /**
  * @brief The rewards whose weight differs between task.json and the checkpoint, in order; none

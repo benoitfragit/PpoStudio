@@ -16,6 +16,7 @@ add_library(ppokit_studio_view STATIC
     app/file_dialogs.cpp
     views/overview_view.cpp
     views/task_header.cpp
+    views/task_dialog.cpp
     views/graph_editor_view.cpp
     views/select_panel.cpp
     views/team_critic_panel.cpp

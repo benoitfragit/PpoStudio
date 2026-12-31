@@ -6,7 +6,7 @@
  */
 #include "ppokit/editor/task_actions.hpp"
 
-#include "ppokit/artifacts/atomic_file.hpp"
+#include "task_update.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -66,13 +66,23 @@ std::string ReadText(std::filesystem::path const& file)
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
-void WriteTask(std::filesystem::path const& file, std::string const& text)
-{
-    artifacts::WriteFileAtomically(
-        file, [&text](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions::Binary(), "task.json");
-}
-
 } // namespace
+
+void detail::SetActionKind(OrderedJson& action, ActionKind const& kind)
+{
+    if (HasKind(action, kind)) return;
+    action["head"] = schema::ActionHeadName(kind.head);
+    EraseKeysOfOtherKinds(action, kind.head);
+    if (kind.head == schema::ActionHead::Gaussian && !action.contains("bounds"))
+    {
+        action["bounds"] = {DefaultLowerBound, DefaultUpperBound};
+        action["map"] = "clip";
+    }
+    if (kind.head == schema::ActionHead::Categorical)
+    {
+        action["categories"] = kind.categories;
+    }
+}
 
 char const* ActionKindLabel(schema::ActionHead head) noexcept
 {
@@ -113,29 +123,20 @@ std::string WithActionKind(std::string const& taskText, std::string const& sourc
     {
         return taskText;
     }
-    action["head"] = schema::ActionHeadName(kind.head);
-    EraseKeysOfOtherKinds(action, kind.head);
-    if (kind.head == schema::ActionHead::Gaussian && !action.contains("bounds"))
-    {
-        action["bounds"] = {DefaultLowerBound, DefaultUpperBound};
-        action["map"] = "clip";
-    }
-    if (kind.head == schema::ActionHead::Categorical)
-    {
-        action["categories"] = kind.categories;
-    }
+    detail::SetActionKind(action, kind);
     std::string text = document.dump(2) + "\n";
     // The parser of ppokit-run decides: a task it refuses is never returned.
     (void)schema::ParseTaskSchema(text, source);
     return text;
 }
 
-void SaveActionKind(schema::Project const& project, std::string const& group, ActionKind const& kind)
+void SaveActionKind(schema::Project const& project, std::string const& group, ActionKind const& kind,
+    std::string const* expectedTask)
 {
     std::filesystem::path const file = project.Task();
-    std::string const current = ReadText(file);
+    std::string const current = expectedTask ? *expectedTask : ReadText(file);
     std::string const changed = WithActionKind(current, file.filename().string(), group, kind);
-    if (changed != current) WriteTask(file, changed);
+    if (changed != current) detail::WriteTaskChange(project, current, changed);
 }
 
 std::string ActionMapOf(std::string_view taskText, std::string const& group)
@@ -177,19 +178,20 @@ std::string WithActionMap(std::string const& taskText, std::string const& source
     return text;
 }
 
-std::string SaveActionMap(schema::Project const& project, std::vector<std::string> const& groups, std::string const& map)
+std::string SaveActionMap(schema::Project const& project, std::vector<std::string> const& groups, std::string const& map,
+    std::string const* expectedTask)
 {
     std::filesystem::path const file = project.Task();
-    std::string const current = ReadText(file);
+    std::string const current = expectedTask ? *expectedTask : ReadText(file);
     std::string const changed = WithActionMap(current, file.filename().string(), groups, map);
-    if (changed != current) WriteTask(file, changed);
+    if (changed != current) detail::WriteTaskChange(project, current, changed);
     return current;
 }
 
 bool UndoTaskChange(schema::Project const& project, std::string const& before, std::string const& after)
 {
     if (ReadText(project.Task()) != after) return false;
-    WriteTask(project.Task(), before);
+    detail::WriteTaskChange(project, after, before);
     return true;
 }
 

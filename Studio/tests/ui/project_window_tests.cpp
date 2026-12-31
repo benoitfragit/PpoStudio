@@ -420,6 +420,10 @@ void SupervisedProject(std::filesystem::path const& folder)
     Check(button.x >= 0.F && button.x < 640.F && button.y >= 0.F && button.y < 720.F,
         "Stop remains inside a compact window");
     Check(inference.Running(), "long inference is still running before the click");
+    auto const taskBefore = ReadOrderedJson(project.Task());
+    Check(!inference.ChangeActionKind("move", editor::ActionKind{schema::ActionHead::Bernoulli})
+            && !inference.ChangeRewardWeight("Time", 0.125) && ReadOrderedJson(project.Task()) == taskBefore,
+        "active inference protects the task, including reward weights");
     auto const trainingBefore = ReadOrderedJson(project.Training());
     auto const evaluationBefore = ReadOrderedJson(project.Evaluations() / "smoke.json");
     inference.Training()->Document().Set(core::PpoParameter::Epochs, 3.0);
@@ -1032,7 +1036,7 @@ std::string ViewText(std::string const& frame)
 
 /** @brief A point inside an item identified by its label and window, or a negative one if absent. */
 template<typename View>
-ImVec2 FindItem(View& view, char const* label)
+ImVec2 FindItem(View& view, char const* label, ImGuiID scope = 0)
 {
     ImGuiContext const& context = *ImGui::GetCurrentContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -1045,7 +1049,7 @@ ImVec2 FindItem(View& view, char const* label)
             Frame(view);
             for (ImGuiWindow const* window : context.Windows)
             {
-                if (context.HoveredId != 0 && context.HoveredId == ImHashStr(label, 0, window->ID))
+                if (context.HoveredId != 0 && context.HoveredId == ImHashStr(label, 0, scope ? scope : window->ID))
                 {
                     found = ImVec2(x, y);
                 }
@@ -1600,6 +1604,36 @@ std::string CurriculumPage(std::filesystem::path const& folder)
     return rendered;
 }
 
+/** @brief Select the actual tab by mouse, without relying on fixed font sizes or window coordinates. */
+std::string TaskTab(studio::ProjectWindow& window, std::string const& name, ImGuiID* scope = nullptr)
+{
+    window.Show(studio::ProjectWindow::Section::Task);
+    Frame(window);
+    Frame(window);
+    auto& context = *ImGui::GetCurrentContext();
+    for (int i = 0; i < context.TabBars.GetMapSize(); ++i)
+    {
+        auto* bar = context.TabBars.TryGetMapData(i);
+        if (!bar || bar->CurrFrameVisible != context.FrameCount || bar->Tabs.Size != 3
+            || std::string(ImGui::TabBarGetTabName(bar, &bar->Tabs[0])) != "Observations"
+            || std::string(ImGui::TabBarGetTabName(bar, &bar->Tabs[1])) != "Actions"
+            || std::string(ImGui::TabBarGetTabName(bar, &bar->Tabs[2])) != "Rewards") continue;
+        for (auto& tab : bar->Tabs)
+        {
+            if (ImGui::TabBarGetTabName(bar, &tab) != name) continue;
+            if (scope) *scope = tab.ID;
+            if (bar->VisibleTabId != tab.ID)
+                Click(window, ImVec2(bar->BarRect.Min.x + tab.Offset - bar->ScrollingAnim + tab.Width * 0.5F,
+                    bar->BarRect.GetCenter().y));
+            std::string page;
+            Frame(window, &page);
+            return page;
+        }
+    }
+    Check(false, "Task offers Observations, Actions and Rewards in order: " + name);
+    return {};
+}
+
 /**
  * @brief The Task page changes the kind of an action: task.json is rewritten, the project is
  *        reloaded with the new kind, and the confirmation names the saved models it invalidates.
@@ -1610,14 +1644,47 @@ void ActionKindEditing(std::filesystem::path const& folder)
     std::filesystem::create_directories(folder / "checkpoints");
     std::ofstream(folder / "checkpoints" / "latest.ppokit") << "a model saved for the continuous action";
     studio::ProjectWindow window(folder, {RunnerProgram()});
-    window.Show(studio::ProjectWindow::Section::Task);
-    std::string page;
-    Frame(window, &page);
-    Check(page.find("The agent sees") != std::string::npos && page.find("The agent controls") != std::string::npos
-            && page.find("It is rewarded for") != std::string::npos && page.find("(read-only)") == std::string::npos
-            && page.find("continuous") != std::string::npos && page.find("Change a kind") != std::string::npos
-            && page.find("Validated schema") == std::string::npos,
-        "the Task page offers the kind of each action, 'move' being continuous");
+    ImGuiID scope = 0;
+    auto const observations = TaskTab(window, "Observations", &scope);
+    auto const original = ReadText(window.Project().Task());
+    auto& io = ImGui::GetIO();
+    auto const size = io.DisplaySize;
+    io.DisplaySize = ImVec2(640.F, 480.F);
+    Frame(window);
+    Frame(window);
+    ImVec2 const add = FindItem(window, "+ Add observation", scope);
+    Check(add.x >= 0.F, "an observation can be added from a compact window");
+    if (add.x >= 0.F)
+    {
+        Click(window, add);
+        Check(!ImGui::GetCurrentContext()->OpenPopupStack.empty(), "adding opens an editor");
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        Frame(window);
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+        Frame(window);
+        Check(ImGui::GetCurrentContext()->OpenPopupStack.empty() && ReadText(window.Project().Task()) == original
+                && !window.Unsaved(), "Escape cancels the draft without changing a byte");
+    }
+    io.DisplaySize = size;
+    auto const rewards = TaskTab(window, "Rewards");
+    auto page = TaskTab(window, "Actions");
+    Check(observations.find("The agent sees") != std::string::npos && observations.find("+ Add observation") != std::string::npos
+            && rewards.find("It is rewarded for") != std::string::npos && rewards.find("+ Add reward") != std::string::npos
+            && page.find("The agent controls") != std::string::npos && page.find("+ Add action") != std::string::npos
+            && page.find("(read-only)") == std::string::npos && page.find("Continuous") != std::string::npos
+            && page.find("Edit") != std::string::npos && page.find("Validated schema") == std::string::npos,
+        "the three Task tabs offer editing, 'move' being continuous: " + page);
+    for (auto const* tab : std::initializer_list<std::string const*>{&observations, &rewards, &page})
+        Check(tab->find("Check environment") != std::string::npos && tab->find("Open task.json") != std::string::npos
+                && InOrder(*tab, {"It is judged on", "Evaluation", "Show details"}),
+            "common Task controls remain available from every tab: " + *tab);
+
+    auto const manifest = window.Project().Manifest();
+    auto const savedManifest = ReadText(manifest);
+    std::ofstream(manifest, std::ios::binary) << savedManifest << '\n';
+    Check(!window.ChangeActionMap({"move"}, "none") && window.Status().find("project changed") != std::string::npos
+            && ReadText(window.Project().Task()) == original, "a changed project prevents writing the previous task");
+    std::ofstream(manifest, std::ios::binary) << savedManifest;
 
     Check(!window.ChangeActionKind("flaps", ppokit::editor::ActionKind{schema::ActionHead::Bernoulli})
             && window.Status().find("no action group 'flaps'") != std::string::npos,
@@ -1635,7 +1702,8 @@ void ActionKindEditing(std::filesystem::path const& folder)
             && saved.dump() != before,
         "task.json holds the on/off action, without the bounds of the continuous one");
     Frame(window, &page);
-    Check(page.find("on/off") != std::string::npos, "the reloaded Task page shows the new kind");
+    Check(page.find("On/off") != std::string::npos && page.find("+ Add action") != std::string::npos,
+        "the reloaded Task page stays on Actions and shows the new kind: " + page);
     auto const models = ppokit::editor::ModelsBoundToTask(window.Project());
     Check(models.size() == 1 && models.front().filename() == "latest.ppokit",
         "the confirmation can name the saved model the change invalidates");
@@ -2942,10 +3010,9 @@ void AddCurriculumFromTask(std::filesystem::path const& folder)
         custom.program.executable = "own_trainer";
         schema::SaveProject(custom);
         studio::ProjectWindow customWindow(folder, {RunnerProgram()});
-        customWindow.Show(Section::Task);
-        Frame(customWindow);
-        Frame(customWindow, &page);
-        Check(FindItem(customWindow, "Progress").x >= 0.F
+        ImGuiID scope = 0;
+        page = TaskTab(customWindow, "Rewards", &scope);
+        Check(FindItem(customWindow, "Progress", scope).x >= 0.F
                 && page.find("Change them during a training") == std::string::npos
                 && page.find("+ Add curriculum") == std::string::npos,
             "a custom trainer keeps the Progress link without instructions or a runner-only action");
@@ -3092,6 +3159,56 @@ void EnvironmentCheckOnTask()
         "a custom training program has no runner check");
 }
 
+/** @brief A click directly into the next weight must still commit against the first field's snapshot. */
+void SwitchingRewardRows(studio::ProjectWindow& window)
+{
+    ImGuiID scope = 0;
+    TaskTab(window, "Rewards", &scope);
+    ImGuiID const tableId = ImHashStr("rewards", 0, scope);
+    auto const* table = ImGui::TableFindByID(tableId);
+    Check(table && table->ColumnsCount > 1, "the reward table has a weight column");
+    if (!table || table->ColumnsCount < 2) return;
+    ImRect const bounds = table->OuterRect;
+    float const x = table->Columns[1].WorkMinX + 5.F;
+    auto& io = ImGui::GetIO();
+    auto const weight = [&](char const* channel) {
+        ImGuiID const id = ImHashStr("##weight", 0, ImHashStr(channel, 0, tableId));
+        for (float y = bounds.Min.y; y < std::min(bounds.Max.y, io.DisplaySize.y); y += 6.F)
+        {
+            io.AddMousePosEvent(x, y);
+            Frame(window);
+            if (ImGui::GetCurrentContext()->HoveredId == id) return ImVec2(x, y);
+        }
+        Check(false, std::string("weight field for ") + channel);
+        return ImVec2(-1.F, -1.F);
+    };
+    auto const first = weight("Progress");
+    auto const next = weight("Time");
+    if (first.x < 0.F || next.x < 0.F) return;
+    Click(window, first);
+    io.AddInputCharactersUTF8("0.8125");
+    std::string text;
+    Frame(window);
+    Frame(window, &text);
+    Check(text.find("0.8125") != std::string::npos, "the first weight is being edited");
+    auto const file = window.Project().Task();
+    auto const original = ReadText(file);
+    auto const stamp = std::filesystem::last_write_time(file);
+    auto external = ReadOrderedJson(file);
+    external["rewards"]["Progress"]["weight"] = 7.5;
+    WriteOrderedJson(file, external);
+    std::filesystem::last_write_time(file, stamp);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100)); // allow the once-a-second refresh
+    Frame(window);
+    Click(window, next);
+    Check(ReadOrderedJson(file) == external && window.StatusIsError(),
+        "switching rows cannot overwrite another editor's change: " + window.Status());
+    Click(window, ImVec2(1.F, 1.F));
+    Frame(window, &text);
+    Check(text.find("7.5") != std::string::npos, "the current weight is shown even after a same-timestamp edit: " + text);
+    std::ofstream(file, std::ios::binary) << original;
+}
+
 /** @brief A weight changed on the Task page: the next Train takes it, resumed, and the run after keeps it. */
 void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector<std::filesystem::path> const& programs)
 {
@@ -3105,13 +3222,7 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
         auto const log = runtime::LoadRunLog(window.Project().Journal());
         return log.weightChanges.empty() ? log.header.channels.at(1).weight : log.weightChanges.back().weights.at(1);
     };
-    auto const page = [&] {
-        window.Show(studio::ProjectWindow::Section::Task);
-        std::string text;
-        Frame(window);
-        Frame(window, &text);
-        return text;
-    };
+    auto const page = [&] { return TaskTab(window, "Rewards"); };
     // Whether the last Train was given weights.
     auto const given = [&] {
         for (std::size_t line = window.ConsoleLines().size(); line-- > 0;)
@@ -3132,6 +3243,7 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     Check(before.find("Seen from the start") != std::string::npos && before.find("Longest episode") != std::string::npos,
         "the rewards of an episode are estimated before any training: " + before);
     Check(!std::filesystem::exists(folder / "checkpoints"), "and nothing is written in the project");
+    SwitchingRewardRows(window);
     {
         // The order of the rewards is the order of their values: another one is another task, shown at once.
         auto const original = ReadOrderedJson(folder / "task.json");
@@ -3151,6 +3263,9 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
             }
             return text;
         };
+        // Confirming an unchanged weight must not adopt a new on-disk order without reloading it.
+        WriteOrderedJson(folder / "task.json", reordered);
+        (void)window.ChangeRewardWeight("Time", 1.0);
         std::string const other = written(reordered);
         Check(other.find("Time spent") < other.find("Progress to the target") && other.find("Seen from the start") == std::string::npos,
             "rewards in another order: the page follows, without the measure of the former task: " + other);
@@ -3175,10 +3290,7 @@ void RewardWeightsOnTheTaskPage(std::filesystem::path const& folder, std::vector
     WriteOrderedJson(folder / "task.json", task);
     std::filesystem::last_write_time(folder / "task.json", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
     studio::ProjectWindow opened(folder, programs);
-    opened.Show(studio::ProjectWindow::Section::Task);
-    std::string text;
-    Frame(opened);
-    Frame(opened, &text);
+    std::string const text = TaskTab(opened, "Rewards");
     Check(text.find("The training keeps Time spent 0.25.") != std::string::npos, "a hand edit is not mistaken for a taken weight: " + text);
     // The checkpoints deleted to start over: the first training has the weights the page shows.
     std::filesystem::remove_all(folder / "checkpoints");
@@ -3412,6 +3524,11 @@ void TaskChangedWhileUnsaved(std::filesystem::path const& into)
     };
     nlohmann::ordered_json task = ReadOrderedJson(folder / "task.json");
     bool const already = !asksTanh();
+    Check(!window.ChangeActionKind("move", editor::ActionKind{schema::ActionHead::Bernoulli})
+            && window.Unsaved() && ReadOrderedJson(folder / "task.json") == task,
+        "an action change cannot discard unsaved training settings");
+    Check(TaskTab(window, "Observations").find("Save or revert") != std::string::npos,
+        "the task explains the unsaved changes before the user starts a draft");
     for (auto& action : task.at("actions")) action["map"] = already ? "clip" : "tanh";
     WriteOrderedJson(folder / "task.json", task);
     Check(PollUntil(window, [&] { return asksTanh() == already; }, std::chrono::seconds(5)) && window.Unsaved(),
@@ -4009,11 +4126,16 @@ void OpeningChangesNoFile(std::filesystem::path const& into)
     auto const programs = schema::ReadProgramRegistry(PPOKIT_STUDIO_REGISTRY);
     std::vector<std::filesystem::path> folders = {CopyReach(into)};
 #if defined(PPOKIT_REPOSITORY_ROOT)
-    // With a PPOTrial checkout (PPOSTUDIO_PPOTRIAL_DIR), its shipped projects too.
+    // Always exercise copies, including PPO and MAPPO projects when PPOTrial is available.
     std::filesystem::path const root = PPOKIT_REPOSITORY_ROOT;
-    for (char const* relative : {"Examples/FlightControl3D/projects/PC7", "Examples/BlueDefense/projects/BluePatrol"})
+    for (char const* relative : {"Examples/FlightControl3D/projects/PC7", "Examples/BlueDefense/projects/BluePatrol",
+             "Examples/Cloudbreak/projects/Cloudbreak", "Examples/Cloudbreak/projects/CloudbreakPilot"})
     {
-        folders.push_back(root / relative);
+        auto const source = root / relative;
+        auto const copy = into.parent_path() / "task_navigation" / source.filename();
+        std::filesystem::create_directories(copy);
+        std::filesystem::copy(source, copy, std::filesystem::copy_options::recursive);
+        folders.push_back(copy);
     }
 #endif
     for (std::filesystem::path const& folder : folders)
@@ -4028,6 +4150,11 @@ void OpeningChangesNoFile(std::filesystem::path const& into)
                 window.Show(section);
                 Frame(window);
                 Frame(window);
+                if (section == Section::Task)
+                {
+                    for (auto const* name : {"Observations", "Actions", "Rewards"})
+                        Check(!TaskTab(window, name).empty(), folder.filename().string() + ": open " + name);
+                }
             }
             window.Scenario().SetWholeFileShown(true);
             window.Show(Section::Environment);
@@ -4053,10 +4180,10 @@ void ShippedProjectNavigation()
         studio::ProjectWindow window(root / relative, programs);
         auto const& project = window.Project();
         std::string rendered;
-        window.Show(Section::Task);
-        Frame(window, &rendered);
-        Check(rendered.find("The agent sees") != std::string::npos
-            && rendered.find("It is rewarded for") != std::string::npos, project.name + ": the task is visible");
+        Check(TaskTab(window, "Actions").find("The agent controls") != std::string::npos
+                && TaskTab(window, "Rewards").find("It is rewarded for") != std::string::npos
+                && TaskTab(window, "Observations").find("The agent sees") != std::string::npos,
+            project.name + ": all Task tabs are reachable");
         window.Show(Section::Environment);
         Frame(window, &rendered);
         // Its Save, and either the settings to edit or the reason why there are none.
