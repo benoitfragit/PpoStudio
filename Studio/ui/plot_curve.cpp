@@ -6,8 +6,12 @@
  */
 #include "plot_curve.hpp"
 
+#include <imgui.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -25,6 +29,51 @@ std::size_t GapBetween(std::vector<double> const& values, std::size_t from, std:
     std::size_t index = from + 1;
     while (index < to && !std::isnan(values[index])) ++index;
     return index;
+}
+
+/** @brief A curve thinned in a former frame, with the points and the width it was made for. */
+struct KeptCurve final
+{
+    std::vector<double> updates;
+    std::vector<double> values;
+    std::size_t columns = 0;
+    bool logarithmic = false;
+    editor::Series thin;
+    /** @brief The last frame that drew it. */
+    int frame = 0;
+};
+
+/** @brief Whether two lists hold the same numbers, bit for bit: a missing value is one like the others. */
+bool SameNumbers(std::vector<double> const& first, std::vector<double> const& second) noexcept
+{
+    return first.size() == second.size()
+        && (first.empty() || std::memcmp(first.data(), second.data(), first.size() * sizeof(double)) == 0);
+}
+
+/**
+ * @brief ThinCurve, kept from one frame to the next while the curve and the width stay the same.
+ * @details The points themselves are compared, which costs little beside thinning them: whatever
+ * changed the curve, it is never drawn from its former points. Valid until the next call.
+ */
+editor::Series const& ThinnedOnce(editor::Series const& series, std::size_t columns, bool logarithmic)
+{
+    static std::vector<KeptCurve> kept;
+    int const frame = ImGui::GetFrameCount();
+    auto curve = std::find_if(kept.begin(), kept.end(), [&](KeptCurve const& other) {
+        return other.columns == columns && other.logarithmic == logarithmic && SameNumbers(other.values, series.values)
+            && SameNumbers(other.updates, series.updates);
+    });
+    if (curve == kept.end())
+    {
+        // Those of a page or of a run no longer shown leave with the first new one.
+        kept.erase(std::remove_if(kept.begin(), kept.end(),
+                       [frame](KeptCurve const& other) { return other.frame != frame && other.frame != frame - 1; }),
+            kept.end());
+        kept.push_back({series.updates, series.values, columns, logarithmic, ThinCurve(series, columns, logarithmic), frame});
+        curve = std::prev(kept.end());
+    }
+    curve->frame = frame;
+    return curve->thin;
 }
 
 } // namespace
@@ -110,7 +159,7 @@ void PlotCurve(char const* label, editor::Series const& series, ImPlotLineFlags 
     }
     else
     {
-        draw(ThinCurve(series, columns, logarithmic));
+        draw(ThinnedOnce(series, columns, logarithmic));
     }
 }
 

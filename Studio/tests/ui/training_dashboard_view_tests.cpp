@@ -270,6 +270,74 @@ void LongRunIsDrawnWhole()
     std::filesystem::remove(path);
 }
 
+/** @brief A long curve is thinned once, not at every frame: whatever changes in it, the next frame draws it as it is then. */
+void LongCurveIsNeverStale()
+{
+    editor::Series curve;
+    for (std::size_t point = 0; point < 20000; ++point)
+    {
+        curve.updates.push_back(static_cast<double>(point + 1));
+        curve.values.push_back(static_cast<double>(point * 37 % 101) / 101.0);
+    }
+    // The lines of the plot, in a window of `width`; `kept` draws through PlotCurve, else the points are thinned here.
+    auto const drawn = [&curve](bool kept, float width, bool logarithmic = false) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
+        ImGui::SetNextWindowSize(ImVec2(width, 400.F));
+        ImGui::Begin("curve", nullptr, ImGuiWindowFlags_NoDecoration);
+        if (ImPlot::BeginPlot("plot", ImVec2(-1.F, 300.F)))
+        {
+            ImPlot::SetupAxesLimits(0.0, 20001.0, -3.0, 3.0, ImPlotCond_Always);
+            if (kept) studio::PlotCurve("curve", curve, ImPlotLineFlags_SkipNaN, ImPlotMarker_None, logarithmic);
+            else
+            {
+                editor::Series const thin = studio::ThinCurve(curve, static_cast<std::size_t>(ImPlot::GetPlotSize().x), logarithmic);
+                ImPlot::PlotLine("curve", thin.updates.data(), thin.values.data(), static_cast<int>(thin.values.size()), ImPlotLineFlags_SkipNaN);
+            }
+            ImPlot::EndPlot();
+        }
+        ImGui::End();
+        ImGui::Render();
+        std::vector<std::pair<float, float>> points;
+        for (ImDrawList const* const list : ImGui::GetDrawData()->CmdLists)
+            for (ImDrawVert const& vertex : list->VtxBuffer) points.emplace_back(vertex.pos.x, vertex.pos.y);
+        return points;
+    };
+    auto const checked = [&drawn](std::string const& what, float width, bool logarithmic = false) {
+        auto const expected = drawn(false, width, logarithmic);
+        bool const first = drawn(true, width, logarithmic) == expected;
+        Check(first && drawn(true, width, logarithmic) == expected, "a long curve is drawn as it is: " + what);
+        return expected;
+    };
+    drawn(true, 900.F); // The first frame of a window settles its layout.
+    auto former = checked("opened", 900.F);
+    auto const changed = [&former, &checked](std::string const& what, float width = 900.F, bool logarithmic = false) {
+        auto const now = checked(what, width, logarithmic);
+        Check(now != former, what + ": the drawing changes");
+        former = now;
+    };
+    curve.values[12345] = 2.5;
+    changed("one value changed in place");
+    curve.values[12345] = std::numeric_limits<double>::quiet_NaN();
+    checked("a value lost", 900.F);
+    for (std::size_t point = 5000; point < 6000; ++point) curve.values[point] = -curve.values[point];
+    changed("a part turned over");
+    curve.updates[19999] = 20000.5;
+    curve.updates[0] = 0.5;
+    changed("the updates moved");
+    // A logarithmic axis keeps other points: the lowest above 0.
+    changed("for a logarithmic axis", 900.F, true);
+    changed("for a linear axis again");
+    changed("a narrower page", 700.F);
+    curve.values[300] = 0.0;
+    curve.updates.push_back(20001.0);
+    curve.values.push_back(-2.5);
+    changed("an update more", 700.F);
+    curve.updates.erase(curve.updates.begin(), curve.updates.begin() + 9000);
+    curve.values.erase(curve.values.begin(), curve.values.begin() + 9000);
+    changed("a shorter run", 700.F);
+}
+
 /** @brief A journal that another run replaced: the curves are those of the new one, as in a page just opened. */
 void ReplacedJournal()
 {
@@ -884,6 +952,7 @@ int Run()
     VerdictsFirst();
     ThinnedCurve();
     LongRunIsDrawnWhole();
+    LongCurveIsNeverStale();
     NarrowPage();
     ReturnWithHolesIsDrawn();
     ReplacedJournal();
