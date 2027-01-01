@@ -280,7 +280,17 @@ XrayShiftResult MeasureDecisionShift(XrayProbeSetup const& setup, view::XrayHead
     probe.Close(&reward, nullptr, runtime::StepEnd::Running);
     std::vector<float> shifted(observation, observation + layout.observationSize);
     shifted[coordinate] = result.after;
-    probe.Decide(shifted.data(), nullptr, recordedAction);
+    try
+    {
+        probe.Decide(shifted.data(), nullptr, recordedAction);
+    }
+    catch (std::invalid_argument const& error)
+    {
+        // A dynamic range refuses a limit moved past the other one: a bad shift, not a bad recording.
+        throw std::invalid_argument("X-ray shift: the networks refuse this decision once input " + std::to_string(coordinate)
+            + " goes from " + std::to_string(result.before) + " to " + std::to_string(result.after)
+            + ". Choose another shift. " + error.what());
+    }
     ReadDecision(probe, result.shiftedAction, result.shiftedProbabilities);
     return result;
 }

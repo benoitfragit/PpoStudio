@@ -381,13 +381,14 @@ void GraphCanvas::DrawNode(std::size_t index)
         ImNodes::PushColorStyle(ImNodesCol_Pin, PinColor(pin, index));
         ImNodes::BeginInputAttribute(pin, set ? ImNodesPinShape_QuadFilled : ImNodesPinShape_CircleFilled);
         bool const faultyPort = faulty && edits_.LastValidation().field == port;
+        std::string const label = PortLabel(node, port);
         if (faultyPort)
         {
-            ImGui::TextColored(FaultText(), "%s", port.c_str());
+            ImGui::TextColored(FaultText(), "%s", label.c_str());
         }
         else
         {
-            ImGui::TextUnformatted(port.c_str());
+            ImGui::TextUnformatted(label.c_str());
         }
         ImNodes::EndInputAttribute();
         ImNodes::PopColorStyle();
@@ -399,6 +400,10 @@ void GraphCanvas::DrawNode(std::size_t index)
         std::string const from = node.parameters.value("from", "");
         ImGui::TextDisabled("%s", from.empty() ? "(choose a group)" : from.c_str());
     }
+    if (IsDynamicRange(node))
+    {
+        ImGui::TextDisabled("%s", RangeModeLabel(node).c_str());
+    }
     std::string const layout = LayoutText(edits_.LastValidation(), edits_.ShownNetwork(), node.name);
     if (!layout.empty())
     {
@@ -406,7 +411,7 @@ void GraphCanvas::DrawNode(std::size_t index)
     }
     if (HasOutputPin(edits_.ShownNetwork(), info))
     {
-        std::string const shape = ShapeText(edits_.LastValidation(), edits_.ShownNetwork(), node.name);
+        std::string const shape = OutputText(edits_.LastValidation(), edits_.ShownNetwork(), node);
         ImNodes::PushColorStyle(ImNodesCol_Pin, PinColor(OutputPinBase + static_cast<int>(index), index));
         ImNodes::BeginOutputAttribute(OutputPinBase + static_cast<int>(index));
         ImGui::Indent(OutputIndent * Zoom());

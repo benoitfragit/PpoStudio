@@ -49,6 +49,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/core/ppo_settings.hpp"
+#include "ppokit/graph/dynamic_range_node.hpp"
 #include "ppokit/graph/team_graph_models.hpp"
 #include "ppokit/runtime/hosted_trainer.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
@@ -355,7 +356,19 @@ private:
     void ReadTeam(std::size_t environment, float const* observations, std::uint8_t const* available);
 
     /** @brief Actor outputs of every row read by ReadTeam, then the critic input of each environment's team. */
-    void BuildCritics();
+    void BuildCritics(runtime::StepEnd const* ends = nullptr);
+
+    /**
+     * @brief The observations the actor reads: those of the team or, with SkipsInactiveRows, of its living members.
+     * @param ends How the step of each environment ended, after a step; null before one.
+     */
+    float const* const* ActorRows(runtime::StepEnd const* ends) noexcept;
+
+    /** @brief Actor outputs and features of these rows, one for each agent of each environment. */
+    void RunActor(float const* const* observations);
+
+    /** @brief Names the agent, and its environment when there are several, whose observation a block refuses. */
+    [[noreturn]] void RefuseAgent(RefusedRow const& refused) const;
 
     /** @brief PeekCritic once members_ names the team: critic inputs, then de-normalized values. */
     void PeekTeam(float const* observations, std::uint8_t const* available, float* values, float* inputs);
@@ -513,6 +526,8 @@ private:
     std::vector<bool> alive_;
     std::vector<runtime::AgentPresence> presence_;
     std::vector<float const*> observationRows_;
+    /** @brief ActorRows() of an actor that must not run the agents that do not act. */
+    std::vector<float const*> actingRows_;
     std::vector<float const*> criticRows_;
     std::vector<float> means_;
     std::vector<float> features_;

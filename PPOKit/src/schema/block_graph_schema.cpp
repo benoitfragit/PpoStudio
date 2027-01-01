@@ -84,6 +84,20 @@ constexpr BlockTypeEntry BlockTypes[] = {
     {"lstm", BlockType::Lstm},
     {"set_attention", BlockType::SetAttention},
     // --- end of the blocks of blocks_extra.hpp ---
+    {"dynamic_range", BlockType::DynamicRange},
+};
+
+/** @brief The "mode" of a dynamic_range block by the name network.json gives it. */
+struct DynamicRangeModeName final
+{
+    char const* name;
+    graph::DynamicRangeMode mode;
+};
+
+constexpr DynamicRangeModeName DynamicRangeModes[] = {
+    {"relative", graph::DynamicRangeMode::Relative},
+    {"centered", graph::DynamicRangeMode::Centered},
+    {"margins", graph::DynamicRangeMode::Margins},
 };
 
 /** @brief Prefix of component block types: "component:trackfilter@1". */
@@ -188,6 +202,8 @@ std::vector<std::string> PortsOf(BlockType type, std::size_t numberedPorts, bool
         }
         return ports;
     }
+    case BlockType::DynamicRange:
+        return {graph::DynamicRangeNode::Ports.begin(), graph::DynamicRangeNode::Ports.end()};
     default:
         break;
     }
@@ -295,6 +311,8 @@ std::unique_ptr<graph::Node> ConstructNode(BlockSpec const& block, std::vector<g
     case BlockType::SetAttention:
         return std::make_unique<graph::SetAttentionNode>(inputs[0].capacity, inputs[0].width, block.residual);
     // --- end of the blocks of blocks_extra.hpp ---
+    case BlockType::DynamicRange:
+        return std::make_unique<graph::DynamicRangeNode>(block.rangeMode, block.scale, block.name);
     case BlockType::Value:
         break;
     }
@@ -326,7 +344,8 @@ std::unique_ptr<graph::Node> MakeNode(BlockSpec const& block, std::vector<graph:
         if (expected[port] != inputs[port])
         {
             throw PortError{port, "expects " + graph::Describe(expected[port]) + ", node '" + sourceNames[port]
-                    + "' gives " + graph::Describe(inputs[port])};
+                    + "' gives " + graph::Describe(inputs[port])
+                    + (block.type == BlockType::DynamicRange ? ": keep the one value it reads with a select block" : "")};
         }
     }
     return node;
@@ -404,6 +423,42 @@ graph::LogStdSettings ReadLogStd(Json const& node, std::string const& path, Erro
         errors.Fail(ChildPath(path, "log_std_max"), "must be above log_std_min");
     }
     return settings;
+}
+
+/** @brief "mode" and "scale" of a dynamic_range block: the scale goes with the margins, and only with them. */
+void ReadDynamicRange(Json const& node, BlockSpec& block, std::string const& path, ErrorReporter const& errors)
+{
+    if (node.contains("mode"))
+    {
+        Json const& name = node.at("mode");
+        auto const found = std::find_if(std::begin(DynamicRangeModes), std::end(DynamicRangeModes),
+            [&name](DynamicRangeModeName const& candidate) { return name == candidate.name; });
+        if (found == std::end(DynamicRangeModes))
+        {
+            errors.Fail(ChildPath(path, "mode"), "expected \"relative\" (the default), \"centered\" or \"margins\"");
+        }
+        block.rangeMode = found->mode;
+    }
+    std::string const scalePath = ChildPath(path, "scale");
+    if (block.rangeMode != graph::DynamicRangeMode::Margins)
+    {
+        if (node.contains("scale"))
+        {
+            errors.Fail(scalePath, "a scale divides the margins: it goes with \"mode\": \"margins\" only");
+        }
+        return;
+    }
+    if (!node.contains("scale"))
+    {
+        errors.Fail(scalePath, "missing: what the margins are divided by, a positive number in the unit of the inputs");
+    }
+    Json const& scale = node.at("scale");
+    // Positive and finite once stored: 1e300 and 1e-300 are numbers, not floats.
+    if (!scale.is_number() || !std::isfinite(scale.get<float>()) || !(scale.get<float>() > 0.F))
+    {
+        errors.Fail(scalePath, "expected a positive number, in the unit of the inputs");
+    }
+    block.scale = scale.get<float>();
 }
 
 /** @brief An activation by the name graph.json gives it. */
@@ -926,6 +981,10 @@ BlockSpec ReadBlock(std::string const& name, Json const& node, std::string const
         block.residual = ReadFlag(node, "residual", path, errors);
         break;
     // --- end of the blocks of blocks_extra.hpp ---
+    case BlockType::DynamicRange:
+        RequireKnownKeys(node, {"type", "mode", "scale"}, path, errors);
+        ReadDynamicRange(node, block, path, errors);
+        break;
     }
     if (node.contains("share"))
     {
@@ -994,6 +1053,10 @@ PortWiring ReadEdges(Json const& network, std::string const& networkPath, std::m
                 }
                 port = ports[0];
             }
+            else if (block.type == BlockType::DynamicRange)
+            {
+                errors.Fail(edgePath, "node '" + targetName + "' has several ports, name one (value, minimum or maximum)");
+            }
             else if (block.type == BlockType::MaskedAttention || HasNumberedPorts(block.type))
             {
                 std::string const attentionPorts = block.keys ? "query, set or keys" : "query or set";
@@ -1052,7 +1115,8 @@ void ResolvePorts(std::vector<BlockSpec>& blocks, PortWiring const& wiring, std:
         {
             if (wired == wiring.end() || wired->second.count(port) == 0)
             {
-                errors.Fail(ChildPath(blockPath, port), "input port is not wired");
+                errors.Fail(ChildPath(blockPath, port), std::string("input port is not wired")
+                        + (block.type == BlockType::DynamicRange ? ": wire a select block that keeps the one value it reads" : ""));
             }
             block.sources.push_back(wired->second.at(port).first);
         }
@@ -1185,6 +1249,110 @@ void RequireCategoryInputs(std::vector<BlockSpec> const& blocks, TaskSchema cons
                         + "' is normalized (\"normalize\" in task.json): put the categories in a group "
                           "without normalization");
             }
+        }
+    }
+}
+
+/** @brief One value of an input group, followed back from a port. */
+struct RawField final
+{
+    ObservationGroup const* group = nullptr;
+    std::size_t index = 0;
+
+    bool operator==(RawField const& other) const noexcept { return group == other.group && index == other.index; }
+    /** @brief "altitude of observation.flight", or "value 3 of observation.flight" when the task does not name it. */
+    std::string Name() const
+    {
+        std::string const value =
+            index < group->featureNames.size() ? "'" + group->featureNames[index] + "'" : "value " + std::to_string(index);
+        return value + " of observation." + group->name;
+    }
+};
+
+/**
+ * @brief The observation value that port `path` reads, through select and concat blocks only.
+ * @details Anything else would compute on it: the output of a layer has no unit, and a limit could
+ * then end above the other. A critic group is filled by the learner from the actor (team_critic).
+ */
+RawField FollowToField(std::map<std::string, BlockSpec const*> const& byName, std::string const& source,
+    TaskSchema const& task, std::string const& path, ErrorReporter const& errors)
+{
+    std::string const rule = "a dynamic range reads the values as the environment writes them: wire a field of the observation, "
+                             "directly or through select and concat blocks; node '";
+    BlockSpec const* block = byName.at(source);
+    std::size_t index = 0;
+    while (block->type == BlockType::Select || block->type == BlockType::Concat)
+    {
+        if (block->type == BlockType::Select)
+        {
+            index = block->indices[index];
+            block = byName.at(block->sources.front());
+            continue;
+        }
+        std::size_t port = 0;
+        while (index >= byName.at(block->sources[port])->output.width)
+        {
+            index -= byName.at(block->sources[port])->output.width;
+            ++port;
+        }
+        block = byName.at(block->sources[port]);
+    }
+    if (block->type != BlockType::Input)
+    {
+        errors.Fail(path, rule + block->name + "' is a " + BlockTypeName(block->type) + " block");
+    }
+    if (block->source.action)
+    {
+        errors.Fail(path, rule + block->name + "' reads the action");
+    }
+    if (block->source.critic)
+    {
+        errors.Fail(path, rule + block->name + "' reads a critic group, which the training fills from what the actor computes. "
+                                               "Put the dynamic range in the actor");
+    }
+    return {&task.observation.groups[block->source.group], index};
+}
+
+/**
+ * @brief A dynamic range compares a measure with its limits: three different fields, none of them normalized
+ *        by task.json before the network reads it.
+ */
+void RequireRawRanges(std::vector<BlockSpec> const& blocks, TaskSchema const& task, std::string const& networkPath,
+    ErrorReporter const& errors)
+{
+    std::map<std::string, BlockSpec const*> byName;
+    for (BlockSpec const& block : blocks)
+    {
+        byName[block.name] = &block;
+    }
+    for (BlockSpec const& block : blocks)
+    {
+        if (block.type != BlockType::DynamicRange)
+        {
+            continue;
+        }
+        std::string const blockPath = ChildPath(ChildPath(networkPath, "nodes"), block.name);
+        std::vector<RawField> fields;
+        for (std::size_t port = 0; port < block.sources.size(); ++port)
+        {
+            char const* const portName = graph::DynamicRangeNode::Ports[port];
+            std::string const path = ChildPath(blockPath, portName);
+            RawField const field = FollowToField(byName, block.sources[port], task, path, errors);
+            GroupNormalization const& normalization = field.group->normalization;
+            if (normalization.mode != core::ObservationNormalization::None && !normalization.excluded[field.index])
+            {
+                errors.Fail(path, "reads " + field.Name() + ", which \"normalize\" in task.json changes before the network: "
+                        "write \"normalize\": {\"mode\": ..., \"exclude\": [...]} in this group with the three fields in the list, "
+                        "or put them in a group without \"normalize\"");
+            }
+            auto const same = std::find(fields.begin(), fields.end(), field);
+            if (same != fields.end())
+            {
+                errors.Fail(path, "reads " + field.Name() + ", as the port "
+                        + graph::DynamicRangeNode::Ports[static_cast<std::size_t>(same - fields.begin())]
+                        + " does: the value, its minimum and its maximum are three fields");
+            }
+            fields.push_back(field);
         }
     }
 }
@@ -1503,6 +1671,7 @@ BlockNetworkSpec ReadNetwork(Json const& root, std::string const& networkPath, b
     spec.blocks = TopologicalOrder(std::move(blocks), networkPath, errors);
     InferShapes(spec.blocks, networkPath, errors);
     RequireCategoryInputs(spec.blocks, task, networkPath, errors); // embedding (blocks_extra.hpp)
+    RequireRawRanges(spec.blocks, task, networkPath, errors);
     RequireGradientPaths(spec.blocks, networkPath, errors);
     RequireConsumed(spec.blocks, readOutside, networkPath, errors);
     ResolveOutputs(spec, actor, task, networkPath, errors);
@@ -2092,6 +2261,15 @@ std::string Canonical(BlockSpec const& block)
         text += "|residual";
     }
     // --- end of the blocks of blocks_extra.hpp ---
+    if (block.type == BlockType::DynamicRange)
+    {
+        // Two modes of one value have the same shapes: only this line tells their weights apart.
+        text += "|dynamic_range:" + std::to_string(static_cast<int>(block.rangeMode));
+        if (block.rangeMode == graph::DynamicRangeMode::Margins)
+        {
+            text += ":" + ExactNumber(block.scale);
+        }
+    }
     return text + "\n";
 }
 

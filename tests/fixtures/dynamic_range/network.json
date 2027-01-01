@@ -1,0 +1,29 @@
+{
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "flight": { "type": "input", "from": "observation.flight" },
+      "speed": { "type": "select", "indices": [0] },
+      "minimum": { "type": "select", "indices": [1] },
+      "maximum": { "type": "select", "indices": [2] },
+      "range": { "type": "dynamic_range", "mode": "margins", "scale": 100 },
+      "trunk": { "type": "dense", "width": 16, "activation": "tanh" },
+      "policy": { "type": "gaussian_head" }
+    },
+    "edges": [ ["flight", "speed"], ["flight", "minimum"], ["flight", "maximum"], ["speed", "range.value"],
+               ["minimum", "range.minimum"], ["maximum", "range.maximum"], ["range", "trunk"], ["trunk", "policy"] ]
+  },
+  "critic": {
+    "nodes": {
+      "flight": { "type": "input", "from": "observation.flight" },
+      "speed": { "type": "select", "indices": [0] },
+      "minimum": { "type": "select", "indices": [1] },
+      "maximum": { "type": "select", "indices": [2] },
+      "range": { "type": "dynamic_range", "mode": "margins", "scale": 100 },
+      "trunk": { "type": "dense", "width": 16, "activation": "tanh" },
+      "value": { "type": "value" }
+    },
+    "edges": [ ["flight", "speed"], ["flight", "minimum"], ["flight", "maximum"], ["speed", "range.value"],
+               ["minimum", "range.minimum"], ["maximum", "range.maximum"], ["range", "trunk"], ["trunk", "value"] ]
+  }
+}

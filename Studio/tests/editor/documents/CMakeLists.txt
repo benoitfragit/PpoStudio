@@ -29,6 +29,7 @@ ppokit_add_test(PPOKitGraphDocumentTests
         PPOKIT_CORRIDOR_TASK="${PPOKIT_TEST_FIXTURES}/corridor/task.json"
         PPOKIT_OBSERVER_TASK="${PPOKIT_TEST_FIXTURES}/tasks/observer_task.json"
         PPOKIT_TEAM_GRAPH_PROJECT="${PPOKIT_TEST_FIXTURES}/team_graph"
+        PPOKIT_DYNAMIC_RANGE="${PPOKIT_TEST_FIXTURES}/dynamic_range"
         PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>"
     DEPENDS ppokit_test_components)
 

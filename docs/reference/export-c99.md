@@ -49,6 +49,8 @@ int main(void)
 
 Keep a separate state per agent and reset it at each episode. Feed the original observation layout.
 The deterministic actor is exported. A network using external component blocks is refused by the generator.
+A `dynamic_range` block computes in `double`, as the training does. The decision returns `PREFIX_BAD_INPUT` when a
+minimum is not below its maximum or when a float cannot hold the result.
 
 Studio requires three unused names and a destination supporting hard links, such as NTFS or ext4.
 Use a local folder first for removable media without hard links. Local verification also needs

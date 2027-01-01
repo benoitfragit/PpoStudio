@@ -62,6 +62,8 @@ def check(directory):
         refused = dict(zip(outputs, model.run(None, feeds)))
         np.testing.assert_array_equal(refused["status"], [[1]])
         neutral = np.zeros(outputs["action"], np.float32)
+        if directory.name == "range":
+            neutral[0, 0] = 0.25
         if directory.name in ("squash", "blocks"):
             neutral[0, :2] = 0.25  # The two positive-only axes clamp to their lower bound.
         np.testing.assert_array_equal(refused["action"], neutral)
@@ -78,6 +80,18 @@ def check(directory):
         invalid = rows[0].copy()
         invalid[8:] = 0  # no allowed gear
         rejected(invalid)
+    if directory.name == "range":
+        for limits in ((250, 250), (350, 150), (0, 1e-3)):  # empty, reversed, too narrow for a float result
+            invalid = rows[0].copy()
+            invalid[1:] = (3e38 if limits[0] == 0 else 250), *limits
+            rejected(invalid)
+    if directory.name == "ranges":
+        # Hostile rows: the library's refusals exactly, and its bits wherever it answers.
+        rows = np.fromfile(directory / "onnx_rows.bin", np.float32).reshape(-1, 3)
+        answers = np.fromfile(directory / "onnx_answers.bin", np.float32).reshape(len(rows), -1)
+        played = [model.run(["status", "action"], {"observation": row[None, :]}) for row in rows]
+        np.testing.assert_array_equal([status[0, 0] for status, _ in played], answers[:, 0])
+        np.testing.assert_array_equal([action[0] for _, action in played], answers[:, 1:])
     return len(rows)
 
 
@@ -96,7 +110,7 @@ def check_guide(root):
 if __name__ == "__main__":
     root = Path(tempfile.gettempdir()) / "ppokit_policy_export_tests"
     cases = ("reach", "pong", "gru", "squash", "blocks", "grids", "sets", "set_columns", "team",
-             "blue_attention", "far")
+             "blue_attention", "far", "range", "ranges", "team_range")
     print(f"{sum(check(root / name) for name in cases)} decisions checked with ONNX Runtime {ort.__version__}")
 
     check_guide(root)

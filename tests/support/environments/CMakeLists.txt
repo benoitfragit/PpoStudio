@@ -56,3 +56,10 @@ ppokit_add_test_environment(team_line_world_environment JSON
 # And the team of the native test network with that world: a replay whose networks have no X-ray.
 ppokit_add_test_environment(team_line_native_world_environment JSON
     SOURCES team_line_environment.cpp TASK "${_team_line}" DEFINITIONS PPOKIT_TEST_TEAM_WORLD=1)
+# An aircraft whose speed limits move during the episode, for the dynamic range block.
+ppokit_add_test_environment(speed_range_environment
+    SOURCES speed_range_environment.cpp TASK "${PPOKIT_TEST_FIXTURES}/dynamic_range/task.json")
+# The team on a line, each agent between two limits that move.
+ppokit_add_test_environment(team_range_environment JSON
+    SOURCES team_line_environment.cpp TASK "${PPOKIT_TEST_FIXTURES}/dynamic_range/team_task.json"
+    DEFINITIONS PPOKIT_TEST_TEAM_LIMITS=1)

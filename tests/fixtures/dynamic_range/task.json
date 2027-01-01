@@ -1,0 +1,17 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "speed_range",
+  "namespace": "ppokit::tests::speed_range",
+  "observation": {
+    "flight": { "fields": ["tas_mps", "tas_min_mps", "tas_max_mps"], "convention": "m/s" }
+  },
+  "actions": {
+    "throttle": { "head": "gaussian", "names": ["throttle"], "bounds": [-1, 1], "map": "clip" }
+  },
+  "rewards": {
+    "Centered": { "label": "Speed near the middle of its range" }
+  },
+  "metrics": {
+    "inside": { "kind": "number" }
+  }
+}

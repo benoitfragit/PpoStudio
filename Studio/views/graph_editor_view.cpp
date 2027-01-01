@@ -557,7 +557,8 @@ std::string GraphEditorView::ValidationText() const
     }
     if (!validation_.field.empty())
     {
-        text += ", " + validation_.field;
+        editor::EditorNode const* const block = studio::FindNode(document_, *validation_.network, validation_.node);
+        text += ", " + (block != nullptr ? PortLabel(*block, validation_.field) : validation_.field);
     }
     return text + ": " + validation_.detail + ".";
 }

@@ -8,6 +8,7 @@
  *        the inspector (convolution counts, layers and width, mask fill, log-std bounds).
  */
 #include "page_text.hpp"
+#include "graph_blocks.hpp"
 #include "graph_editor_view.hpp"
 #include "studio_theme.hpp"
 
@@ -342,23 +343,30 @@ void DrawsGridConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.Document().GraphJson() == graph, "drawing a Conv 2D and its settings does not modify the graph");
 }
 
+/** @brief The panel on the right of the canvas, or null: not one of the lists inside it. */
+ImGuiWindow* BlockPanel()
+{
+    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+    {
+        std::string const name = window->Name;
+        std::size_t const panel = name.find("block-panel");
+        if (panel != std::string::npos && name.find('/', panel) == std::string::npos) return window;
+    }
+    return nullptr;
+}
+
 /**
  * @brief Identifier of the number field `label` of a node of the actor shown in the
  *        inspector (its text box), or 0: the view scopes it by network and node.
  */
 ImGuiID NumberFieldId(std::string const& node, char const* label)
 {
-    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
-    {
-        if (std::string(window->Name).find("block-panel") != std::string::npos)
-        {
-            int const network = static_cast<int>(Network::Actor);
-            ImGuiID const networkScope = ImHashData(&network, sizeof(network), window->ID);
-            // The name of the setting is beside its field: the field has it as an identifier only.
-            return ImHashStr(("##" + std::string(label)).c_str(), 0, ImHashStr(node.c_str(), 0, networkScope));
-        }
-    }
-    return 0;
+    ImGuiWindow const* const panel = BlockPanel();
+    if (panel == nullptr) return 0;
+    int const network = static_cast<int>(Network::Actor);
+    ImGuiID const networkScope = ImHashData(&network, sizeof(network), panel->ID);
+    // The name of the setting is beside its field: the field has it as an identifier only.
+    return ImHashStr(("##" + std::string(label)).c_str(), 0, ImHashStr(node.c_str(), 0, networkScope));
 }
 
 /** @brief Puts the keyboard in the number field `label` of `node`, as a click in it would, its text selected. */
@@ -1379,6 +1387,76 @@ void AddsBlocksFromThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task
     Check(view.DropBlock("MLP", ImVec2(10.F, 10.F)).empty() && NodeCount(view) == 4, "a read-only network takes no block");
 }
 
+/** @brief Opens the list "Mode" of the settings and takes `label` in it, as the keyboard would. */
+void ChooseMode(HeadlessImGui& imgui, studio::GraphEditorView& view, char const* label)
+{
+    ImGui::ActivateItemByID(ImHashStr("##Mode", 0, BlockPanel()->ID));
+    Settle(imgui, view);
+    ImGuiContext const& context = *ImGui::GetCurrentContext();
+    Check(!context.OpenPopupStack.empty() && context.OpenPopupStack.back().Window != nullptr, "the list of modes opens");
+    if (context.OpenPopupStack.empty() || context.OpenPopupStack.back().Window == nullptr) return;
+    ImGui::ActivateItemByID(ImHashStr(label, 0, context.OpenPopupStack.back().Window->ID));
+    Settle(imgui, view);
+}
+
+/** @brief The dynamic range: offered, its ports named, its mode by name, and the scale for the margins only. */
+void SetsADynamicRange(HeadlessImGui& imgui, float scale)
+{
+    std::string const at = " at " + std::to_string(static_cast<int>(scale * 100.F)) + " %";
+    auto const task = schema::LoadTaskSchema(PPOKIT_DYNAMIC_RANGE "/task.json");
+    ImGui::GetStyle().FontScaleMain = scale;
+    studio::GraphEditorView view(task, editor::GraphDocument::Open(ReadFile(PPOKIT_DYNAMIC_RANGE "/network.json")), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    std::vector<std::string> const combine = view.Blocks().Offered()[2].blocks;
+    Check(std::find(combine.begin(), combine.end(), "Dynamic range") != combine.end(), "the blocks offer a dynamic range");
+
+    view.OpenSettings("range");
+    Settle(imgui, view);
+    std::string text = imgui.FrameText(view);
+    for (char const* const shown : {"Value", "Minimum", "Maximum", "Margins", "vector[2]", "Scale", "input unit"})
+    {
+        Check(text.find(shown) != std::string::npos, std::string("the block and its settings show ") + shown + at);
+    }
+    auto const fits = [] { return BlockPanel()->ContentSize.x <= BlockPanel()->InnerRect.GetWidth(); };
+    Check(fits(), "the settings fit their panel" + at);
+
+    std::string const before = view.Document().GraphJson();
+    ChooseMode(imgui, view, studio::CenteredRangeLabel);
+    auto const parameters = [&view] { return view.Document().At(Network::Actor).nodes[4].parameters.dump(); };
+    Check(parameters() == R"({"mode":"centered"})" && view.LastValidation().valid, "another mode has no scale: " + parameters());
+    text = imgui.FrameText(view);
+    Check(text.find(studio::CenteredRangeLabel) != std::string::npos && text.find("input unit") == std::string::npos,
+        "the scale is hidden" + at);
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == before, "one undo brings the margins and their scale back: " + parameters());
+    imgui.Chord(view, ImGuiKey_Y);
+    ChooseMode(imgui, view, studio::MarginsRangeLabel);
+    Check(parameters() == R"({"mode":"margins","scale":1})" && view.LastValidation().valid, "the margins start with a scale of 1: " + parameters());
+    Settle(imgui, view);
+
+    // What is typed is kept, also when it is wrong: the block says it until it is corrected.
+    Check(EnterNumberField(imgui, view, "range", "Scale"), "the Scale field takes the keyboard");
+    imgui.Type(view, "-20");
+    imgui.Press(view, ImGuiKey_Enter);
+    Settle(imgui, view);
+    Check(RealOf(view, "range", "scale") == -20.0 && view.LastValidation().node == "range" && view.LastValidation().field == "scale"
+            && view.ValidationText().find("positive") != std::string::npos,
+        "a negative scale is kept and refused: " + view.ValidationText());
+    Check(imgui.FrameText(view).find("vector[2]") != std::string::npos && fits(), "the width of the output is still shown" + at);
+    Check(EnterNumberField(imgui, view, "range", "Scale"), "the Scale field takes the keyboard again");
+    imgui.Type(view, "50");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(RealOf(view, "range", "scale") == 50.0 && view.LastValidation().valid, "the scale typed is applied");
+
+    view.Change("unwired", [](editor::GraphDocument& document) { document.Disconnect(Network::Actor, "range", "maximum"); });
+    Settle(imgui, view);
+    Check(view.ValidationText().find("Maximum: input port is not wired: wire a select") != std::string::npos,
+        "the port to wire is named as the block shows it: " + view.ValidationText());
+    ImGui::GetStyle().FontScaleMain = 1.F;
+    Settle(imgui, view);
+}
+
 /** @brief The mouse on the canvas: the wheel zooms, and moving a block is a change to save that one undo takes back. */
 void UsesTheMouseOnTheCanvas(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
@@ -2382,6 +2460,7 @@ int main()
         ChoosesColumnsOfASet(imgui);
         DrawsOnlyTheRowsInView(imgui);
         AddsBlocksFromThePanel(imgui, blue);
+        for (float const scale : {1.F, 1.5F}) SetsADynamicRange(imgui, scale);
         NavigatesThePanel(imgui, blue);
         TracksUnsavedChanges(imgui, blue);
         Saves(imgui, blue);

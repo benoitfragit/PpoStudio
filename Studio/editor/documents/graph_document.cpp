@@ -93,6 +93,12 @@ std::vector<BlockInfo> MakeCatalog()
             "signal and end with the same width. The layers then learn a correction to the signal, which makes "
             "deep networks easier to train. To join vectors of different widths, use Concat.",
             Json::object()},
+        {BlockType::DynamicRange, "Combine", "Dynamic range",
+            "Places a value between a minimum and a maximum that change at every decision. Value 250, minimum 200, "
+            "maximum 300: Relative gives 0.5, Centered 0, Margins 50 and 50 with a scale of 1. The value and the "
+            "limits must be in the same unit. Wire each port to a Select that keeps one field of the observation; "
+            "when a field does not exist there, the simulator must write it.",
+            Json{{"mode", "relative"}}},
         {BlockType::ConcatSets, "Sets", "Concat sets",
             "Stacks sets of the same width into one set (e.g. friendly tracks then the objective). Masks follow.",
             Json::object()},

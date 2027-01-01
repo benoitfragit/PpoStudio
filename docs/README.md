@@ -9,6 +9,7 @@ These pages are for those who change PPOStudio. The user documentation is on [th
 | how to build it, and the options | [Build from the sources](install.md) |
 | where things are in the sources | [Repository layout](reference/repository.md) |
 | how to add a learning algorithm, and how the processor is used | [Algorithms and computation](reference/algorithms.md) |
+| a value read with limits that move, as the speed of an aircraft | [Dynamic range](reference/dynamic-range.md) |
 | stage rules, rehearsals and saving a plan | [Curriculum editor](reference/curriculum-editor.md) |
 | opponent contracts and a first match with Duel | [Self-play](reference/self-play.md) |
 | team activity and shared gradients in Starteam | [MAPPO diagnostics](reference/mappo-diagnostics.md) |
