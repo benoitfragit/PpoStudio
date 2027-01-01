@@ -113,7 +113,7 @@ TeamGraphLearner::TeamGraphLearner(schema::TaskSchema const& task, schema::Block
       critics_(*graphs.teamCritic, *task.critic, capacity_),
       featureNode_(models_.Actor().Find(graphs.teamCritic->features)), featureWidth_(graphs.teamCritic->width),
       members_(rows_, false), alive_(rows_, false), presence_(rows_),
-      observationRows_(rows_, nullptr), criticRows_(rows_, nullptr),
+      observationRows_(rows_, nullptr), actingRows_(rows_, nullptr), criticRows_(rows_, nullptr),
       means_(rows_ * models_.OutputSize()),
       features_(rows_ * featureWidth_), criticValues_(rows_ * criticSize_),
       rewards_(rows_), ends_(rows_), actions_(environments_ == 1 ? 0 : rows_ * actionSize_),
@@ -205,7 +205,7 @@ bool TeamGraphLearner::Observe(float const* const* observations, std::uint8_t co
     {
         ReadTeam(environment, observations[environment], available[environment]);
     }
-    BuildCritics();
+    BuildCritics(ends);
     for (std::size_t environment = 0; environment < environments_; ++environment)
     {
         ReadRewards(environment, rewards[environment], ends[environment]);
@@ -349,25 +349,58 @@ void TeamGraphLearner::ReadTeam(std::size_t environment, float const* observatio
     }
 }
 
-void TeamGraphLearner::BuildCritics()
+float const* const* TeamGraphLearner::ActorRows(runtime::StepEnd const* ends) noexcept
 {
-    if (stateSize_ != 0)
+    if (!models_.SkipsInactiveRows())
     {
-        // From the state of each agent, which stays where it is: Act moves it (AdvanceMemory),
-        // Observe only looks at what the next observations give from it.
-        models_.ActorMeansAndFeaturesFromStates(observationRows_.data(), stateRows_.data(), rows_, means_.data(),
-            nextState_.data(), featureNode_, featureWidth_, features_.data());
+        return observationRows_.data();
     }
-    else
+    for (std::size_t row = 0; row < rows_; ++row)
     {
-        models_.ActorMeansAndFeatures(observationRows_.data(), rows_, means_.data(), featureNode_, featureWidth_,
-            features_.data());
+        // Nothing follows a terminated episode: the value of its last observation counts for nothing.
+        bool const over = ends != nullptr && ends[row / capacity_] == runtime::StepEnd::Terminated;
+        actingRows_[row] = alive_[row] && !over ? observationRows_[row] : nullptr;
+    }
+    return actingRows_.data();
+}
+
+void TeamGraphLearner::BuildCritics(runtime::StepEnd const* ends)
+{
+    try
+    {
+        RunActor(ActorRows(ends));
+    }
+    catch (RefusedRow const& refused)
+    {
+        RefuseAgent(refused);
     }
     for (std::size_t environment = 0; environment < environments_; ++environment)
     {
         std::size_t const first = environment * capacity_;
         critics_.Build(features_.data() + first * featureWidth_, members_, alive_,
             criticValues_.data() + first * criticSize_, first);
+    }
+}
+
+void TeamGraphLearner::RefuseAgent(RefusedRow const& refused) const
+{
+    std::size_t const row = refused.Row();
+    throw refused.At(row, "agent " + std::to_string(row % capacity_) + EnvironmentName(row / capacity_));
+}
+
+void TeamGraphLearner::RunActor(float const* const* observations)
+{
+    if (stateSize_ != 0)
+    {
+        // From the state of each agent, which stays where it is: Act moves it (AdvanceMemory),
+        // Observe only looks at what the next observations give from it.
+        models_.ActorMeansAndFeaturesFromStates(observations, stateRows_.data(), rows_, means_.data(),
+            nextState_.data(), featureNode_, featureWidth_, features_.data());
+    }
+    else
+    {
+        models_.ActorMeansAndFeatures(observations, rows_, means_.data(), featureNode_, featureWidth_,
+            features_.data());
     }
 }
 
@@ -528,7 +561,14 @@ void TeamGraphLearner::ActMeans(float const* const* observations, std::uint8_t c
     }
     else
     {
-        trainer_.ChooseDeterministicActions(observationRows_.data(), ActionStorage(actions));
+        try
+        {
+            trainer_.ChooseDeterministicActions(observationRows_.data(), ActionStorage(actions));
+        }
+        catch (RefusedRow const& refused)
+        {
+            RefuseAgent(refused);
+        }
     }
     DeliverActions(actions);
 }
@@ -581,8 +621,15 @@ void TeamGraphLearner::PlayWithMemory(float* actions)
         }
         playing_[row] = present ? 1 : 0;
     }
-    models_.ActorMeansFromStates(observationRows_.data(), playRows_.data(), rows_, means_.data(),
-        nextState_.data());
+    try
+    {
+        models_.ActorMeansFromStates(observationRows_.data(), playRows_.data(), rows_, means_.data(),
+            nextState_.data());
+    }
+    catch (RefusedRow const& refused)
+    {
+        RefuseAgent(refused);
+    }
     for (std::size_t row = 0; row < rows_; ++row)
     {
         if (observationRows_[row] != nullptr)

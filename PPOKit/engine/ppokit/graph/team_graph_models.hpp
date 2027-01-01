@@ -120,6 +120,14 @@ public:
     /** @brief Learned log standard deviation of a Gaussian component (head order). */
     float LogStd(std::size_t component) const { return head_->LogStd().value.at(component); }
 
+    /**
+     * @brief True when the actor must not run the rows of agents that do not act: the caller gives a null
+     *        observation for them.
+     * @details A dynamic range refuses limits that are not in order, and nothing says what a destroyed agent
+     * holds (a rollout keeps zeros). The other actors run these rows, as before: nobody reads their outputs.
+     */
+    bool SkipsInactiveRows() const noexcept { return skipsInactiveRows_; }
+
     /** @brief Actor outputs of each row (the means when every action is Gaussian); a null row gives zeros. */
     void ActorMeans(float const* const* observations, std::size_t rows, float* means);
 
@@ -170,12 +178,14 @@ public:
     /**
      * @brief Training forward of an actor with memory on sequences: the rows in time order,
      *        one sequence after the other, then the padding (null observations).
-     * @param observations The rows in time order, one sequence after the other, then null padding rows.
+     * @param observations The rows in time order, one sequence after the other, then null padding rows. With
+     *        SkipsInactiveRows(), a null row that has a state is no padding but a step where the agent did not act: it
+     *        is left out, and the row after it starts from its own state.
      * @param rows Number of rows, padding included.
      * @param means Receives OutputSize() actor outputs per row.
      * @param states One pointer per row: a row with a state starts a sequence from it (taken
      *        as a constant), a row with a null state continues the row before it.
-     * @throws std::invalid_argument when the first row has no state, a sequence is longer
+     * @throws std::invalid_argument when the first row or one after a row left out has no state, a sequence is longer
      *         than ReserveSequences allowed, or a row follows the padding.
      */
     void ActorForwardSequences(float const* const* observations, float const* const* states, std::size_t rows,
@@ -362,6 +372,8 @@ private:
     InputBinder criticInputs_;
     /** @brief The Gaussian head, which owns the learned log standard deviations (null without one). */
     HeadNode* head_ = nullptr;
+    /** @brief The actor has a dynamic range (SkipsInactiveRows). */
+    bool skipsInactiveRows_ = false;
     /** @brief Number of outputs of each actor head, in graph output order, and their total. */
     std::vector<std::size_t> headWidths_;
     std::size_t outputSize_ = 0;

@@ -6,6 +6,8 @@
  */
 #include "ppokit/graph/team_graph_models.hpp"
 
+#include "ppokit/graph/dynamic_range_node.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -29,6 +31,10 @@ TeamGraphModels::TeamGraphModels(Graph actor, Graph critic, std::vector<InputSli
       criticInputs_(std::move(criticInputs), criticSize)
 {
     RequireHeads();
+    for (NodeId node = 0; node < actor_.NodeCount(); ++node)
+    {
+        skipsInactiveRows_ = skipsInactiveRows_ || dynamic_cast<DynamicRangeNode*>(&actor_.At(node)) != nullptr;
+    }
     if (critic_.OutputCount() != 1 || critic_.OutputShape() != Shape::Vector(1))
     {
         throw std::invalid_argument("PPOKit team models: the critic outputs one value");
@@ -398,7 +404,16 @@ void TeamGraphModels::Run(Graph& network, InputBinder& inputs, std::size_t batch
         network.BindStates(states);
         KeepStates(batch);
     }
-    network.Forward(inputs.BindRows(rows, batch), batch);
+    try
+    {
+        network.Forward(inputs.BindRows(rows, batch), batch);
+    }
+    catch (RefusedRow const& refused)
+    {
+        // The batch leaves out the null rows: the caller knows its own ones.
+        std::size_t const slot = batchSlots_[refused.Row()];
+        throw refused.At(slot, "row " + std::to_string(slot));
+    }
     ++passes_;
     // An actor with memory given no states started from those of an earlier call: nothing to compare them with.
     holds = states != nullptr || network.StateSize() == 0 ? batch : 0;
@@ -562,11 +577,14 @@ void TeamGraphModels::RequireSequences(float const* const* observations, float c
     {
         if (observations[row] == nullptr)
         {
-            padding = true;
+            // With a state, a step that SkipsInactiveRows() leaves out: the next row cannot continue it.
+            padding = padding || states[row] == nullptr || !skipsInactiveRows_;
+            length = 0;
             continue;
         }
+        bool const continuesNothing = states[row] == nullptr && length == 0;
         length = states[row] != nullptr ? 1 : length + 1;
-        if (padding || (row == 0 && states[row] == nullptr) || length > sequenceRows_)
+        if (padding || continuesNothing || length > sequenceRows_)
         {
             throw std::invalid_argument("PPOKit team models: the rows of an actor with memory are whole "
                                         "sequences of at most " + std::to_string(sequenceRows_)
@@ -579,8 +597,14 @@ std::size_t TeamGraphModels::ForwardSequenceBatch(std::size_t& next, Reuse reuse
 {
     std::size_t const count = actorRows_.size();
     std::size_t batch = 0;
-    while (next < count && actorRows_[next] != nullptr)
+    while (next < count && (actorRows_[next] != nullptr || actorStates_[next] != nullptr))
     {
+        if (actorRows_[next] == nullptr)
+        {
+            // A step where the agent did not act (RequireSequences).
+            ++next;
+            continue;
+        }
         std::size_t last = next + 1;
         while (last < count && actorRows_[last] != nullptr && actorStates_[last] == nullptr)
         {

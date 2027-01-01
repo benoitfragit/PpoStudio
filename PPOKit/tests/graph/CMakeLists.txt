@@ -43,6 +43,15 @@ ppokit_add_test(PPOKitGraphBlocksExtraTests
     DEFINITIONS PPOKIT_BLUE_TASK="${PPOKIT_TEST_FIXTURES}/blue_patrol/task.json")
 ppokit_counts_allocations(PPOKitGraphBlocksExtraTests)
 
+# A measure between two limits that move with it: the block, its schema and the learners that train it.
+ppokit_add_test(PPOKitDynamicRangeTests
+    SOURCES dynamic_range_tests.cpp
+    LIBRARIES PPOKit::Schema PPOKit::Core PPOKit::Training nlohmann_json::nlohmann_json PPOKit::Engine
+    DEFINITIONS
+        PPOKIT_DYNAMIC_RANGE_PROJECT="${PPOKIT_TEST_FIXTURES}/dynamic_range"
+        PPOKIT_TEAM_LINE_GRAPH_PROJECT="${PPOKIT_TEST_FIXTURES}/team_line_graph")
+ppokit_counts_allocations(PPOKitDynamicRangeTests)
+
 ppokit_add_test(PPOKitGraphLearnerTests
     SOURCES graph_learner_tests.cpp
     LIBRARIES PPOKit::Schema PPOKit::Evaluation PPOKit::Core PPOKit::Engine

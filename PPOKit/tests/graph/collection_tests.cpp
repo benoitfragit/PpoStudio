@@ -698,6 +698,13 @@ public:
         std::uniform_real_distribution<float> value(-1.5F, 1.5F);
         for (float& each : observations_) each = value(draw);
         for (float& each : states_) each = value(draw);
+        for (graph::NodeId node = 0; node < graph_.NodeCount(); ++node)
+        {
+            if (dynamic_cast<graph::DynamicRangeNode*>(&graph_.At(node)) == nullptr) continue;
+            // The block refuses limits that are not in order: those of the fixture follow the value they bound.
+            for (auto row = observations_.begin(); row != observations_.end(); row += static_cast<std::ptrdiff_t>(size))
+                std::sort(row, row + static_cast<std::ptrdiff_t>(size));
+        }
     }
 
     void Verify()

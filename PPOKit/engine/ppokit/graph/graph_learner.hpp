@@ -81,6 +81,7 @@
 #include "ppokit/core/ppo_settings.hpp"
 #include "ppokit/core/ppo_surrogate.hpp"
 #include "ppokit/graph/adam.hpp"
+#include "ppokit/graph/dynamic_range_node.hpp"
 #include "ppokit/graph/environment_random.hpp"
 #include "ppokit/graph/graph.hpp"
 #include "ppokit/graph/policy_layout.hpp"
@@ -546,6 +547,9 @@ private:
      */
     void ValueRows(std::uint32_t const* environments, float const* const* observations, double* values,
         std::size_t count);
+
+    /** @brief Names the environment whose observation a block refuses: a batch is a part of them only. */
+    [[noreturn]] static void RefuseEnvironment(RefusedRow const& refused, std::size_t environment);
 
     /** @brief The critic may have changed: no value kept by Value holds any more. */
     void ForgetKeptValues() noexcept { std::fill(valueKnown_.begin(), valueKnown_.end(), std::uint8_t{0}); }

@@ -27,7 +27,8 @@
  *        "conv1d" with "filters", "kernel" and "padding" to convolve a vector laid out as a line,
  *        "conv2d" with "height" and "width" for a vector laid out as a grid, and "gru" with
  *        "width" for a memory of the earlier steps of the episode; "layer_norm" and "add" for
- *        normalized and residual layers: reference/blocks.md on the website lists every block)
+ *        normalized and residual layers, "dynamic_range" for a measure between two limits that
+ *        change at every step: reference/blocks.md on the website lists every block)
  *       "trunk":  { "type": "mlp", "layers": 2, "width": 128, "activation": "tanh" },
  *       "policy": { "type": "gaussian_head" }
  *     },
@@ -77,6 +78,7 @@
 
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/component/library.hpp"
+#include "ppokit/graph/dynamic_range_node.hpp"
 #include "ppokit/graph/graph.hpp"
 #include "ppokit/graph/nodes_extra.hpp"
 #include "ppokit/graph/policy_layout.hpp"
@@ -127,6 +129,8 @@ enum class BlockType : std::uint8_t
     /** @brief "set_attention": each present entity of a set attends over the present entities. */
     SetAttention,
     // --- end of the blocks of blocks_extra.hpp ---
+    /** @brief "dynamic_range": where a measure stands between two limits of the same row (dynamic_range_node.hpp). */
+    DynamicRange,
 };
 
 /** @brief Name of a block type in `graph.json`, e.g. "masked_attention". */
@@ -225,6 +229,10 @@ struct BlockSpec final
     bool residual = false;
     /** @brief layer_norm: added to the variance before the square root ("epsilon", 1e-5 by default). */
     float epsilon = graph::DefaultLayerNormEpsilon;
+    /** @brief dynamic_range: what it writes ("mode", "relative" by default). */
+    graph::DynamicRangeMode rangeMode = graph::DynamicRangeMode::Relative;
+    /** @brief dynamic_range: what its margins are divided by ("scale", required with the margins). */
+    float scale = 1.F;
     /** @brief Critic block that uses the parameters of this actor block (empty: its own). */
     std::string share;
     /** @brief Source block of each input port, in port order (in1, in2... for concat). */

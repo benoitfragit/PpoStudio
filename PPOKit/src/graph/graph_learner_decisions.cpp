@@ -77,7 +77,14 @@ void GraphLearnerCore::DecideAll(float const* const* observations, float* const*
             RequireFinite(observations[first + row]);
             networkObservations_[row] = NetworkRow(row, observations[first + row]);
         }
-        actor_.Forward(actorInputs_.BindRows(networkObservations_.data(), rows), rows);
+        try
+        {
+            actor_.Forward(actorInputs_.BindRows(networkObservations_.data(), rows), rows);
+        }
+        catch (RefusedRow const& refused)
+        {
+            RefuseEnvironment(refused, first + refused.Row());
+        }
         RequireFiniteActorOutputs();
         for (std::size_t row = 0; row < rows; ++row)
         {
@@ -211,7 +218,16 @@ void GraphLearnerCore::ValueRows(std::uint32_t const* environments, float const*
         {
             continue;
         }
-        float const* const outputs = critic_.Forward(criticInputs_.BindRows(networkObservations_.data(), rows), rows).values;
+        float const* outputs = nullptr;
+        try
+        {
+            outputs = critic_.Forward(criticInputs_.BindRows(networkObservations_.data(), rows), rows).values;
+        }
+        catch (RefusedRow const& refused)
+        {
+            std::size_t const index = batchIndices_[refused.Row()];
+            RefuseEnvironment(refused, environments != nullptr ? environments[index] : index);
+        }
         for (std::size_t row = 0; row < rows; ++row)
         {
             std::size_t const index = batchIndices_[row];
@@ -227,6 +243,11 @@ void GraphLearnerCore::ValueRows(std::uint32_t const* environments, float const*
             }
         }
     }
+}
+
+void GraphLearnerCore::RefuseEnvironment(RefusedRow const& refused, std::size_t environment)
+{
+    throw refused.At(environment, "environment " + std::to_string(environment));
 }
 
 double GraphLearnerCore::EvaluateCritic(float const* observation)

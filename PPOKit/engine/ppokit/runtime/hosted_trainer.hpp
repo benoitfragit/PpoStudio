@@ -162,6 +162,17 @@ struct HasSequenceActor<Models,
 {
 };
 
+/** @brief Whether the models can ask for a null observation in place of an agent that does not act (`SkipsInactiveRows()`). */
+template<typename Models, typename = void>
+struct HasInactiveRows : std::false_type
+{
+};
+
+template<typename Models>
+struct HasInactiveRows<Models, std::void_t<decltype(std::declval<Models const&>().SkipsInactiveRows())>> : std::true_type
+{
+};
+
 /** @brief Whether the client's generator wants to know the row it draws for: `SelectRow(row, rows)`. */
 template<typename Random, typename = void>
 struct HasRowSelection : std::false_type
@@ -770,8 +781,8 @@ private:
 
     /**
      * @brief The row of a destroyed agent: no action, the draws of one, and zeros as its observation.
-     * @details The row goes through the actor with the others in the update, without a gradient. What
-     * the environment left in it may not be finite, or overflow in a layer.
+     * @details The row goes through the actor with the others in the update, without a gradient, unless the
+     * models leave it out (SkipsInactiveRows). What the environment left in it may not be finite, or overflow in a layer.
      */
     void RecordDestroyed(typename Rollout::Row& row, float const* observation, float const* outputs,
         DistributionRandom& draws)
@@ -926,9 +937,10 @@ private:
                 bool const starts = !continues || EndsEpisode(rollout_[index - Agents()].end)
                     || (transition->learnable && !rollout_[index - Agents()].learnable);
                 batchRows_[rows] = transition;
-                batchInputs_[rows] = transition->observation.data();
+                batchInputs_[rows] = ActorInput(*transition);
                 batchCritics_[rows] = transition->critic.data();
-                batchStates_[rows] = starts ? actorStates_ + index * actorStateSize_ : nullptr;
+                // A step left out of the pass keeps its state: without one it would be padding.
+                batchStates_[rows] = starts || batchInputs_[rows] == nullptr ? actorStates_ + index * actorStateSize_ : nullptr;
                 continues = true;
                 ++rows;
             }
@@ -1012,6 +1024,19 @@ private:
         }
     }
 
+    /** @brief What the actor reads for a row of the update: its observation, or null when the models leave it out. */
+    float const* ActorInput(typename Rollout::Row const& row) const noexcept
+    {
+        if constexpr (HasInactiveRows<Models>::value)
+        {
+            if (!row.learnable && models_.SkipsInactiveRows())
+            {
+                return nullptr;
+            }
+        }
+        return row.observation.data();
+    }
+
     /** @brief Member rows `offset .. offset + minibatch` of the current order; null past the end. */
     void SelectBatch(std::size_t offset)
     {
@@ -1021,7 +1046,7 @@ private:
             auto* const transition =
                 position < updateEngine_.Size() ? &rollout_[rollout_.Member(updateEngine_.IndexAt(position))] : nullptr;
             batchRows_[row] = transition;
-            batchInputs_[row] = transition == nullptr ? nullptr : transition->observation.data();
+            batchInputs_[row] = transition == nullptr ? nullptr : ActorInput(*transition);
             batchCritics_[row] = transition == nullptr ? nullptr : transition->critic.data();
         }
     }
