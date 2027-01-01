@@ -36,3 +36,19 @@ add_custom_target(plates_train
     DEPENDS ppokit-run ppokit_graph_network plates_environment plates_visualiser
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     USES_TERMINAL VERBATIM)
+
+# Only this target looks for Python and the locally imported training images.
+set(PLATES_PHOTO_SEED 7 CACHE STRING "Seed for the photo learner and its three augmentation passes")
+set(PLATES_PHOTO_ROWS 20000 CACHE STRING "Augmented training examples per pass (up to 20000)")
+set(PLATES_PHOTO_UPDATES 110 CACHE STRING "Imitation updates per photo pass")
+option(PLATES_PHOTO_MIX "Replace one in four font drawings with a generated plate" OFF)
+add_custom_target(plates_train_photos
+    COMMAND "${CMAKE_COMMAND}"
+        "-DRUNNER=$<TARGET_FILE:ppokit-run>" "-DNETWORK=$<TARGET_FILE:ppokit_graph_network>"
+        "-DENVIRONMENT=$<TARGET_FILE:plates_environment>" "-DVIEW=$<TARGET_FILE:plates_visualiser>"
+        "-DPython3_EXECUTABLE=${Python3_EXECUTABLE}" "-DSEED=${PLATES_PHOTO_SEED}"
+        "-DMIX=${PLATES_PHOTO_MIX}" "-DROWS=${PLATES_PHOTO_ROWS}" "-DUPDATES=${PLATES_PHOTO_UPDATES}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/train_photos.cmake"
+    DEPENDS ppokit-run ppokit_graph_network plates_environment plates_visualiser
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    USES_TERMINAL VERBATIM)

@@ -99,4 +99,12 @@ if (PPOKIT_TEST_INSTALLATION AND PPOSTUDIO_BUILD_GAMES AND Python3_FOUND)
             "${PPOKIT_TEST_INSTALLED_DIR}" "${CMAKE_INSTALL_DATAROOTDIR}" "$<TARGET_FILE:PPOKitWatchableTests>"
             "${CMAKE_COMMAND}" "$<CONFIG>" "${CMAKE_SHARED_LIBRARY_SUFFIX}" "${CMAKE_SHARED_MODULE_SUFFIX}")
     set_tests_properties(PPOKitPlates PROPERTIES FIXTURES_REQUIRED ppokit_installed)
+
+    # The optional augmenter only needs a local font and the three Python packages.
+    ppokit_add_command_test(PPOKitPlatesAugment
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/plates_augment.py"
+            "${PPOKIT_TEST_INSTALLED_DIR}/${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples/plates/augment.py"
+            "${CMAKE_COMMAND}"
+        SKIP_CODE 77)
+    set_tests_properties(PPOKitPlatesAugment PROPERTIES FIXTURES_REQUIRED ppokit_installed)
 endif()

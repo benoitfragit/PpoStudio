@@ -19,7 +19,7 @@ letter still earns 6/7, but only a perfect reading counts as an exact plate.
 *Generated example 247 from the evaluation below. The reference is shown for the reader.
 The network sees only the pixels.*
 
-[Run offline](#run-offline) · [Compare the policies](#compare-the-policies) · [Try real plates](#try-real-plates-optional) · [Train with PPO alone](#train-with-ppo-alone)
+[Run offline](#run-offline) · [Compare the policies](#compare-the-policies) · [Try real plates](#try-real-plates-optional) · [Train on photos](#train-on-photos-from-scratch) · [Train with PPO alone](#train-with-ppo-alone)
 
 ## Run offline
 
@@ -120,12 +120,12 @@ The generated suite checks both against 95% and writes reports even when a score
 
 ## Try real plates (optional)
 
-**Neither training stage used any photographs.** You can test the frozen policy on the
+**The two policies above learned from generated images only.** You can test the frozen policy on the
 [OpenALPR BR benchmark](https://github.com/openalpr/benchmarks/tree/9790ed20d475be1e940a7e2a3f492a97c2ebed9b/endtoend/br)
-to see how well it transfers to a camera image. The repository and SDK include the importer
-only. They ship no photographs, prepared dataset or trained weights. Nothing downloads
-automatically. Review the [dataset licence](https://github.com/openalpr/benchmarks/blob/9790ed20d475be1e940a7e2a3f492a97c2ebed9b/LICENSE)
-before importing.
+or [train a new policy on photographs](#train-on-photos-from-scratch). Nothing downloads
+automatically. Review the [AGPL v3 dataset licence](https://github.com/openalpr/benchmarks/blob/9790ed20d475be1e940a7e2a3f492a97c2ebed9b/LICENSE).
+The images show real plates. Keep the photos, demonstrations, replays and trained weights local.
+The repository and SDK ship none of them.
 
 > **From generated plates to photographs, with no further training**
 >
@@ -133,10 +133,11 @@ before importing.
 > plates (7.14%)** correctly. It never saw the 74 training photos. This small test measures
 > transfer to real images. It tells us little about the accuracy a model trained on photos could reach.
 
-### 1. Import the photos after training
+### 1. Import the photos
 
-Keep the policies from the offline run. From the project folder, use Git and Python 3 for this
-one-time import. On Windows, use `python` in place of `python3`.
+For photo training alone, [build the example](#run-offline) and skip `plates_train`. For the
+transfer test, finish `plates_train` before importing. From the project folder, use Git and
+Python 3 for this one-time import. On Windows, use `python` in place of `python3`.
 
 ```sh
 python3 -m pip install "numpy>=2,<3" "opencv-python-headless>=4.10,<5"
@@ -152,7 +153,7 @@ greyscale, resizes it to 320 × 104 and inverts the contrast using percentiles 4
 the original tilt. The test measures reading a supplied crop. Locating the plate in a scene
 is a separate task.
 
-### 2. Evaluate the same weights
+### 2. Test the frozen policy on photos
 
 The presence of `data/` switches the project to photos. No training command is needed. Use
 validation while tuning, then run confirmation with a frozen policy.
@@ -169,7 +170,7 @@ A missed target returns exit code 3 and still writes the report and any requeste
 
 | Split | Photos | Used by |
 |---|---:|---|
-| `data/train.bin` | 74 | Ordinary PPO training only, if you start it |
+| `data/train.bin` | 74 | Photo imitation or ordinary PPO training |
 | `data/validation.bin` | 12 | Play and `plates_validation` (seed 2001) |
 | `data/test.bin` | 28 | `plates_confirmation` (seed 7001), once each |
 
@@ -186,6 +187,54 @@ under **Play with** or **Evaluate with**, or choose V3 if listed in your local `
 The original task identifier `placa` and the actor and critic shapes are unchanged.
 
 </details>
+
+## Train on photos from scratch
+
+After [importing the photos](#1-import-the-photos), install Pillow in the same Python environment.
+Use a 64-bit Release build and at least one local bold sans-serif font. Allow **8 GB of RAM**
+and **5 GB of free disk space** for one run. The commands enable the mix measured below.
+
+```sh
+python3 -m pip install Pillow
+cmake -S . -B build -DPLATES_PHOTO_MIX=ON -DPLATES_PHOTO_SEED=7
+cmake --build build --config Release --target plates_train_photos
+ppokit-run eval --project . --suite plates_validation --policy build/learning-photos/checkpoints/policy.ppokit
+```
+
+The same network starts from scratch and learns by [imitation](learning/imitation.json) for
+**3 × 110 updates**. Each pass draws 20,000 examples from a new seed (21, 22 and 23 for seed 7),
+saves the learner for the next pass and deletes its 16 CSVs. Use a new build folder for each run.
+The target refuses to overwrite `learning-photos/`. There is no PPO phase. In the initial trial
+the actor already read all 74 training photos correctly and PPO brought no further gain.
+
+By default, one quarter of examples come directly from `data/train.bin`, one quarter swap characters
+between photos and half use local fonts. All receive the same kinds of distortion. With
+`PLATES_PHOTO_MIX=ON`, [synthetic.hpp](synthetic.hpp) supplies up to 2,500 of the drawings per pass.
+On the 12 validation photos at seed 7 this changed **75/84 to 76/84 characters** and **6/12 to 7/12
+whole plates**. On the 4,096 generated plates it raised exact readings from 2,071 to 3,907 at
+the same training budget. Reproducing the CSVs requires the same fonts and library versions.
+
+Use validation for tuning. Once the policy is frozen, run the generated check and use
+confirmation **once**. The first command uses the isolated project without a photo folder.
+
+```sh
+ppokit-run eval --project build/learning-photos/run.json --suite plates_generated --policy checkpoints/policy.ppokit
+ppokit-run eval --project . --suite plates_confirmation --policy build/learning-photos/checkpoints/policy.ppokit
+```
+
+**Results with the mix at update 330** on Linux x64 with 31 local fonts. Training took
+20–21 minutes per seed on four CPU cores (about 11 minutes in the initial trial). Peak trainer
+memory was 3.22 GiB and temporary CSVs occupied about 3.5 GB.
+
+| Seed | Photo characters | Exact plates on photos | Generated characters | Exact generated plates |
+|---|---:|---:|---:|---:|
+| 7 | 182/196 (92.86%) | 16/28 | 28,481/28,672 (99.33%) | 3,907/4,096 (95.39%) |
+| 17 | 183/196 (93.37%) | 18/28 | 28,397/28,672 (99.04%) | 3,831/4,096 (93.53%) |
+| 27 | 179/196 (91.33%) | 18/28 | 28,315/28,672 (98.75%) | 3,751/4,096 (91.58%) |
+
+The three models averaged **92.52% correct characters** on the same 28 confirmation photos.
+None reached 95% (187/196). Only seed 7 passed both generated thresholds.
+On the 74 training photos the models read 73, 74 and 74 plates exactly, respectively.
 
 ## Train with PPO alone
 
@@ -207,6 +256,7 @@ ppokit-run eval --project . --suite plates_validation
 | [task.json](task.json) and [network.json](network.json) | Pixel inputs, convolution layers and seven categorical decisions |
 | [environment.cpp](environment.cpp) | Teaching actions, scoring the prediction and ending each episode |
 | [train.cmake](train.cmake) | Passing the actor from imitation to PPO and evaluating both policies |
+| [augment.py](augment.py) and [train_photos.cmake](train_photos.cmake) | Generating demonstrations from the training split and resuming imitation |
 | [visualiser.cpp](visualiser.cpp) | Displaying the input and revealing the reference after the decision |
 
 Each imported file begins with the eight bytes `PLATES1\n`. Each record holds 33,280 unsigned

@@ -26,7 +26,8 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
   still holds at least one sequence. Rollouts and replay buffers store the observations separately.
   `examples/conveyor` sorts parts from a video. [Plates](../examples/plates/README.md) reads seven characters
   from a 320 × 104 image with PPO. The optional `plates_train` target compares imitation and the same
-  actor after PPO on 4,096 generated plates. Ordinary PPO also supports a local OpenALPR BR import.
+  actor after PPO on 4,096 generated plates. After a local OpenALPR BR import, `plates_train_photos`
+  can train a new reader by imitation on the 74 training photos. Ordinary PPO remains available.
 - **Process control.** `examples/tanks` holds the levels of four tanks with two pumps, beside a tuned PID controller.
 - **Networks as graphs.** Dense, entity encoder, masked attention, set attention, pooling,
   conv1d, conv2d, pool2d, embedding, [dynamic range](reference/dynamic-range.md), GRU, LSTM and native components, described in
