@@ -5,15 +5,16 @@ ppokit_add_test(PPOKitKernelsTests SOURCES kernels_tests.cpp LIBRARIES PPOKit::C
 ppokit_add_test(PPOKitDqnTests
     SOURCES dqn_tests.cpp
     LIBRARIES PPOKit::Schema PPOKit::Core PPOKit::Artifacts PPOKit::Engine)
-if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    # GCC does not see that the sizes of the replay memory are those of its constructor.
-    target_compile_options(PPOKitDqnTests PRIVATE -Wno-stringop-overread)
-endif()
 
 ppokit_add_test(PPOKitSacTests
     SOURCES sac_tests.cpp
     LIBRARIES PPOKit::Schema PPOKit::Core PPOKit::Artifacts Threads::Threads PPOKit::Engine)
 ppokit_counts_allocations(PPOKitSacTests)
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # GCC does not see that the sizes of the replay memory are those of its constructor.
+    target_compile_options(PPOKitDqnTests PRIVATE -Wno-stringop-overread -Wno-array-bounds)
+    target_compile_options(PPOKitSacTests PRIVATE -Wno-stringop-overread -Wno-array-bounds)
+endif()
 
 ppokit_add_test(PPOKitImitationTests
     SOURCES imitation_tests.cpp

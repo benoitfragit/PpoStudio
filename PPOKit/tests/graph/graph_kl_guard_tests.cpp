@@ -3,6 +3,7 @@
 /** @file
  *  @brief A rejected minibatch does not step warmed Adam, with or without shared blocks.
  */
+#include "ppokit/graph/checkpoint_io.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 
 #include <algorithm>

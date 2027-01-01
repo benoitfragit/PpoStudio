@@ -14,6 +14,7 @@
  */
 #include "ppokit/algorithms/registry.hpp"
 #include "ppokit/artifacts/artifact.hpp"
+#include "ppokit/graph/checkpoint_io.hpp"
 #include "ppokit/graph/graph_learner.hpp"
 #include "ppokit/graph/team_graph_learner.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"

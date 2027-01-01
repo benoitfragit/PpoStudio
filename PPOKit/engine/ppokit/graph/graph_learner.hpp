@@ -77,12 +77,10 @@
 #pragma once
 
 #include "ppokit/artifacts/artifact.hpp"
-#include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/core/kl.hpp"
 #include "ppokit/core/ppo_settings.hpp"
 #include "ppokit/core/ppo_surrogate.hpp"
 #include "ppokit/graph/adam.hpp"
-#include "ppokit/graph/checkpoint_io.hpp"
 #include "ppokit/graph/environment_random.hpp"
 #include "ppokit/graph/graph.hpp"
 #include "ppokit/graph/policy_layout.hpp"
@@ -94,13 +92,10 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <locale>
+#include <iosfwd>
 #include <memory>
 #include <optional>
 #include <random>
@@ -158,73 +153,14 @@ public:
      * @throws std::invalid_argument when the layout, the graphs and the sizes disagree.
      */
     GraphLearnerCore(Graph actor, Graph critic, PolicyLayout layout, core::PpoSettings const& settings,
-        std::size_t observationSize, std::size_t actionSize)
-        : observationSize_(RequirePositive(observationSize)), actionSize_(RequirePositive(actionSize)),
-          settings_(core::ValidatePpoSettings(settings)), actor_(std::move(actor)), critic_(std::move(critic)),
-          distribution_(std::move(layout.heads), actionSize_, observationSize_),
-          actorInputs_(std::move(layout.actorInputs), observationSize_), criticReadsAction_(layout.CriticReadsAction()),
-          criticInputs_(std::move(layout.criticInputs), observationSize_ + (criticReadsAction_ ? actionSize_ : 0)), rng_(settings.seed),
-          valueNormalizer_(settings.valueNormalization), actorLearningRate_(settings.actorLearningRate),
-          entropyCoefficient_(settings.entropyCoefficient),
-          observationNormalizer_(std::move(layout.observationNormalization))
-    {
-        if (observationNormalizer_.Enabled() && observationNormalizer_.Size() != observationSize_)
-        {
-            throw std::invalid_argument("PPOKit graph learner: the observation normalization covers "
-                + std::to_string(observationNormalizer_.Size()) + " values, the observation has "
-                + std::to_string(observationSize_));
-        }
-        normalizedObservation_.assign(observationNormalizer_.Enabled() ? observationSize_ : 0, 0.F);
-        actorStateSize_ = actor_.StateSize();
-        criticStateSize_ = criticReadsAction_ ? 0 : critic_.StateSize();
-        recurrent_ = actorStateSize_ != 0 || criticStateSize_ != 0;
-        ReserveEnvironments(1);
-        CheckLayout();
-        TieSharedBlocks(layout.sharedBlocks);
-        if (Joint() && settings_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
-        {
-            throw std::invalid_argument("PPOKit graph learner: learning_rate_schedule \"kl_adaptive\" changes the "
-                                        "actor's rate alone, and a critic that shares actor blocks is optimized with "
-                                        "the actor (one Adam): use \"constant\"");
-        }
-        Initialize();
-        randomAtLastUpdate_ = rng_;
-        ReserveBatch(DefaultBatchRows);
-        if (Joint())
-        {
-            jointOptimizer_ =
-                std::make_unique<Adam>(JointParameters(), AdamFor(settings_, settings_.actorLearningRate));
-            return;
-        }
-        actorOptimizer_ = std::make_unique<Adam>(actor_.Parameters(), AdamFor(settings_, settings_.actorLearningRate));
-        criticOptimizer_ =
-            std::make_unique<Adam>(critic_.Parameters(), AdamFor(settings_, settings_.criticLearningRate));
-    }
+        std::size_t observationSize, std::size_t actionSize);
 
     /**
      * @brief Storage for the states of `environments` environments collected together (one
      *        after construction): Value keeps the last value of each of them.
      * @throws std::invalid_argument for zero environments.
      */
-    void ReserveEnvironments(std::size_t environments)
-    {
-        if (environments == 0)
-        {
-            throw std::invalid_argument("PPOKit graph learner: at least one environment is required");
-        }
-        valuedObservation_.assign(environments * observationSize_, 0.F);
-        knownValue_.assign(environments, 0.0);
-        valueKnown_.assign(environments, 0);
-        actorState_.assign(environments * actorStateSize_, 0.F);
-        decisionActorState_.assign(environments * actorStateSize_, 0.F);
-        criticState_.assign(environments * criticStateSize_, 0.F);
-        decisionCriticState_.assign(environments * criticStateSize_, 0.F);
-        keptCriticState_.assign(environments * criticStateSize_, 0.F);
-        if (environmentRandom_.Enabled())
-        {
-            DrawPerEnvironment();
-        }
-    }
+    void ReserveEnvironments(std::size_t environments);
 
     /**
      * @brief The actions of each environment are drawn from a generator of its own from now on, made
@@ -247,20 +183,7 @@ public:
      * @param environment Environment the observation comes from (see Value).
      */
     void Decide(float const* observation, float* action, double& logProbability, double& value,
-        std::size_t environment = 0)
-    {
-        // Before anything is drawn: a refused call leaves the sampling stream where it was.
-        RequireEnvironment(environment);
-        if (recurrent_)
-        {
-            DecideWithMemory(observation, action, logProbability, value, environment);
-            return;
-        }
-        RunActor(observation);
-        LearnerRandom random(SamplingGenerator(environment));
-        logProbability = distribution_.Sample(random, action);
-        value = KeptValue(observation, environment);
-    }
+        std::size_t environment = 0);
 
     /**
      * @brief Deterministic action: Gaussian means, 1 where a Bernoulli logit is positive, the
@@ -270,18 +193,7 @@ public:
      * @param environment Environment the observation comes from: an actor with memory
      *        continues from the state of that environment's previous step (StartEpisode).
      */
-    void Mean(float const* observation, float* action, std::size_t environment = 0)
-    {
-        if (actorStateSize_ != 0)
-        {
-            RunActorWithMemory(observation, environment);
-        }
-        else
-        {
-            RunActor(observation);
-        }
-        distribution_.Mode(action);
-    }
+    void Mean(float const* observation, float* action, std::size_t environment = 0);
 
     /** @brief True when the critic values an action (SAC): this learner then plays the policy, and only that. */
     bool CriticReadsAction() const noexcept { return criticReadsAction_; }
@@ -299,15 +211,7 @@ public:
      *        value, so environments collected together still value each state once.
      * @throws std::out_of_range for an environment beyond those reserved.
      */
-    double Value(float const* observation, std::size_t environment = 0)
-    {
-        RequireEnvironment(environment);
-        if (criticStateSize_ != 0)
-        {
-            return PeekValue(observation, environment);
-        }
-        return KeptValue(observation, environment);
-    }
+    double Value(float const* observation, std::size_t environment = 0);
 
     /**
      * @brief Decide for the environments `0` to `count - 1` at once: what `count` calls of
@@ -322,41 +226,7 @@ public:
      * @throws std::out_of_range for more environments than reserved; what Decide throws.
      */
     void DecideAll(float const* const* observations, float* const* actions, double* logProbabilities, double* values,
-        std::size_t count)
-    {
-        if (count == 0)
-        {
-            return;
-        }
-        RequireEnvironment(count - 1);
-        if (recurrent_ || count == 1)
-        {
-            for (std::size_t environment = 0; environment < count; ++environment)
-            {
-                Decide(observations[environment], actions[environment], logProbabilities[environment],
-                    values[environment], environment);
-            }
-            return;
-        }
-        for (std::size_t first = 0; first < count; first += batchRows_)
-        {
-            std::size_t const rows = std::min(batchRows_, count - first);
-            for (std::size_t row = 0; row < rows; ++row)
-            {
-                RequireFinite(observations[first + row]);
-                networkObservations_[row] = NetworkRow(row, observations[first + row]);
-            }
-            actor_.Forward(actorInputs_.BindRows(networkObservations_.data(), rows), rows);
-            RequireFiniteActorOutputs();
-            for (std::size_t row = 0; row < rows; ++row)
-            {
-                BindDistribution(row, observations[first + row]);
-                LearnerRandom random(SamplingGenerator(first + row));
-                logProbabilities[first + row] = distribution_.Sample(random, actions[first + row]);
-            }
-        }
-        ValueRows(nullptr, observations, values, count);
-    }
+        std::size_t count);
 
     /**
      * @brief Value for `count` observations, each of one environment: what `count` calls of
@@ -369,22 +239,7 @@ public:
      * @throws std::out_of_range for an environment beyond those reserved; what Value throws.
      */
     void ValueAll(std::uint32_t const* environments, float const* const* observations, double* values,
-        std::size_t count)
-    {
-        for (std::size_t index = 0; index < count; ++index)
-        {
-            RequireEnvironment(environments[index]);
-        }
-        if (criticStateSize_ != 0)
-        {
-            for (std::size_t index = 0; index < count; ++index)
-            {
-                values[index] = PeekValue(observations[index], environments[index]);
-            }
-            return;
-        }
-        ValueRows(environments, observations, values, count);
-    }
+        std::size_t count);
 
     /**
      * @brief Critic forward passes Value has run since construction.
@@ -496,30 +351,13 @@ public:
      *        "sequence_length"); networks without memory do not use it.
      * @throws std::invalid_argument for zero steps.
      */
-    void SetSequenceLength(std::size_t steps)
-    {
-        if (steps == 0)
-        {
-            throw std::invalid_argument("PPOKit graph learner: a sequence holds at least one step");
-        }
-        sequenceLength_ = steps;
-        if (recurrent_)
-        {
-            ReserveBatch(batchRows_);
-        }
-    }
+    void SetSequenceLength(std::size_t steps);
 
     /**
      * @brief Networks with memory: storage for the states of the `rows` steps of a rollout
      *        (the capacity of the buffer given to Update).
      */
-    void ReserveRollout(std::size_t rows)
-    {
-        rolloutActorStates_.assign(rows * actorStateSize_, 0.F);
-        rolloutCriticStates_.assign(rows * criticStateSize_, 0.F);
-        rolloutRows_ = rows;
-        recordedSteps_ = 0;
-    }
+    void ReserveRollout(std::size_t rows);
 
     /**
      * @brief Networks with memory: reports the step that followed the last Decide of
@@ -530,50 +368,17 @@ public:
      *        environment starts from cleared states.
      * @throws std::out_of_range for a row beyond ReserveRollout or an unknown environment.
      */
-    void RecordStep(std::size_t row, std::size_t environment, runtime::StepEnd end)
-    {
-        RequireEnvironment(environment);
-        if (row >= rolloutRows_)
-        {
-            throw std::out_of_range("PPOKit graph learner: step " + std::to_string(row) + " of a rollout of "
-                + std::to_string(rolloutRows_) + " (ReserveRollout)");
-        }
-        std::copy_n(decisionActorState_.data() + environment * actorStateSize_, actorStateSize_,
-            rolloutActorStates_.data() + row * actorStateSize_);
-        std::copy_n(decisionCriticState_.data() + environment * criticStateSize_, criticStateSize_,
-            rolloutCriticStates_.data() + row * criticStateSize_);
-        ++recordedSteps_;
-        if (runtime::EndsEpisode(end))
-        {
-            StartEpisode(environment);
-        }
-    }
+    void RecordStep(std::size_t row, std::size_t environment, runtime::StepEnd end);
 
     /**
      * @brief The next decision of `environment` starts an episode: the memory of its networks
      *        is cleared (zero states). Nothing to do for networks without memory.
      * @throws std::out_of_range for an unknown environment.
      */
-    void StartEpisode(std::size_t environment)
-    {
-        RequireEnvironment(environment);
-        std::fill_n(actorState_.data() + environment * actorStateSize_, actorStateSize_, 0.F);
-        std::fill_n(criticState_.data() + environment * criticStateSize_, criticStateSize_, 0.F);
-        if (criticStateSize_ != 0)
-        {
-            // The value kept for this environment was computed from the state just cleared.
-            valueKnown_[environment] = 0;
-        }
-    }
+    void StartEpisode(std::size_t environment);
 
     /** @brief Every environment starts an episode (StartEpisode): after a load, or when the host resets them all. */
-    void StartEpisodes()
-    {
-        for (std::size_t environment = 0; environment < Environments(); ++environment)
-        {
-            StartEpisode(environment);
-        }
-    }
+    void StartEpisodes();
 
     /**
      * @brief Log standard deviation of one Gaussian component (head order): the learned one,
@@ -581,14 +386,7 @@ public:
      * @throws std::logic_error for a policy without Gaussian action, std::out_of_range for a
      *         component it does not have.
      */
-    double LogStd(std::size_t component) const
-    {
-        if (gaussianHead_ == nullptr)
-        {
-            throw std::logic_error("PPOKit graph learner: a policy without Gaussian action has no log-std");
-        }
-        return gaussianHead_->CurrentLogStd(component);
-    }
+    double LogStd(std::size_t component) const;
 
     /**
      * @brief The action distribution as the last actor forward pass bound it: valid after
@@ -612,46 +410,14 @@ public:
      * @details Allocates the storage of the batch; an update then allocates nothing. The
      * result of an update does not depend on it.
      */
-    void ReserveBatch(std::size_t rows)
-    {
-        if (recurrent_)
-        {
-            // A pass holds whole sequences: at least one must fit.
-            rows = std::max(rows, sequenceLength_);
-        }
-        ForgetKeptValues();
-        // An update reads the gradients of the parameters only.
-        actor_.SkipInputGradients();
-        critic_.SkipInputGradients();
-        actor_.Reserve(rows);
-        critic_.Reserve(rows);
-        actorInputs_.Reserve(rows);
-        criticInputs_.Reserve(rows);
-        batchRows_ = rows;
-        batchIndices_.assign(rows, 0);
-        batchObservations_.assign(rows, nullptr);
-        networkObservations_.assign(rows, nullptr);
-        normalizedBatch_.assign(observationNormalizer_.Enabled() ? rows * observationSize_ : 0, 0.F);
-        rowLogProbabilities_.assign(2 * rows, 0.0);
-        gaussianGradient_.assign(rows * distribution_.GaussianSize(), 0.F);
-        bernoulliGradient_.assign(rows * distribution_.BernoulliSize(), 0.F);
-        categoricalGradient_.assign(rows * distribution_.CategoricalLogits(), 0.F);
-        valueGradient_.assign(rows, 0.F);
-        actorStateRows_.assign(rows, nullptr);
-        criticStateRows_.assign(rows, nullptr);
-        PointOutputGradients();
-    }
+    void ReserveBatch(std::size_t rows);
 
     /**
      * @brief Probes measured during the next updates (null: off, the default).
      * @details The probes must be this learner's ActorProbes() and CriticProbes(); they are
      * reset at the start of each update and fed during its last epoch.
      */
-    void SetProbes(GraphProbes* actor, GraphProbes* critic) noexcept
-    {
-        actorProbes_ = actor;
-        criticProbes_ = critic;
-    }
+    void SetProbes(GraphProbes* actor, GraphProbes* critic) noexcept;
 
     /**
      * @brief True from an Update that failed (and was undone) until the next completed
@@ -669,16 +435,10 @@ public:
      * @param path Destination file, replaced atomically.
      * @param identity What these networks are (schema::ArtifactIdentityOf of the task and graph).
      */
-    void SaveTraining(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity)
-    {
-        Write(path, identity, artifacts::ArtifactKind::Training);
-    }
+    void SaveTraining(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity);
 
     /** @brief Writes the actor alone, for evaluation and inference. */
-    void SavePolicy(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity)
-    {
-        Write(path, identity, artifacts::ArtifactKind::Policy);
-    }
+    void SavePolicy(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity);
 
     /**
      * @brief Resumes from a training checkpoint.
@@ -689,13 +449,7 @@ public:
      *         for a policy checkpoint or a damaged file. The learner is unchanged on failure.
      */
     artifacts::ArtifactHeader LoadTraining(
-        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
-    {
-        ForgetKeptValues();
-        artifacts::ArtifactHeader header = Read(path, expected, true);
-        StartEpisodes();
-        return header;
-    }
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected);
 
     /**
      * @brief Loads the actor of a policy or training checkpoint; the critic and optimizers are
@@ -703,27 +457,13 @@ public:
      * @return The header of the checkpoint, read with the bytes loaded (one opening of the file).
      */
     artifacts::ArtifactHeader LoadPolicy(
-        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
-    {
-        ForgetKeptValues();
-        artifacts::ArtifactHeader header = Read(path, expected, false);
-        StartEpisodes();
-        return header;
-    }
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected);
 
     /**
      * @brief The actor learns nothing before update `updates` is made: the critic learns alone until then.
      * @throws std::invalid_argument when both networks share blocks: they learn together.
      */
-    void HoldActor(std::uint64_t updates)
-    {
-        if (updates != 0 && Joint())
-        {
-            throw std::invalid_argument("PPOKit graph learner: the critic shares blocks with the actor (network.json \"share\"), so "
-                                        "it cannot learn alone first: remove the sharing, or write \"critic_updates\": 0 in \"improve\" of training.json");
-        }
-        heldUpdates_ = updates;
-    }
+    void HoldActor(std::uint64_t updates);
     /** @brief The Gaussian head of the actor; null without one. */
     HeadNode* GaussianHead() noexcept { return gaussianHead_; }
     heads::ActionHeads const& Heads() const noexcept { return distribution_.Heads(); }
@@ -753,12 +493,7 @@ public:
      * call evaluates the critic (same values, one more forward pass per collected step).
      * Use CriticProbes to probe the critic without giving up the kept value.
      */
-    Graph& Critic() noexcept
-    {
-        keepsValue_ = false;
-        ForgetKeptValues();
-        return critic_;
-    }
+    Graph& Critic() noexcept;
 
 private:
     /** @brief Shares the environments of a rollout between learners: it reads and fills what follows. */
@@ -768,108 +503,21 @@ private:
     using UpdatedState = runtime::UpdateSnapshot<std::mt19937, core::ValueNormalizer, core::ObservationNormalizer,
         double, std::vector<std::uint8_t>>;
 
-    static std::size_t RequirePositive(std::size_t dimension)
-    {
-        if (dimension == 0)
-        {
-            throw std::invalid_argument("PPOKit graph learner: dimensions must be positive");
-        }
-        return dimension;
-    }
+    static std::size_t RequirePositive(std::size_t dimension);
 
     /** @brief Checks that heads, inputs and sizes describe the same policy, and locates each head output. */
-    void CheckLayout()
-    {
-        bool const gaussian = distribution_.GaussianSize() != 0;
-        bool const bernoulli = distribution_.BernoulliSize() != 0;
-        bool const categorical = distribution_.CategoricalLogits() != 0;
-        std::size_t const expectedOutputs = (gaussian ? 1 : 0) + (bernoulli ? 1 : 0) + (categorical ? 1 : 0);
-        if (actor_.OutputCount() != expectedOutputs)
-        {
-            throw std::invalid_argument("PPOKit graph learner: the actor needs one output per head kind, Gaussian "
-                                        "first, then Bernoulli, then categorical");
-        }
-        std::size_t output = 0;
-        if (gaussian)
-        {
-            gaussianHead_ = RequireHead(output, HeadKind::Gaussian, distribution_.GaussianSize(), "Gaussian");
-            ++output;
-        }
-        if (bernoulli)
-        {
-            bernoulliOutput_ = output;
-            RequireHead(output, HeadKind::Bernoulli, distribution_.BernoulliSize(), "Bernoulli");
-            ++output;
-        }
-        if (categorical)
-        {
-            categoricalOutput_ = output;
-            RequireHead(output, HeadKind::Categorical, distribution_.CategoricalLogits(), "categorical");
-        }
-        RequireInputs(actor_, actorInputs_, "actor");
-        RequireInputs(critic_, criticInputs_, "critic");
-        if (critic_.OutputCount() != 1 || critic_.OutputShape() != Shape::Vector(1))
-        {
-            throw std::invalid_argument("PPOKit graph learner: the critic outputs one value");
-        }
-    }
+    void CheckLayout();
 
     /** @brief Head node of actor output `output`, checked against its kind and number of outputs. */
-    HeadNode* RequireHead(std::size_t output, HeadKind kind, std::size_t outputs, char const* name)
-    {
-        HeadNode* const head = dynamic_cast<HeadNode*>(&actor_.At(actor_.OutputId(output)));
-        if (head == nullptr || head->Kind() != kind || head->OutputShape() != Shape::Vector(outputs))
-        {
-            throw std::invalid_argument(std::string("PPOKit graph learner: the ") + name + " head must give "
-                + std::to_string(outputs) + " output(s)");
-        }
-        return head;
-    }
+    HeadNode* RequireHead(std::size_t output, HeadKind kind, std::size_t outputs, char const* name);
 
-    static void RequireInputs(Graph const& network, InputBinder const& inputs, char const* name)
-    {
-        bool matches = network.InputCount() == inputs.Slices().size();
-        for (std::size_t input = 0; matches && input < inputs.Slices().size(); ++input)
-        {
-            matches = network.InputShape(input) == inputs.Slices()[input].shape;
-        }
-        if (!matches)
-        {
-            throw std::invalid_argument(std::string("PPOKit graph learner: the ") + name
-                + " inputs differ from its layout slices");
-        }
-    }
+    static void RequireInputs(Graph const& network, InputBinder const& inputs, char const* name);
 
     /** @brief Weights from the seed, then the initial log-std; the order is part of reproducibility. */
-    void Initialize()
-    {
-        actor_.Initialize(rng_);
-        critic_.Initialize(rng_);
-        CopySharedValues();
-        if (gaussianHead_ != nullptr && !gaussianHead_->StateDependentLogStd())
-        {
-            std::vector<float>& logStd = gaussianHead_->LogStd().value;
-            std::fill(logStd.begin(), logStd.end(), static_cast<float>(settings_.initialLogStd));
-        }
-    }
+    void Initialize();
 
     /** @brief The gradient of each actor output is the batch gradient of its head. */
-    void PointOutputGradients()
-    {
-        outputGradients_.assign(actor_.OutputCount(), nullptr);
-        if (!gaussianGradient_.empty())
-        {
-            outputGradients_[0] = gaussianGradient_.data();
-        }
-        if (!bernoulliGradient_.empty())
-        {
-            outputGradients_[bernoulliOutput_] = bernoulliGradient_.data();
-        }
-        if (!categoricalGradient_.empty())
-        {
-            outputGradients_[categoricalOutput_] = categoricalGradient_.data();
-        }
-    }
+    void PointOutputGradients();
 
     /** @brief What the actions of `environment` are drawn from: its generator, or the learner's. */
     std::mt19937& SamplingGenerator(std::size_t environment) noexcept
@@ -886,30 +534,10 @@ private:
     }
 
     /** @brief Apart from the check, which runs at every step. */
-    [[noreturn]] void RefuseEnvironment(std::size_t environment) const
-    {
-        throw std::out_of_range("PPOKit graph learner: environment " + std::to_string(environment) + " of "
-            + std::to_string(knownValue_.size()));
-    }
+    [[noreturn]] void RefuseEnvironment(std::size_t environment) const;
 
     /** @brief Value for a reserved environment: the one kept for this observation, or the critic's. */
-    double KeptValue(float const* observation, std::size_t environment)
-    {
-        float* const valued = &valuedObservation_[environment * observationSize_];
-        if (valueKnown_[environment] != 0
-            && std::memcmp(observation, valued, observationSize_ * sizeof(float)) == 0)
-        {
-            return knownValue_[environment];
-        }
-        double const value = EvaluateCritic(observation);
-        if (keepsValue_)
-        {
-            knownValue_[environment] = value;
-            std::copy_n(observation, observationSize_, valued);
-            valueKnown_[environment] = 1;
-        }
-        return value;
-    }
+    double KeptValue(float const* observation, std::size_t environment);
 
     /**
      * @brief KeptValue for `count` observations at once: the values kept are read, the others
@@ -917,67 +545,13 @@ private:
      * @param environments The environment of each observation; null for `0 .. count - 1`.
      */
     void ValueRows(std::uint32_t const* environments, float const* const* observations, double* values,
-        std::size_t count)
-    {
-        std::size_t next = 0;
-        if (criticReadsAction_)
-        {
-            for (; next < count; ++next) values[next] = EvaluateCritic(observations[next]);
-        }
-        while (next < count)
-        {
-            // The observations of this pass: those whose value is not kept, up to a batch of them.
-            std::size_t rows = 0;
-            for (; next < count && rows < batchRows_; ++next)
-            {
-                std::size_t const environment = environments != nullptr ? environments[next] : next;
-                float const* const observation = observations[next];
-                if (valueKnown_[environment] != 0
-                    && std::memcmp(observation, &valuedObservation_[environment * observationSize_],
-                           observationSize_ * sizeof(float)) == 0)
-                {
-                    values[next] = knownValue_[environment];
-                    continue;
-                }
-                RequireFinite(observation);
-                batchIndices_[rows] = next;
-                networkObservations_[rows] = NetworkRow(rows, observation);
-                ++rows;
-            }
-            if (rows == 0)
-            {
-                continue;
-            }
-            float const* const outputs = critic_.Forward(criticInputs_.BindRows(networkObservations_.data(), rows), rows).values;
-            for (std::size_t row = 0; row < rows; ++row)
-            {
-                std::size_t const index = batchIndices_[row];
-                std::size_t const environment = environments != nullptr ? environments[index] : index;
-                ++criticEvaluations_;
-                double const value = RequireFiniteValue(valueNormalizer_.Denormalize(outputs[row]));
-                values[index] = value;
-                if (keepsValue_)
-                {
-                    knownValue_[environment] = value;
-                    std::copy_n(observations[index], observationSize_, &valuedObservation_[environment * observationSize_]);
-                    valueKnown_[environment] = 1;
-                }
-            }
-        }
-    }
+        std::size_t count);
 
     /** @brief The critic may have changed: no value kept by Value holds any more. */
     void ForgetKeptValues() noexcept { std::fill(valueKnown_.begin(), valueKnown_.end(), std::uint8_t{0}); }
 
     /** @brief Forward pass of the critic on one observation, checked and counted. */
-    double EvaluateCritic(float const* observation)
-    {
-        RequireFinite(observation);
-        if (criticReadsAction_) return 0.0;
-        ++criticEvaluations_;
-        // Collection, the GAE and the bootstrap read values in the environment's scale.
-        return RequireFiniteValue(valueNormalizer_.Denormalize(critic_.Forward(criticInputs_.Bind(NetworkInput(observation))).values[0]));
-    }
+    double EvaluateCritic(float const* observation);
 
     static double RequireFiniteValue(double value)
     {
@@ -1000,13 +574,7 @@ private:
     }
 
     /** @brief Forward pass of the actor, then binds its head outputs and the observation to the action distribution. */
-    void RunActor(float const* observation)
-    {
-        RequireFinite(observation);
-        actor_.Forward(actorInputs_.Bind(NetworkInput(observation)));
-        RequireFiniteActorOutputs();
-        BindDistribution(0, observation);
-    }
+    void RunActor(float const* observation);
 
     /**
      * @brief Decide of networks with memory: each network starts from the state of
@@ -1014,28 +582,10 @@ private:
      *        decision started from are kept for RecordStep.
      */
     void DecideWithMemory(float const* observation, float* action, double& logProbability, double& value,
-        std::size_t environment)
-    {
-        std::copy_n(actorState_.data() + environment * actorStateSize_, actorStateSize_,
-            decisionActorState_.data() + environment * actorStateSize_);
-        std::copy_n(criticState_.data() + environment * criticStateSize_, criticStateSize_,
-            decisionCriticState_.data() + environment * criticStateSize_);
-        RunActorWithMemory(observation, environment);
-        LearnerRandom random(SamplingGenerator(environment));
-        logProbability = distribution_.Sample(random, action);
-        value = criticStateSize_ != 0 ? AdvanceCritic(observation, environment) : KeptValue(observation, environment);
-    }
+        std::size_t environment);
 
     /** @brief RunActor from the actor state of `environment`, which takes the state after the step. */
-    void RunActorWithMemory(float const* observation, std::size_t environment)
-    {
-        RequireEnvironment(environment);
-        float* const state = actorState_.data() + environment * actorStateSize_;
-        actorStateRows_[0] = state;
-        actor_.BindStates(actorStateRows_.data());
-        RunActor(observation);
-        actor_.ReadStates(0, state);
-    }
+    void RunActorWithMemory(float const* observation, std::size_t environment);
 
     /**
      * @brief Value of a critic with memory for an observation of `environment`, without
@@ -1044,96 +594,22 @@ private:
      * the value of a critic without memory: the decision that follows on the same
      * observation takes both (AdvanceCritic) instead of evaluating the critic again.
      */
-    double PeekValue(float const* observation, std::size_t environment)
-    {
-        RequireEnvironment(environment);
-        float* const valued = &valuedObservation_[environment * observationSize_];
-        if (valueKnown_[environment] != 0
-            && std::memcmp(observation, valued, observationSize_ * sizeof(float)) == 0)
-        {
-            return knownValue_[environment];
-        }
-        criticStateRows_[0] = criticState_.data() + environment * criticStateSize_;
-        critic_.BindStates(criticStateRows_.data());
-        double const value = EvaluateCritic(observation);
-        if (keepsValue_)
-        {
-            knownValue_[environment] = value;
-            std::copy_n(observation, observationSize_, valued);
-            critic_.ReadStates(0, keptCriticState_.data() + environment * criticStateSize_);
-            valueKnown_[environment] = 1;
-        }
-        return value;
-    }
+    double PeekValue(float const* observation, std::size_t environment);
 
     /**
      * @brief Value of a critic with memory for the observation a decision is made on: the
      *        critic state of `environment` moves to the state after this step.
      */
-    double AdvanceCritic(float const* observation, std::size_t environment)
-    {
-        float* const state = criticState_.data() + environment * criticStateSize_;
-        float const* const valued = &valuedObservation_[environment * observationSize_];
-        double value = 0.0;
-        if (valueKnown_[environment] != 0
-            && std::memcmp(observation, valued, observationSize_ * sizeof(float)) == 0)
-        {
-            // PeekValue already ran this step from this state: its value and its next state.
-            value = knownValue_[environment];
-            std::copy_n(keptCriticState_.data() + environment * criticStateSize_, criticStateSize_, state);
-        }
-        else
-        {
-            criticStateRows_[0] = state;
-            critic_.BindStates(criticStateRows_.data());
-            value = EvaluateCritic(observation);
-            critic_.ReadStates(0, state);
-        }
-        // The state moved: what was kept for the state before no longer holds.
-        valueKnown_[environment] = 0;
-        return value;
-    }
+    double AdvanceCritic(float const* observation, std::size_t environment);
 
     /** @brief Checks the head outputs of every row of the last actor forward pass. */
-    void RequireFiniteActorOutputs() const
-    {
-        for (std::size_t output = 0; output < actor_.OutputCount(); ++output)
-        {
-            Signal const head = actor_.Output(output);
-            std::size_t const count = actor_.Rows() * actor_.OutputShape(output).width;
-            for (std::size_t index = 0; index < count; ++index)
-            {
-                if (!std::isfinite(head.values[index]))
-                {
-                    throw std::runtime_error("PPOKit graph learner: non-finite actor output");
-                }
-            }
-        }
-    }
+    void RequireFiniteActorOutputs() const;
 
     /**
      * @brief Binds the head outputs of row `row` of the last actor forward pass, and the
      *        observation that row was computed from, to the action distribution.
      */
-    void BindDistribution(std::size_t row, float const* observation)
-    {
-        heads::HeadOutputs outputs;
-        if (gaussianHead_ != nullptr)
-        {
-            outputs.gaussianMeans = actor_.Output(0).values + row * distribution_.GaussianSize();
-            outputs.gaussianLogStd = gaussianHead_->CurrentLogStdValues(row);
-        }
-        if (distribution_.BernoulliSize() != 0)
-        {
-            outputs.bernoulliLogits = actor_.Output(bernoulliOutput_).values + row * distribution_.BernoulliSize();
-        }
-        if (distribution_.CategoricalLogits() != 0)
-        {
-            outputs.categoricalLogits =
-                actor_.Output(categoricalOutput_).values + row * distribution_.CategoricalLogits();
-        }
-        distribution_.Bind(outputs, observation);
-    }
+    void BindDistribution(std::size_t row, float const* observation);
 
     /** @brief Shuffle and train each epoch, measuring block probes during the final pass. */
     template<typename Buffer>
@@ -1182,38 +658,7 @@ private:
      * @param actorSamples Rows of the minibatch that train the actor.
      * @return `actorSamples`.
      */
-    std::size_t StepMinibatch(std::size_t actorSamples, core::UpdateStatistics& statistics)
-    {
-        if (probing_)
-        {
-            ObserveProbeGradients();
-        }
-        // The KL guard: a minibatch that moved the policy too far does not step the actor
-        // (nor, with shared blocks, anything: the loss is one).
-        bool const actorAllowed = core::ActorStepAllowed(minibatchSampledKl_, settings_.targetKl);
-        if (!actorAllowed)
-        {
-            ++statistics.actorKlSkips;
-        }
-        if (Joint())
-        {
-            if (actorAllowed)
-            {
-                StepJoint();
-            }
-            return actorSamples;
-        }
-        // Without any learnable row the actor has no gradient: stepping would only apply momentum.
-        if (actorAllowed && actorSamples != 0 && !ActorHeld())
-        {
-            actorSteps_.Add(ClipGradients(*actorOptimizer_));
-            actorOptimizer_->Step();
-            ClampLogStd();
-        }
-        criticSteps_.Add(ClipGradients(*criticOptimizer_));
-        criticOptimizer_->Step();
-        return actorSamples;
-    }
+    std::size_t StepMinibatch(std::size_t actorSamples, core::UpdateStatistics& statistics);
 
     bool ActorHeld() const noexcept { return updates_ < heldUpdates_; }
 
@@ -1230,33 +675,13 @@ private:
     }
 
     /** @brief The shared blocks sum both gradients, one Adam step, then the critic copies follow. */
-    void StepJoint()
-    {
-        for (auto const& [actorParameter, criticParameter] : ties_)
-        {
-            for (std::size_t index = 0; index < actorParameter->gradient.size(); ++index)
-            {
-                actorParameter->gradient[index] += criticParameter->gradient[index];
-            }
-        }
-        actorSteps_.Add(ClipGradients(*jointOptimizer_));
-        jointOptimizer_->Step();
-        ClampLogStd();
-        CopySharedValues();
-    }
+    void StepJoint();
 
     /**
      * @brief Applies max_gradient_norm to the tensors of one optimizer (one loss), if set.
      * @return The global norm of their gradients before clipping, for the update's statistics.
      */
-    double ClipGradients(Adam& optimizer) const
-    {
-        if (settings_.maxGradientNorm > 0.0)
-        {
-            return optimizer.ClipGradientNorm(settings_.maxGradientNorm);
-        }
-        return optimizer.GradientNorm();
-    }
+    double ClipGradients(Adam& optimizer) const;
 
     /**
      * @brief Gathers the rows at positions `start .. end` of the shuffled order as one batch.
@@ -1346,34 +771,7 @@ private:
      * A log-std computed from the state takes the gradient of its row, which Backward
      * consumes (the head zeroed it during the forward pass).
      */
-    void SendHeadGradients(std::size_t row)
-    {
-        std::size_t const gaussian = distribution_.GaussianSize();
-        std::size_t const bernoulli = distribution_.BernoulliSize();
-        std::size_t const categorical = distribution_.CategoricalLogits();
-        if (gaussianHead_ != nullptr)
-        {
-            float* const logStdGradient = gaussianHead_->StateDependentLogStd()
-                ? &gaussianHead_->LogStdGradient()[row * gaussian]
-                : gaussianHead_->LogStd().gradient.data();
-            for (std::size_t component = 0; component < gaussian; ++component)
-            {
-                gaussianGradient_[row * gaussian + component] =
-                    static_cast<float>(distribution_.MeanGradients()[component]);
-                logStdGradient[component] += static_cast<float>(distribution_.LogStdGradients()[component]);
-            }
-        }
-        for (std::size_t component = 0; component < bernoulli; ++component)
-        {
-            bernoulliGradient_[row * bernoulli + component] =
-                static_cast<float>(distribution_.BernoulliGradients()[component]);
-        }
-        for (std::size_t logit = 0; logit < categorical; ++logit)
-        {
-            categoricalGradient_[row * categorical + logit] =
-                static_cast<float>(distribution_.CategoricalGradients()[logit]);
-        }
-    }
+    void SendHeadGradients(std::size_t row);
 
     /** @brief Gradient of (V(s) - target)^2, averaged over the minibatch, for the rows at positions `start .. end`. */
     template<typename Buffer>
@@ -1580,15 +978,7 @@ private:
     }
 
     /** @brief No gradient for row `row` of the heads: a row that does not train the actor. */
-    void ClearHeadGradients(std::size_t row) noexcept
-    {
-        std::size_t const gaussian = distribution_.GaussianSize();
-        std::size_t const bernoulli = distribution_.BernoulliSize();
-        std::size_t const categorical = distribution_.CategoricalLogits();
-        std::fill_n(gaussianGradient_.data() + row * gaussian, gaussian, 0.F);
-        std::fill_n(bernoulliGradient_.data() + row * bernoulli, bernoulli, 0.F);
-        std::fill_n(categoricalGradient_.data() + row * categorical, categorical, 0.F);
-    }
+    void ClearHeadGradients(std::size_t row) noexcept;
 
     /** @brief Critic pass of the sequences gathered by SelectSequences: every row trains the critic. */
     template<typename Buffer>
@@ -1610,10 +1000,7 @@ private:
      *        states, in the order of UpdatedState: generator, value and observation
      *        statistics, entropy coefficient in force, values kept per environment.
      */
-    UpdatedState::References UpdatedValues() noexcept
-    {
-        return {rng_, valueNormalizer_, observationNormalizer_, entropyCoefficient_, valueKnown_};
-    }
+    UpdatedState::References UpdatedValues() noexcept;
 
     /**
      * @brief Takes what an update may change, before its first change: weights and Adam
@@ -1621,47 +1008,15 @@ private:
      * @throws std::bad_alloc at the first update (the copies take their size): the learner is
      *         then unchanged, and RollbackUpdate puts nothing back.
      */
-    void BeginUpdate()
-    {
-        policyBackup_.Capture(Joint() ? *jointOptimizer_ : *actorOptimizer_);
-        if (criticOptimizer_)
-        {
-            criticBackup_.Capture(*criticOptimizer_);
-        }
-        // Last: a snapshot that is restorable is complete, Adam states included.
-        beforeUpdate_.Capture(UpdatedValues());
-    }
+    void BeginUpdate();
 
     /**
      * @brief Undoes the update in progress, wherever it failed: what BeginUpdate took is put
      *        back, the probes are left empty, and the failure is remembered (UpdateFailed).
      */
-    void RollbackUpdate() noexcept
-    {
-        probing_ = false;
-        ResetProbes();
-        updateFailed_ = true;
-        if (!beforeUpdate_.Restore(UpdatedValues()))
-        {
-            return;
-        }
-        policyBackup_.Restore();
-        criticBackup_.Restore();
-        CopySharedValues();
-        if (recurrent_)
-        {
-            // The state pointers of an interrupted pass must not outlive it.
-            actor_.BindStates(nullptr);
-            critic_.BindStates(nullptr);
-        }
-    }
+    void RollbackUpdate() noexcept;
 
-    void ResetStepMeasures() noexcept
-    {
-        actorSteps_ = core::RunningMean{};
-        criticSteps_ = core::RunningMean{};
-        clippedValues_ = 0;
-    }
+    void ResetStepMeasures() noexcept;
 
     /**
      * @brief Value normalization: the targets of the rollout join the statistics before the
@@ -1802,58 +1157,18 @@ private:
     }
 
     /** @brief The settings in force during the update and what the stabilizations measured. */
-    void ReportStabilization(core::UpdateStatistics& statistics, runtime::PpoSampleCounts counts) const noexcept
-    {
-        statistics.actorGradientNorm = actorSteps_.Mean();
-        statistics.criticGradientNorm = criticSteps_.Mean();
-        statistics.actorLearningRate = actorLearningRate_;
-        statistics.criticLearningRate = Joint() ? actorLearningRate_ : settings_.criticLearningRate;
-        statistics.entropyCoefficient = entropyCoefficient_;
-        statistics.valueClipFraction =
-            counts.critic == 0 ? 0.0 : static_cast<double>(clippedValues_) / static_cast<double>(counts.critic);
-        statistics.valueMean = valueNormalizer_.Mean();
-        statistics.valueDeviation = valueNormalizer_.Deviation();
-    }
+    void ReportStabilization(core::UpdateStatistics& statistics, runtime::PpoSampleCounts counts) const noexcept;
 
     /**
      * @brief The KL-adaptive schedule: the rate of the next update from this update's mean KL
      *        (an update without actor sample, or that did not move the actor, keeps the rate).
      */
-    void AdaptActorLearningRate(core::UpdateStatistics const& statistics, runtime::PpoSampleCounts counts)
-    {
-        if (settings_.learningRateSchedule != core::LearningRateSchedule::KlAdaptive || counts.actor == 0
-            || updates_ <= heldUpdates_)
-        {
-            return;
-        }
-        SetActorLearningRate(core::AdaptLearningRate(actorLearningRate_,
-            statistics.approximateKl + statistics.normalizationKl, settings_.targetKl,
-            settings_.minimumActorLearningRate, settings_.maximumActorLearningRate));
-    }
+    void AdaptActorLearningRate(core::UpdateStatistics const& statistics, runtime::PpoSampleCounts counts);
 
-    void SetActorLearningRate(double rate) noexcept
-    {
-        actorLearningRate_ = rate;
-        actorOptimizer_->SetLearningRate(rate);
-    }
+    void SetActorLearningRate(double rate) noexcept;
 
     /** @brief The sections after the generator: written only for what is in use. */
-    void WriteStabilization(std::ostream& out) const
-    {
-        if (valueNormalizer_.Enabled())
-        {
-            checkpoint::WriteStatistics(out, "value_statistics", {valueNormalizer_.Moments()});
-        }
-        if (settings_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
-        {
-            checkpoint::WriteNumber(out, "actor_learning_rate", actorLearningRate_);
-        }
-        if (environmentRandom_.Enabled())
-        {
-            checkpoint::WriteEnvironmentRandom(
-                out, updateFailed_ ? environmentRandom_.AtLastUpdate() : environmentRandom_.Current());
-        }
-    }
+    void WriteStabilization(std::ostream& out) const;
 
     /** @brief What the optional sections of a training checkpoint hold, staged before anything is applied. */
     struct Stabilization final
@@ -1872,73 +1187,13 @@ private:
      * schedule is constant. Environments without a saved generator take a new one
      * (EnvironmentGenerators::Restore); saved generators nobody would draw from are refused.
      */
-    Stabilization ReadStabilization(std::istream& in, std::string const& source) const
-    {
-        Stabilization read;
-        while (std::optional<std::string> const label = checkpoint::ReadOptionalLabel(in))
-        {
-            if (*label == "value_statistics" && !read.valueStatistics)
-            {
-                read.valueStatistics = checkpoint::ReadStatisticsAfterLabel(in, "value_statistics", 1, source).front();
-            }
-            else if (*label == "actor_learning_rate" && !read.actorLearningRate)
-            {
-                read.actorLearningRate = checkpoint::ReadNumber(in, "actor_learning_rate", source);
-            }
-            else if (*label == "environment_rng" && read.environmentRandom.empty())
-            {
-                read.environmentRandom = checkpoint::ReadEnvironmentRandomAfterLabel(in, source);
-            }
-            else
-            {
-                throw std::runtime_error(source + ": damaged checkpoint: unexpected section '" + *label + "'");
-            }
-        }
-        artifacts::RequirePayloadEnd(in, source);
-        if (!read.environmentRandom.empty() && !environmentRandom_.Enabled())
-        {
-            checkpoint::RefuseEnvironmentRandom(source);
-        }
-        if (read.valueStatistics && !valueNormalizer_.Enabled())
-        {
-            throw std::runtime_error(source + ": its critic learned normalized values (value_normalization "
-                                              "\"running\"); training.json no longer normalizes them");
-        }
-        return read;
-    }
+    Stabilization ReadStabilization(std::istream& in, std::string const& source) const;
 
     /** @brief Statistics read with a model (nothing without running normalization). */
-    void RestoreObservationStatistics(std::vector<core::RunningMoments> const& statistics, std::string const& source)
-    {
-        if (!observationNormalizer_.Running())
-        {
-            return;
-        }
-        try
-        {
-            observationNormalizer_.Restore(statistics);
-        }
-        catch (std::invalid_argument const& failure)
-        {
-            throw std::runtime_error(source + ": damaged checkpoint: " + failure.what());
-        }
-        ForgetKeptValues();
-    }
+    void RestoreObservationStatistics(std::vector<core::RunningMoments> const& statistics, std::string const& source);
 
     /** @brief Applies the sections ReadStabilization staged, once the seed and the updates are those of the checkpoint. */
-    void ApplyStabilization(Stabilization const& read)
-    {
-        if (environmentRandom_.Enabled())
-        {
-            environmentRandom_.Restore(read.environmentRandom, settings_.seed, updates_, Environments());
-        }
-        valueNormalizer_.Restore(read.valueStatistics.value_or(core::RunningMoments{}));
-        if (settings_.learningRateSchedule == core::LearningRateSchedule::KlAdaptive)
-        {
-            double const rate = read.actorLearningRate.value_or(settings_.actorLearningRate);
-            SetActorLearningRate(std::clamp(rate, settings_.minimumActorLearningRate, settings_.maximumActorLearningRate));
-        }
-    }
+    void ApplyStabilization(Stabilization const& read);
 
     /**
      * @brief The generator a training checkpoint holds: rng_, or after a failed update
@@ -1948,230 +1203,41 @@ private:
 
     /** @brief Writes a checkpoint of `kind` atomically; a training one holds SavedGenerator(). */
     void Write(std::filesystem::path const& path, artifacts::ArtifactIdentity const& identity,
-        artifacts::ArtifactKind kind)
-    {
-        artifacts::ArtifactHeader header;
-        header.kind = kind;
-        header.identity = identity;
-        header.updates = updates_;
-        header.seed = settings_.seed;
-        header.created = artifacts::UtcNow();
-        bool const training = kind == artifacts::ArtifactKind::Training;
-        artifacts::WriteFileAtomically(
-            path,
-            [&](std::ostream& out) {
-                out << artifacts::HeaderLine(header);
-                checkpoint::WriteTensors(out, "actor", actor_.Parameters());
-                if (observationNormalizer_.Running())
-                {
-                    // The policy reads its observations through them: they belong to the policy too.
-                    checkpoint::WriteStatistics(out, "observation_statistics", observationNormalizer_.Moments());
-                }
-                if (!training)
-                {
-                    return;
-                }
-                checkpoint::WriteTensors(out, "critic", critic_.Parameters());
-                if (Joint())
-                {
-                    checkpoint::WriteAdam(out, "adam", jointOptimizer_->Save());
-                    checkpoint::WriteRandomState(out, SavedGenerator());
-                    WriteStabilization(out);
-                    return;
-                }
-                checkpoint::WriteAdam(out, "actor_adam", actorOptimizer_->Save());
-                checkpoint::WriteAdam(out, "critic_adam", criticOptimizer_->Save());
-                checkpoint::WriteRandomState(out, SavedGenerator());
-                WriteStabilization(out);
-            },
-            artifacts::AtomicWriteOptions{}, "PPOKit graph learner checkpoint");
-    }
+        artifacts::ArtifactKind kind);
 
     /** @brief Loads a checkpoint (all or nothing) and returns its header, read from the same stream. */
     artifacts::ArtifactHeader Read(
-        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected, bool training)
-    {
-        std::string const source = path.filename().string();
-        std::ifstream in(path, std::ios::binary);
-        if (!in)
-        {
-            throw std::runtime_error(source + ": cannot open the checkpoint");
-        }
-        in.imbue(std::locale::classic());
-        artifacts::ArtifactHeader const header = artifacts::ReadCompatibleHeader(in, expected, source, training);
-        // Everything is read before anything is applied: a damaged file leaves the learner as it was.
-        std::vector<Parameter*> const actorParameters = actor_.Parameters();
-        checkpoint::Tensors const actor =
-            checkpoint::ReadTensors(in, "actor", checkpoint::SizesOf(actorParameters), source);
-        // Present exactly when the task normalizes with running statistics: the task's
-        // "normalize" is part of the identity the header was checked against.
-        std::vector<core::RunningMoments> const observationStatistics = observationNormalizer_.Running()
-            ? checkpoint::ReadStatistics(in, "observation_statistics", observationNormalizer_.Moments().size(), source)
-            : std::vector<core::RunningMoments>{};
-        if (!training)
-        {
-            if (header.kind == artifacts::ArtifactKind::Policy)
-            {
-                artifacts::RequirePayloadEnd(in, source);
-            }
-            RestoreObservationStatistics(observationStatistics, source);
-            checkpoint::Apply(actor, actorParameters);
-            CopySharedValues();
-            return header;
-        }
-        std::vector<Parameter*> const criticParameters = critic_.Parameters();
-        checkpoint::Tensors const critic =
-            checkpoint::ReadTensors(in, "critic", checkpoint::SizesOf(criticParameters), source);
-        if (Joint())
-        {
-            Adam::State state = checkpoint::ReadAdam(in, "adam", JointParameters(), source);
-            std::mt19937 const rng = checkpoint::ReadRandomState(in, source);
-            Stabilization const stabilization = ReadStabilization(in, source);
-            jointOptimizer_->ValidateState(state);
-            RestoreObservationStatistics(observationStatistics, source);
-            checkpoint::Apply(actor, actorParameters);
-            checkpoint::Apply(critic, criticParameters);
-            CopySharedValues();
-            jointOptimizer_->Restore(std::move(state));
-            RestoreGenerator(rng);
-            settings_.seed = header.seed;
-            updates_ = header.updates;
-            ApplyStabilization(stabilization);
-            return header;
-        }
-        Adam::State actorState = checkpoint::ReadAdam(in, "actor_adam", actorParameters, source);
-        Adam::State criticState = checkpoint::ReadAdam(in, "critic_adam", criticParameters, source);
-        std::mt19937 const rng = checkpoint::ReadRandomState(in, source);
-        Stabilization const stabilization = ReadStabilization(in, source);
-        actorOptimizer_->ValidateState(actorState);
-        criticOptimizer_->ValidateState(criticState);
-        RestoreObservationStatistics(observationStatistics, source);
-        checkpoint::Apply(actor, actorParameters);
-        checkpoint::Apply(critic, criticParameters);
-        actorOptimizer_->Restore(std::move(actorState));
-        criticOptimizer_->Restore(std::move(criticState));
-        RestoreGenerator(rng);
-        settings_.seed = header.seed;
-        updates_ = header.updates;
-        ApplyStabilization(stabilization);
-        return header;
-    }
+        std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected, bool training);
 
     /**
      * @brief The generator of a training checkpoint, read at an update boundary
      *        (randomAtLastUpdate_ too); a failed update before it is forgotten.
      */
-    void RestoreGenerator(std::mt19937 const& engine) noexcept
-    {
-        rng_ = engine;
-        randomAtLastUpdate_ = engine;
-        updateFailed_ = false;
-    }
+    void RestoreGenerator(std::mt19937 const& engine) noexcept;
 
     /** @brief Parameters of one block, in the order the graph lists them. */
-    static std::vector<Parameter*> BlockParameters(Graph& network, std::string const& name)
-    {
-        std::vector<Parameter*> parameters;
-        network.At(network.Find(name)).CollectParameters(parameters);
-        return parameters;
-    }
+    static std::vector<Parameter*> BlockParameters(Graph& network, std::string const& name);
 
     /**
      * @brief Pairs each parameter of a sharing critic block with its actor block's.
      * @throws std::invalid_argument when the two blocks do not have the same tensors, or the
      *         settings ask for two learning rates.
      */
-    void TieSharedBlocks(std::vector<SharedBlock> const& shared)
-    {
-        for (SharedBlock const& block : shared)
-        {
-            std::vector<Parameter*> const critic = BlockParameters(critic_, block.critic);
-            std::vector<Parameter*> const actor = BlockParameters(actor_, block.actor);
-            bool same = critic.size() == actor.size() && !critic.empty();
-            for (std::size_t index = 0; same && index < critic.size(); ++index)
-            {
-                same = critic[index]->value.size() == actor[index]->value.size();
-            }
-            if (!same)
-            {
-                throw std::invalid_argument("PPOKit graph learner: critic block '" + block.critic
-                    + "' cannot share the parameters of actor block '" + block.actor + "' (other tensors)");
-            }
-            for (std::size_t index = 0; index < critic.size(); ++index)
-            {
-                ties_.emplace_back(actor[index], critic[index]);
-            }
-        }
-        if (!ties_.empty() && settings_.criticLearningRate != settings_.actorLearningRate)
-        {
-            throw std::invalid_argument("PPOKit graph learner: a critic that shares actor blocks is optimized with "
-                                        "the actor (one Adam): set critic_learning_rate to actor_learning_rate");
-        }
-    }
+    void TieSharedBlocks(std::vector<SharedBlock> const& shared);
 
     /** @brief Actor parameters, then the critic's own (its shared copies are the actor's). */
-    std::vector<Parameter*> JointParameters()
-    {
-        std::vector<Parameter*> parameters = actor_.Parameters();
-        for (Parameter* parameter : critic_.Parameters())
-        {
-            bool const shared = std::any_of(ties_.begin(), ties_.end(),
-                [parameter](std::pair<Parameter*, Parameter*> const& tie) { return tie.second == parameter; });
-            if (!shared)
-            {
-                parameters.push_back(parameter);
-            }
-        }
-        return parameters;
-    }
+    std::vector<Parameter*> JointParameters();
 
     /** @brief The critic's copies of the shared blocks take the actor's values. */
-    void CopySharedValues()
-    {
-        for (auto const& [actorParameter, criticParameter] : ties_)
-        {
-            criticParameter->value = actorParameter->value;
-        }
-    }
+    void CopySharedValues();
 
-    void ResetProbes() noexcept
-    {
-        if (actorProbes_ != nullptr)
-        {
-            actorProbes_->Reset();
-        }
-        if (criticProbes_ != nullptr)
-        {
-            criticProbes_->Reset();
-        }
-    }
+    void ResetProbes() noexcept;
 
     /** @brief Gradient sizes of this minibatch, before the optimizer steps consume them. */
-    void ObserveProbeGradients() noexcept
-    {
-        if (actorProbes_ != nullptr)
-        {
-            actorProbes_->ObserveGradients();
-        }
-        if (criticProbes_ != nullptr)
-        {
-            criticProbes_->ObserveGradients();
-        }
-    }
+    void ObserveProbeGradients() noexcept;
 
     /** @brief Keeps a learned log-std in its training bounds (a computed one is clamped by its head). */
-    void ClampLogStd() noexcept
-    {
-        if (gaussianHead_ == nullptr || gaussianHead_->StateDependentLogStd())
-        {
-            return;
-        }
-        for (float& logStd : gaussianHead_->LogStd().value)
-        {
-            logStd = std::clamp(logStd, static_cast<float>(settings_.minimumLogStd),
-                static_cast<float>(settings_.maximumLogStd));
-        }
-    }
+    void ClampLogStd() noexcept;
 
     std::size_t observationSize_;
     std::size_t actionSize_;
