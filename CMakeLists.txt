@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 cmake_minimum_required(VERSION 3.21)
-project(PPOStudio VERSION 2.11.1 LANGUAGES C CXX)
+project(PPOStudio VERSION 2.12.0 LANGUAGES C CXX)
 
 # A build without a type is not optimised, and trains several times slower. Visual Studio chooses when it builds.
 get_property(_several_configurations GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
