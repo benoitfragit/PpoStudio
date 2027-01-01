@@ -33,6 +33,7 @@
 #include "support/test_threads.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -894,6 +895,18 @@ void Conv2dActivationStorage()
     }
 }
 
+/** @brief Exercise a range larger than half the address space without allocating its elements. */
+void LargePassRanges()
+{
+    ppokit::tests::TestThreads threads(2);
+    constexpr std::size_t Count = std::numeric_limits<std::size_t>::max() / 2 + 1;
+    std::atomic<bool> reachedEnd{false};
+    detail::Share(&threads, Count, [&](std::size_t, std::size_t last) noexcept {
+        if (last == Count) reachedEnd = true;
+    });
+    Check(reachedEnd, "a large pass reaches the last position without overflowing the worker bounds");
+}
+
 /** @brief Share one image across workers, including the tail of the last filter block. */
 void Conv2dSingleImage()
 {
@@ -1696,6 +1709,7 @@ int main()
     Conv1dBatches();
     Conv2dByHand();
     Conv2dActivationStorage();
+    LargePassRanges();
     Conv2dSingleImage();
     Conv2dGradients();
     Conv2dBatches();

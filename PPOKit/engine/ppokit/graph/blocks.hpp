@@ -216,11 +216,12 @@ struct Parameter final
 
 namespace detail {
 
-/** @brief Runs `body(0, count)`, shared between `threads` unless null. */
+/** @brief Share the work when the range calculation fits. Otherwise run on the calling thread. */
 template<typename Body>
 void Share(Parallel* threads, std::size_t count, Body const& body) noexcept
 {
-    if (threads != nullptr)
+    // RunRanges forms count * shares before dividing, even for one large image or its weight groups.
+    if (threads != nullptr && count <= std::numeric_limits<std::size_t>::max() / threads->Shares())
     {
         RunRanges(*threads, count, body);
         return;
@@ -1578,14 +1579,11 @@ public:
     {
         RequireReservedRows(rows, reservedRows_);
         rows_ = rows;
-        Parallel* threads = ParallelFor(Work());
+        Parallel* const threads = ParallelFor(Work());
         PackWeights();
         // A single large image can fill the pass. Share its output positions instead of rows.
         if (rows == 1)
         {
-            // RunRanges forms positions * shares before dividing, which can overflow on 32-bit hosts.
-            if (threads != nullptr && Area() > std::numeric_limits<std::size_t>::max() / threads->Shares())
-                threads = nullptr;
             ForwardRow(input, 0, threads);
             return output_;
         }
