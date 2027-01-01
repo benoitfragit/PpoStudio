@@ -82,6 +82,8 @@ def practice(project, train):
     check(not learning.exists(), "Photo mode must be refused before writing files")
     data.rmdir()
     subprocess.run(train, check=True)
+    leftovers = sorted(path.name for path in learning.glob("*.ppokit.tmp"))
+    check(not leftovers, f"Temporary policies left in build/learning: {leftovers}")
 
     demos = learning / "demonstrations"
     teacher = json.loads((demos / "teacher.json").read_text())
