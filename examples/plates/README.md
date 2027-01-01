@@ -1,5 +1,15 @@
 # Plates · Read seven characters on the CPU
 
+> [!IMPORTANT]
+> Studio's **Train** button defaults to **PPO alone**. For the **imitation followed by PPO** run
+> shown below, [build the example](#run-offline), then run this command from the project folder.
+>
+> `cmake --build build --config Release --target plates_train`
+>
+> In Studio, set **Play with** to **Custom file** and choose `build/learning/imitation-ppo.ppokit`.
+> If you already clicked **Train**, keep your checkpoints. This command works in a separate folder.
+> You can also [run both stages manually in Studio](#train-in-studio).
+
 Give the agent one **320 × 104** greyscale image. In one decision it predicts three letters and
 four digits. Each character in the right position earns **1/7** of the reward. A single wrong
 letter still earns 6/7, but only a perfect reading counts as an exact plate.
@@ -18,16 +28,21 @@ copy without a `data/` folder. You need CMake 3.21 or later, a C++17 compiler an
 free space. The generated exercise needs no GPU, Python or downloads.
 
 In a shell or Developer PowerShell, put the SDK's `bin` on your path. Adjust the install path
-in the first command if your SDK is elsewhere.
+in the first command if your SDK is elsewhere. Build the example once.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/ppostudio"
 cmake --build build --config Release
+```
+
+For the measured run, start both stages with one command. To use the Studio controls instead,
+skip this command and follow [Train in Studio](#train-in-studio).
+
+```sh
 cmake --build build --config Release --target plates_train
 ```
 
-The second command builds the example. Only the third starts the two training stages.
-It saves both policies and their reports in `build/learning/`. It leaves the project's regular
+`plates_train` saves both policies and their reports in `build/learning/`. It leaves the project's regular
 settings and checkpoints alone. To repeat the run, use a new build folder. The target refuses
 to overwrite an existing `build/learning/`, even after an interruption.
 
@@ -52,7 +67,26 @@ ppokit-run play --project . --policy build/learning/imitation-ppo.ppokit --episo
 
 </details>
 
-## How the agent learns
+## Train in Studio
+
+Start with a freshly built copy without `data/`. Studio records a different set of demonstrations
+and can start PPO from the best copy on validation. Use `plates_train` for the exact settings
+behind the table.
+
+1. Open `project.json`. In **Training**, set **Learning algorithm** to **Imitation**.
+2. Set **Minibatch size** to **64** and **Corrections per update** to **16**.
+   Open **Advanced settings** and set **Episodes kept aside** to **10** and **Seed** to **7**.
+3. Under **Demonstrations**, enter **8192** episodes and click **Record the teacher**.
+   Wait for recording to finish.
+4. In **Launch settings**, set **Length** to **44** updates. Click **Train** and let imitation finish.
+5. Return to **Training** and click **Improve the copy**. Once PPO is selected, set **Learning rate**
+   to **0.000002** and **Exploration** to **0.001**. In **Launch settings**, change **Length** to
+   **20** updates. Click **Train** again to fine-tune the copy.
+
+For this route, use **Play** with the project's own policy. The files under `build/learning/`
+belong to the separate command-line run.
+
+## How `plates_train` works
 
 Three Conv2D layers read the whole image. The actor receives 33,280 pixel values divided by 255.
 There is no character segmentation, rotation correction or alignment.
@@ -155,7 +189,7 @@ The original task identifier `placa` and the actor and critic shapes are unchang
 
 ## Train with PPO alone
 
-**Train** in Studio still starts or resumes ordinary PPO using [training.json](training.json).
+With the original [training.json](training.json), **Train** starts or resumes ordinary PPO.
 Choosing a policy for playback has no effect on training. Use a separate project copy to keep
 photo and generated training checkpoints apart. For a short run, try the commands below.
 Learning all seven positions from scratch can take much longer than 100 updates.

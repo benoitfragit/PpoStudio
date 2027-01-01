@@ -20,6 +20,7 @@ add_custom_target(plates_libraries ALL
         "$<TARGET_FILE:plates_environment>" "$<TARGET_FILE:plates_visualiser>"
         "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
     DEPENDS plates_environment plates_visualiser
+    COMMENT "Preparing Plates for Studio. Train defaults to PPO alone. For imitation then PPO on generated plates, see plates_train in README.md."
     VERBATIM)
 
 # Explicit only. A regular build and the project's Train command keep their existing behaviour.
