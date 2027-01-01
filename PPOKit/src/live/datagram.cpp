@@ -44,7 +44,7 @@ bool DatagramSender::Send(void const* data, std::size_t size) noexcept
     }
     auto const sent = sendto(Native(socket_), static_cast<char const*>(data), static_cast<int>(size), 0,
         reinterpret_cast<sockaddr const*>(address_.data()), static_cast<socklen_t>(address_.size()));
-    return sent == static_cast<decltype(sent)>(size);
+    return static_cast<long long>(sent) == static_cast<long long>(size);
 }
 
 DatagramReceiver::DatagramReceiver(std::uint16_t port)

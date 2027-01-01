@@ -3,6 +3,13 @@
 cmake_minimum_required(VERSION 3.21)
 project(PPOStudio VERSION 2.11.1 LANGUAGES C CXX)
 
+# A build without a type is not optimised, and trains several times slower. Visual Studio chooses when it builds.
+get_property(_several_configurations GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if (PROJECT_IS_TOP_LEVEL AND NOT _several_configurations AND NOT CMAKE_BUILD_TYPE)
+    message(STATUS "No CMAKE_BUILD_TYPE: Release")
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
 option(PPOSTUDIO_BUILD_FUZZERS "Build ppokit-fuzz, with the tests: libFuzzer, so Clang (docs/reference/fuzzing.md)" OFF)
@@ -20,6 +27,7 @@ include(GNUInstallDirs)
 include(cmake/CompilerOptions.cmake)
 include(cmake/Package.cmake)
 include(cmake/Dependencies.cmake)
+include(cmake/Warnings.cmake)
 include(cmake/Targets.cmake)
 include(PPOKit/cmake/PPOKitTask.cmake)
 find_package(Threads REQUIRED)

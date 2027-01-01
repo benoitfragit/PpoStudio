@@ -4,6 +4,8 @@
 # What a single target needs is in its own CMakeLists.txt, with target_compile_options.
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# The language of the standard, not the one of the compiler: the same code for GCC, Clang and Visual C++.
+set(CMAKE_CXX_EXTENSIONS OFF)
 # The libraries also go into DLLs (network, environment and view libraries): position-independent code.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if (MSVC)
