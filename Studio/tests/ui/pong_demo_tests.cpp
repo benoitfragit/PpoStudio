@@ -8,12 +8,13 @@
  *        folder of the same name that is not the demo is left byte for byte.
  */
 #include "page_text.hpp"
+#include "evaluation_view.hpp"
 #include "export_panel.hpp"
 #include "pong_demo.hpp"
-#include "ppokit/editor/export_session.hpp"
 #include "studio_app.hpp"
 #include "studio_theme.hpp"
 
+#include "ppokit/editor/export_session.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/schema/project.hpp"

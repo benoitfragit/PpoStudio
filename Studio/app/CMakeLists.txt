@@ -9,6 +9,20 @@ target_sources(ppokit_studio_view PRIVATE
     task_rows.cpp
     pong_demo.cpp
     project_window.cpp
+    project_window_files.cpp
+    project_window_readiness.cpp
+    project_window_launch.cpp
+    project_window_run.cpp
+    project_window_viewer.cpp
+    project_window_pages.cpp
+    project_window_task.cpp
+    project_window_overview.cpp
+    project_window_top_bar.cpp
+    project_window_parts.cpp
+    game_viewer.cpp
+    compiled_environment.cpp
+    random_play.cpp
+    teacher_recordings.cpp
     side_menu.cpp
     top_bar.cpp
     file_dialogs.cpp)

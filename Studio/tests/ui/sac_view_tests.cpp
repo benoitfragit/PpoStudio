@@ -7,9 +7,14 @@
  * @details The last part needs parsers that know SAC: without them the test returns 77 (skipped).
  */
 #include "page_text.hpp"
+#include "graph_editor_view.hpp"
 #include "project_window.hpp"
 #include "studio_theme.hpp"
+#include "train_settings_view.hpp"
 
+#include "ppokit/editor/algorithm_catalog.hpp"
+#include "ppokit/editor/algorithm_readiness.hpp"
+#include "ppokit/editor/graph_document.hpp"
 #include "ppokit/schema/train_schema.hpp"
 
 #include <imgui.h>
