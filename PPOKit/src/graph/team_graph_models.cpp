@@ -382,8 +382,9 @@ void TeamGraphModels::ReserveActor(std::size_t rows)
 
 std::size_t TeamGraphModels::HeldRows(Graph const& network) const noexcept
 {
-    return settings_.minibatch <= HeldValues / network.RowSize() ? std::max(BatchRows, settings_.minibatch)
-                                                                 : BatchRows;
+    std::size_t const rows = settings_.minibatch <= HeldValues / network.RowSize()
+        ? std::max(BatchRows, settings_.minibatch) : BatchRows;
+    return network.ConvolutionPassRows(rows);
 }
 
 void TeamGraphModels::Run(Graph& network, InputBinder& inputs, std::size_t batch, float const* const* states,
@@ -658,8 +659,8 @@ void TeamGraphModels::BackpropagateCritic(float const* gradients)
 void TeamGraphModels::ReserveNormalizedRows()
 {
     bool const normalized = observationNormalizer_.Enabled();
-    normalizedBatch_.assign(normalized ? batchRows_.size() * observationSize_ : 0, 0.F);
-    normalizedRows_.assign(normalized ? batchRows_.size() : 0, nullptr);
+    normalizedBatch_.assign(normalized ? actor_.ReservedRows() * observationSize_ : 0, 0.F);
+    normalizedRows_.assign(normalized ? actor_.ReservedRows() : 0, nullptr);
 }
 
 float const* const* TeamGraphModels::ActorBatch(std::size_t batch) noexcept

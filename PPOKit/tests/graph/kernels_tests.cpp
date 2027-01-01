@@ -111,11 +111,11 @@ void Sums(kernels::Table const& loops, kernels::Level level, std::mt19937& rng)
 void Convolutions(kernels::Table const& loops, kernels::Level level, std::mt19937& rng)
 {
     constexpr std::size_t Block = kernels::FilterBlock;
-    for (std::size_t const channels : {1, 3, 5, 9, 16, 17, 40, 70})
+    for (std::size_t const channels : {1, 3, 4, 5, 9, 16, 17, 40, 70})
     {
-        for (std::size_t const stride : {1, 2})
+        for (std::size_t const stride : {1, 2, 4})
         {
-            for (std::size_t const filters : {1, 6, 16})
+            for (std::size_t const filters : {1, 4, 6, 8, 9, 15, 16})
             {
                 std::size_t const height = 7;
                 std::size_t const width = 9;

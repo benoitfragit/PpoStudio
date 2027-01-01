@@ -1,0 +1,23 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "placa",
+  "namespace": "placa",
+  "observation": { "plate": { "size": 33280 } },
+  "actions": {
+    "letters": { "head": "categorical", "names": ["l1", "l2", "l3"], "categories": 26 },
+    "digits": { "head": "categorical", "names": ["d1", "d2", "d3", "d4"], "categories": 10 }
+  },
+  "rewards": {
+    "CorrectFraction": { "label": "Fraction of characters in the right place", "weight": 1.0 }
+  },
+  "metrics": {
+    "characters": { "kind": "number", "label": "Fraction of correct characters" },
+    "exact": { "kind": "flag", "label": "All seven characters correct" },
+    "photo": { "kind": "flag", "label": "Real photograph" }
+  },
+  "world": {
+    "image": { "size": 11094 },
+    "reading": { "size": 7 },
+    "reference": { "size": 7 }
+  }
+}

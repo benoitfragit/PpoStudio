@@ -40,6 +40,9 @@ struct ConvolutionPlan final
     std::uint32_t const* positions;
     std::size_t lines;
     std::size_t columns;
+    /** @brief Forward only: write positions [first, end) in each full plane, by default the whole image. */
+    std::size_t first = 0;
+    std::size_t end = lines * columns;
 };
 
 /** @brief What reads one channel of the padded input: the gradient of a cell sums over it. */
@@ -80,7 +83,7 @@ struct AdamNumbers final
     bool reciprocals;
 };
 
-/** @brief One version of every loop. Pointers need no alignment; what is written overlaps nothing that is read. */
+/** @brief One version of every loop. Pointers need no alignment. Reads and writes are disjoint except where noted. */
 struct Table final
 {
     /**
@@ -129,7 +132,7 @@ struct Table final
      *        (an infinity, a NaN, a negative second moment). Every value is computed all the same.
      */
     bool (*adamStage)(AdamTensor const& tensor, AdamNumbers const& numbers) noexcept;
-    /** @brief outputs[i] = values[i] when positive, else 0: a relu. A branch per value, as good as random, costs much more. */
+    /** @brief outputs[i] = values[i] when positive, else 0: a relu. The two pointers may be equal. */
     void (*rectify)(float const* values, std::size_t count, float* outputs) noexcept;
     /** @brief gradients[i] = outputGradients[i] * (values[i] > 0 ? 1 : 0). */
     void (*rectifyGradient)(float const* values, float const* outputGradients, std::size_t count, float* gradients) noexcept;

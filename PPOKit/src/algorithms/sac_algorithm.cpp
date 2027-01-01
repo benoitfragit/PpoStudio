@@ -300,7 +300,11 @@ SacAlgorithm::SacAlgorithm(AlgorithmSetup const& setup, graph::PolicyLayout layo
         RequireDifferentiable(critic.graph);
         critic.graph.Reserve(PassRows);
     }
-    for (CriticNetwork& target : targets_) target.graph.Reserve(PassRows);
+    for (CriticNetwork& target : targets_)
+    {
+        target.graph.PrepareForInference();
+        target.graph.Reserve(PassRows);
+    }
 
     std::size_t const minibatch = settings_.Whole(core::SacParameter::Minibatch);
     batch_.assign(minibatch, 0);

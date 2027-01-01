@@ -403,7 +403,7 @@ public:
     /** @brief True when critic blocks share actor parameters: one loss and one optimizer. */
     bool Joint() const noexcept { return !ties_.empty(); }
 
-    /** @brief Rows of a batch after construction: enough to share the per-pass work, small enough for the cache. */
+    /** @brief Default pass size, reduced for large convolutions and raised to fit a recurrent sequence. */
     static constexpr std::size_t DefaultBatchRows = 64;
 
     /**
@@ -495,6 +495,12 @@ public:
      * Use CriticProbes to probe the critic without giving up the kept value.
      */
     Graph& Critic() noexcept;
+    /** @brief Permanently release training storage for a learner opened only to play a policy. */
+    void PrepareForInference() noexcept
+    {
+        actor_.PrepareForInference();
+        critic_.PrepareForInference();
+    }
 
 private:
     /** @brief Shares the environments of a rollout between learners: it reads and fills what follows. */

@@ -21,8 +21,13 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
   list of choices and SAC for a single agent with continuous actions: both replay their past steps. Imitation copies a teacher from recorded episodes, without a reward: a
   controller of the environment, a trained agent or CSV files; SAC or PPO can then go on from the copy to do better. Each algorithm is a brick with a common interface; see
   [Algorithms](reference/algorithms.md).
-- **Images.** Convolutions run on the vector instructions of the processor, for training as for playing. `examples/conveyor`
-  sorts parts from a video.
+- **Images.** Convolutions use CPU vector instructions. PPO, MAPPO, DQN and imitation split large
+  image minibatches into smaller passes, keeping the optimizer step unchanged. A recurrent pass
+  still holds at least one sequence. Rollouts and replay buffers store the observations separately.
+  `examples/conveyor` sorts parts from a video. [Plates](../examples/plates/README.md) reads seven characters
+  from a 320 × 104 image with PPO. The optional `plates_train` target compares imitation and the same
+  actor after PPO on 4,096 generated plates. After a local OpenALPR BR import, `plates_train_photos`
+  can train a new reader by imitation on the 74 training photos. Ordinary PPO remains available.
 - **Process control.** `examples/tanks` holds the levels of four tanks with two pumps, beside a tuned PID controller.
 - **Networks as graphs.** Dense, entity encoder, masked attention, set attention, pooling,
   conv1d, conv2d, pool2d, embedding, [dynamic range](reference/dynamic-range.md), GRU, LSTM and native components, described in

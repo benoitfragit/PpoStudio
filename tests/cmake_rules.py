@@ -11,7 +11,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Not built with PPOStudio: the examples that the reader builds alone, and the text of the templates.
-APART = tuple(f"examples/{name}/" for name in ("apex", "booster", "cart", "catch", "conveyor", "flappy", "flappyteam", "lander",
+APART = tuple(f"examples/{name}/" for name in ("apex", "booster", "cart", "catch", "conveyor", "flappy", "flappyteam", "lander", "plates",
                                                 "starbot", "starteam", "storm", "tanks", "walker")) + ("examples/pong/c/", "Tools/new/templates/")
 SOURCE = (".c", ".cpp")
 # A source that the build writes: the name of its folder is a variable of this list.
