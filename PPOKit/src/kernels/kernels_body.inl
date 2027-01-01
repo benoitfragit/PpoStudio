@@ -353,7 +353,7 @@ KERNEL_INLINE void ConvolutionChannels(ConvolutionReaders const& readers, float 
         {
             float const* const filterWeights = weights + filter * weightsPerChannel * channelStep;
             float const* const filterDelta = delta + filter * positions;
-            for (std::uint32_t reader = readers.first[cell]; reader < readers.first[cell + 1]; ++reader)
+            for (std::size_t reader = readers.first[cell]; reader < readers.first[cell + 1]; ++reader)
             {
                 float const* const values = filterWeights + readers.pairs[2 * reader] * channelStep;
                 Vector const scale = Splat(filterDelta[readers.pairs[2 * reader + 1]]);

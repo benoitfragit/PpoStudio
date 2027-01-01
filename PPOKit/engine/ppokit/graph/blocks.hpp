@@ -1505,7 +1505,7 @@ public:
             throw std::invalid_argument("PPOKit graph: a convolution of more than 4 billion values");
         }
         std::size_t const weights = shape_.channels * taps_;
-        packedWeights_.assign(blocks_ * weights * kernels::FilterBlock, 0.F);
+        packedWeights_.assign(CheckedProduct(CheckedProduct(blocks_, weights), kernels::FilterBlock), 0.F);
         packedGradients_.assign(packedWeights_.size(), 0.F);
         packedBiases_.assign(blocks_ * kernels::FilterBlock, 0.F);
         for (std::size_t tap = 0; tap < weights; ++tap)
@@ -1578,11 +1578,14 @@ public:
     {
         RequireReservedRows(rows, reservedRows_);
         rows_ = rows;
-        Parallel* const threads = ParallelFor(Work());
+        Parallel* threads = ParallelFor(Work());
         PackWeights();
         // A single large image can fill the pass. Share its output positions instead of rows.
         if (rows == 1)
         {
+            // RunRanges forms positions * shares before dividing, which can overflow on 32-bit hosts.
+            if (threads != nullptr && Area() > std::numeric_limits<std::size_t>::max() / threads->Shares())
+                threads = nullptr;
             ForwardRow(input, 0, threads);
             return output_;
         }
@@ -1663,7 +1666,7 @@ private:
     {
         return std::min(kernels::FilterBlock, shape_.filters - block * kernels::FilterBlock);
     }
-    std::size_t Work() const noexcept { return rows_ * outputs_ * shape_.channels * taps_; }
+    std::size_t Work() const noexcept { return SaturatedProduct(rows_ * outputs_, shape_.channels * taps_); }
     kernels::ConvolutionPlan Plan(std::size_t firstTap, std::size_t taps) const noexcept
     {
         return {tapOffsets_.data() + firstTap, taps, positions_.data(), outputHeight_, outputWidth_};
@@ -1677,7 +1680,9 @@ private:
         {
             throw std::invalid_argument("PPOKit graph: too many convolution input readers");
         }
-        firstReader_.reserve(paddedHeight_ * paddedWidth_ + 1);
+        std::size_t const cells = paddedHeight_ * paddedWidth_;
+        if (cells >= firstReader_.max_size()) throw std::length_error("PPOKit graph: too many convolution cells");
+        firstReader_.reserve(cells + 1);
         readers_.reserve(CheckedProduct(2, pairs));
         firstReader_.push_back(0);
         // Only visit windows covering this cell. Descending window positions give
@@ -1706,7 +1711,7 @@ private:
                 firstReader_.push_back(static_cast<std::uint32_t>(readers_.size() / 2));
             }
         }
-        channelWeights_.assign(shape_.filters * taps_ * ChannelStep(), 0.F);
+        channelWeights_.assign(CheckedProduct(shape_.filters * taps_, ChannelStep()), 0.F);
     }
 
     /** @brief The weights by blocks of filters, `[blocks x taps x FilterBlock]`: they may have changed. */

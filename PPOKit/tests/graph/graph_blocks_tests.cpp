@@ -897,13 +897,24 @@ void Conv2dActivationStorage()
 /** @brief Share one image across workers, including the tail of the last filter block. */
 void Conv2dSingleImage()
 {
+    bool tooManyReaders = false;
+    try
+    {
+        // More than 2^32 inverse references, rejected before reserving their backing array.
+        Conv2d large(1, 512, 512, 1, 129, 1, GridPadding::Zero, Activation::Identity);
+    }
+    catch (std::invalid_argument const&)
+    {
+        tooManyReaders = true;
+    }
+    Check(tooManyReaders, "conv2d: reject an inverse index that cannot be represented");
     std::mt19937 rng(43);
     for (GridPadding const padding : {GridPadding::None, GridPadding::Zero, GridPadding::CircularWidth})
     {
         Conv2d layer(3, 33, 37, 17, 3, 1, padding, Activation::Relu);
         layer.Initialize(rng);
         auto const input = RandomVector(layer.Inputs() * 2, rng);
-        auto const gradient = RandomVector(layer.Outputs(), rng);
+        auto const gradient = RandomVector(2 * layer.Outputs(), rng);
         auto const output = layer.Forward(input.data());
         auto const dx = layer.Backward(gradient.data());
         auto const dw = layer.Weights().gradient;
