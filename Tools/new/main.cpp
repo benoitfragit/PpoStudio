@@ -164,8 +164,8 @@ void PrintNextSteps(std::ostream& stream, Created const& created)
         stream << "  " << ++step << ". write the game: fill in " << (folder / created.toWrite).generic_string() << "\n";
     }
     stream << "  " << ++step << ". build it once (it builds " << created.targets << "):\n"
-           << build.Text("       ")
-           << "  " << ++step << ". open the folder in ppokit-studio: Train, Evaluate, Play\n"
+           << build.Text("       ");
+    stream << "  " << ++step << ". open the folder in ppokit-studio: Train, Evaluate, Play\n"
            << "     or stay in the terminal:\n"
            << "       " << created.train << "\n"
            << "See " << readme << (created.toWrite.empty() ? " to make it your own task.\n" : " for each of these steps.\n");

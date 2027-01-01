@@ -85,7 +85,7 @@ void ExtremeAdvantageNormalization()
 {
     struct Row final
     {
-        using ScalarType = float;
+        using ScalarType [[maybe_unused]] = float;
         float advantage{};
         float value{};
         float valueTarget{};

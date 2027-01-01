@@ -1,19 +1,6 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# The pong project: its DLL contains the simulation only; ppokit-run owns PPO.
-add_library(pong_environment SHARED src/environment.cpp)
-target_link_libraries(pong_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
-set_target_properties(pong_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
-# Sizes, channel and scenario names of task.json, regenerated whenever task.json changes.
-ppokit_bind_task_contract(TARGET pong_environment TASK project/task.json HEADER pong_layout.hpp)
-ppokit_register_program(pong_environment)
-
-# The Visualiseur of the court: the observer block "watch" of network.json, and the view
-# ppokit-viewer draws (live, replays of `eval --replay`, the studio's Time machine).
-add_library(pong_visualiser MODULE src/visualiser.cpp)
-target_link_libraries(pong_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
-set_target_properties(pong_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
-ppokit_register_program(pong_visualiser)
+add_subdirectory(src)
 
 # --- Installed example: share/PPOStudio/examples/pong ---------------------------
 # A self-contained project folder: the environment DLL, the Visualiseur and a copy of the

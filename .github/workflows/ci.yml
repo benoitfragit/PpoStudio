@@ -108,6 +108,7 @@ jobs:
         shell: bash
         run: |
           debug_information=""
+          warnings=""
           if [ "$RUNNER_OS" = "Windows" ]; then
             launcher=sccache
             export SCCACHE_GHA_ENABLED=true
@@ -115,6 +116,8 @@ jobs:
             debug_information="-DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
           else
             launcher=ccache
+            # Our own code has no warning with this GCC in Release: a new one stops here.
+            if [ "$CONFIGURATION" = "Release" ]; then warnings="-DPPOSTUDIO_WARNINGS_AS_ERRORS=ON"; fi
           fi
           # The test of the games in Python needs numpy; without it, it would not be registered.
           python3 -m venv "$RUNNER_TEMP/python"
@@ -126,7 +129,7 @@ jobs:
             -DPython3_EXECUTABLE="$python" \
             -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
             -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
-            -DCMAKE_C_COMPILER_LAUNCHER=$launcher -DCMAKE_CXX_COMPILER_LAUNCHER=$launcher $debug_information
+            -DCMAKE_C_COMPILER_LAUNCHER=$launcher -DCMAKE_CXX_COMPILER_LAUNCHER=$launcher $debug_information $warnings
 
       # Without cppcheck the test of the C export would skip the MISRA rules in silence.
       - name: Check that the MISRA rules of the C export will be checked (Linux)

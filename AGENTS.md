@@ -79,6 +79,33 @@ the affected guide, implementation, callers and tests before editing.
   Check keyboard access, errors, cancellation, recovery and responsiveness
   under load. Keep destructive changes explicit and experiments isolated.
 
+## CMake: one CMakeLists.txt per folder
+
+The test PPOKitCMakeRules (tests/cmake_rules.py) checks the first list. Change a rule here and there together.
+
+- A folder that holds sources holds a CMakeLists.txt, which builds these sources and no others, each named, without a GLOB.
+  The folder above only calls add_subdirectory: it never builds the sources of its subfolders.
+- Set options on a target, never on a folder: no include_directories, link_libraries, add_definitions, add_compile_options
+  nor CMAKE_CXX_FLAGS. What is for the whole build is in cmake/ (CompilerOptions, Package, Warnings), nowhere else.
+- Link a library by its namespaced name (PPOKit::, PPOStudio::) when it has one: a wrong one stops the configuration.
+  Its headers come with it: no include path starts from PROJECT_SOURCE_DIR or climbs with "..".
+- Declare tests with ppokit_add_test or ppokit_add_command_test (tests/cmake/TestSupport.cmake), which give them a label and
+  a time limit, in the tests folder of their product.
+- PPOStudio can be inside another project: use PROJECT_SOURCE_DIR, not CMAKE_SOURCE_DIR, and never FORCE a cache variable.
+
+The review checks the others:
+
+- A folder declares one library, or a program with the library that it wraps. Several DLLs or test doubles of one kind may
+  share a folder. When several folders include each other, they are one library: one CMakeLists.txt declares it, and each folder
+  adds its own files with target_sources.
+- Say who needs whom with target_link_libraries, which also orders the build. PUBLIC when a header shows it, PRIVATE
+  otherwise. Keep add_dependencies for what no link names: a DLL loaded while running, a program started, a generated file.
+  A test names them in DEPENDS. Our code shared by two programs is a library, never compiled twice.
+- Pin a dependency by the SHA-256 of an archive or by a full commit, never by a tag. CMake 3.21 must be enough: read the version
+  that brought a command before using it.
+- After a change of structure, compare the names of the tests, the files installed and the results of the same trainings before
+  and after. Also configure without the desktop, without the games, without Distributed and as a package.
+
 ## Proportionate verification
 
 - For documentation, check links, commands and diff. Skip compilation.

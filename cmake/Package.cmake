@@ -7,7 +7,8 @@
 option(PPOSTUDIO_PACKAGE "Build what the download packages hold: stripped, without any path of this machine" OFF)
 
 # Where the programs of a build tree look for each other. An installed one looks beside itself.
-set(PPOSTUDIO_PROGRAM_REGISTRY "${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+set(PPOSTUDIO_BUILD_REGISTRY "${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+set(PPOSTUDIO_PROGRAM_REGISTRY "${PPOSTUDIO_BUILD_REGISTRY}")
 if (NOT PPOSTUDIO_PACKAGE)
     return()
 endif()

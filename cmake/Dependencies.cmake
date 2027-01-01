@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Third-party dependencies of PPOStudio, fetched at configure time and pinned.
+# Third-party dependencies of PPOStudio, fetched at configure time and pinned: by the SHA-256 of an archive, or by the
+# commit of a Git repository. A tag can be moved, so none is used. Each archive says its version in a comment, which
+# packaging/sbom.py reads.
 #
 #   Always:  nlohmann_json (MIT).
 #   Several computers (PPOSTUDIO_BUILD_DISTRIBUTED): libsodium (ISC), used by one source file of Distributed/protection.
@@ -10,6 +12,13 @@
 # Each dependency records its license file in PPOSTUDIO_THIRD_PARTY_LICENSES
 # ("<name>|<file>" entries); cmake/Install.cmake ships them beside THIRD_PARTY_NOTICES.md.
 include(FetchContent)
+
+# The files of an archive get the time they are extracted: another version is compiled again.
+if (POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+# The options of a dependency are variables of this folder (set() below), not entries of the cache of the user.
+set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 
 set(PPOSTUDIO_THIRD_PARTY_LICENSES "" CACHE INTERNAL "License files of the fetched dependencies")
 
@@ -26,20 +35,18 @@ endfunction()
 
 # --- nlohmann_json: JSON files of every tool ------------------------------------
 # Installed with PPOStudio (headers and CMake package): the SDK's static libraries use it.
-set(JSON_Install ON CACHE BOOL "Install nlohmann_json with PPOStudio" FORCE)
-FetchContent_Declare(json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.12.0 GIT_SHALLOW TRUE)
+set(JSON_Install ON)
+FetchContent_Declare(json # v3.12.0
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa)
 FetchContent_MakeAvailable(json)
 ppostudio_record_license(nlohmann_json "${json_SOURCE_DIR}/LICENSE.MIT")
 
 # --- libsodium: the secrecy of what two computers say to each other ---------------
 if (PPOSTUDIO_BUILD_DISTRIBUTED)
-    # The files of the archive get the time they are extracted: another version is compiled again.
-    if (POLICY CMP0135)
-        cmake_policy(SET CMP0135 NEW)
-    endif()
     # The archive of the release, whose minisign signature was checked with the key of its author when it was chosen.
     # SOURCE_SUBDIR: see rl_tools.
-    FetchContent_Declare(sodium
+    FetchContent_Declare(sodium # 1.0.22
         URL https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz
         URL_HASH SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
         SOURCE_SUBDIR sources-only)
@@ -69,7 +76,9 @@ if (NOT PPOSTUDIO_BUILD_DESKTOP)
 endif()
 
 # --- Dear ImGui, ImPlot, imnodes: the studio's widgets --------------------------
-FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.92.1-docking GIT_SHALLOW TRUE)
+FetchContent_Declare(imgui # v1.92.1-docking
+    URL https://github.com/ocornut/imgui/archive/44aa9a4b3a6f27d09a4eb5770d095cbd376dfc4b.tar.gz
+    URL_HASH SHA256=5edeab51222d83b950db7637395a97a515806496e79af60d17f4e6644548845d)
 FetchContent_MakeAvailable(imgui)
 file(GLOB PPOSTUDIO_IMGUI_SOURCES "${imgui_SOURCE_DIR}/*.cpp")
 add_library(imgui STATIC ${PPOSTUDIO_IMGUI_SOURCES})
@@ -83,7 +92,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 ppostudio_record_license("Dear ImGui" "${imgui_SOURCE_DIR}/LICENSE.txt")
 
-FetchContent_Declare(implot GIT_REPOSITORY https://github.com/epezent/implot.git GIT_TAG v0.17 GIT_SHALLOW TRUE)
+FetchContent_Declare(implot # v0.17
+    URL https://github.com/epezent/implot/archive/4707b245fbcd69075b1a8a74fa8d2435561b3134.tar.gz
+    URL_HASH SHA256=f5228da176a03d9b179e2f58438b7f69d9e8555d2008243095dfab2a80c5e886)
 FetchContent_MakeAvailable(implot)
 add_library(implot STATIC "${implot_SOURCE_DIR}/implot.cpp" "${implot_SOURCE_DIR}/implot_items.cpp")
 target_include_directories(implot PUBLIC "${implot_SOURCE_DIR}")
@@ -103,11 +114,13 @@ target_link_libraries(imnodes PUBLIC imgui)
 ppostudio_record_license(imnodes "${imnodes_SOURCE_DIR}/LICENSE.md")
 
 # --- raylib and rlImGui: the window of ppokit-studio and ppokit-viewer ----------
-set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF)
+set(BUILD_GAMES OFF)
 # raylib is linked statically into the programs; it is not installed on its own.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(raylib GIT_REPOSITORY https://github.com/raysan5/raylib.git GIT_TAG 5.5 GIT_SHALLOW TRUE
+set(BUILD_SHARED_LIBS OFF)
+FetchContent_Declare(raylib # 5.5
+    URL https://github.com/raysan5/raylib/archive/c1ab645ca298a2801097931d1079b10ff7eb9df8.tar.gz
+    URL_HASH SHA256=be3443c3fb97f7cbd18ae3f0ea2a73e6c1486128df33b639dce7e44070fc285d
     # Linked into the programs only: its install rules (headers, library) stay out of PPOStudio.
     EXCLUDE_FROM_ALL)
 if (CMAKE_VERSION VERSION_LESS 3.28)

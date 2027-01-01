@@ -196,7 +196,7 @@ void NamesMatchTheObservation()
     document.Connect(Network::Actor, joined, select, "");
     std::vector<editor::FeatureName> const names = InputFeatureNames(document, task, Network::Actor, select);
     Indices chosen;
-    for (std::string const& wanted : {"flight.climb", "clock.time"})
+    for (std::string const wanted : {"flight.climb", "clock.time"})
     {
         for (std::size_t index = 0; index < names.size(); ++index)
         {

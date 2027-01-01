@@ -21,8 +21,8 @@
  * report. Without a C compiler or without cppcheck, that part is skipped with a message.
  */
 #include "ppokit/tools/policy_export.hpp"
-#include "../../run/onnx_codec.hpp"
-#include "../../run/onnx_exchange.hpp"
+#include "onnx_codec.hpp"
+#include "onnx_exchange.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/graph/graph_learner.hpp"

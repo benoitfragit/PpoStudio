@@ -3,6 +3,13 @@
 cmake_minimum_required(VERSION 3.21)
 project(PPOStudio VERSION 2.11.1 LANGUAGES C CXX)
 
+# A build without a type is not optimised, and trains several times slower. Visual Studio chooses when it builds.
+get_property(_several_configurations GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if (PROJECT_IS_TOP_LEVEL AND NOT _several_configurations AND NOT CMAKE_BUILD_TYPE)
+    message(STATUS "No CMAKE_BUILD_TYPE: Release")
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
 option(PPOSTUDIO_BUILD_DESKTOP "Build the desktop programs (ppokit-studio, ppokit-viewer: ImGui, raylib)" ON)
 option(PPOSTUDIO_BUILD_TESTS "Build the unit and integration tests (CTest)" OFF)
 option(PPOSTUDIO_BUILD_FUZZERS "Build ppokit-fuzz, with the tests: libFuzzer, so Clang (docs/reference/fuzzing.md)" OFF)
@@ -12,68 +19,42 @@ option(PPOSTUDIO_BUILD_DOCS "Build the HTML documentation (Doxygen), installed i
 set(PPOSTUDIO_PPOTRIAL_DIR "" CACHE PATH
     "Optional PPOTrial checkout: the studio tests then also open its shipped projects")
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-# The libraries also go into DLLs (network, environment and view libraries): position-independent code.
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-if (MSVC)
-    add_compile_options(/Zc:__cplusplus)
-endif()
-# Floating point as written: GNU mode lets GCC and Clang fuse a multiply and an add into one
-# FMA (-ffp-contract=fast) wherever the target has FMA, differently in each copy of a formula.
-# Bit-for-bit checks (GAE, Adam, the team update on the graph backend) then fail on an FMA
-# runner only. MSVC does not contract by default; GCC and Clang must not either.
-if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    add_compile_options(-ffp-contract=off)
-endif()
 if (PPOSTUDIO_BUILD_TESTS)
     enable_testing()
 endif()
 
 include(GNUInstallDirs)
+include(cmake/CompilerOptions.cmake)
 include(cmake/Package.cmake)
 include(cmake/Dependencies.cmake)
-include(cmake/Utf8Paths.cmake)
-find_package(Threads REQUIRED)
-
-# Studio also builds the headless editor used by ppokit-run.
+include(cmake/Warnings.cmake)
+include(cmake/Targets.cmake)
 include(PPOKit/cmake/PPOKitTask.cmake)
+find_package(Threads REQUIRED)
+if (PPOSTUDIO_BUILD_TESTS)
+    include(tests/cmake/TestSupport.cmake)
+endif()
+
+# Each product builds itself, one CMakeLists.txt per folder of sources, and its own tests (AGENTS.md, CMake).
 add_subdirectory(PPOKit)
+# Without the desktop, its editor alone: ppokit-run uses it.
 add_subdirectory(Studio studio)
-# Before Tools: ppokit-run links it when it is there.
 if (PPOSTUDIO_BUILD_DISTRIBUTED)
     add_subdirectory(Distributed)
 endif()
 add_subdirectory(Tools)
-if (PPOSTUDIO_BUILD_DESKTOP)
+if (PPOSTUDIO_BUILD_DESKTOP OR PPOSTUDIO_BUILD_TESTS)
     add_subdirectory(Viewer viewer)
 endif()
-if (PPOSTUDIO_BUILD_GAMES)
-    add_subdirectory(examples/pong)
-    add_subdirectory(examples/duel)
-    # The reader builds these (tutorials/write-your-own-game.md, from-scratch.md, from-scratch-team.md,
-    # storm-lstm.md, sort-parts.md, your-own-loop.md, walking-robot.md, catch-a-booster.md), or runs them as they are (python-games.md, car-racing.md): sources only, never built with PPOStudio.
-    install(DIRECTORY examples/lander examples/cart examples/catch examples/walker examples/starbot examples/starteam examples/storm examples/conveyor examples/flappy examples/flappyteam examples/apex examples/tanks examples/booster
-        DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples" COMPONENT examples
-        PATTERN "build" EXCLUDE PATTERN "checkpoints" EXCLUDE
-        REGEX "/(catch/catch|walker/walker)(\\.exe)?$" EXCLUDE
-        PATTERN ".venv" EXCLUDE PATTERN "__pycache__" EXCLUDE PATTERN "agent*" EXCLUDE
-        PATTERN "*.so" EXCLUDE PATTERN "*.dll" EXCLUDE)
+if (PPOSTUDIO_BUILD_GAMES OR PPOSTUDIO_BUILD_TESTS)
+    add_subdirectory(examples)
 endif()
 if (PPOSTUDIO_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
-
-# --- Documentation (Doxygen): technical pages and the reference of the installed headers ---
 if (PPOSTUDIO_BUILD_DOCS)
-    find_package(Doxygen REQUIRED)
     set(PPOSTUDIO_DOCS_OUTPUT "${CMAKE_BINARY_DIR}/docs")
-    configure_file(docs/Doxyfile.in "${CMAKE_BINARY_DIR}/Doxyfile" @ONLY)
-    add_custom_target(docs ALL
-        COMMAND Doxygen::doxygen "${CMAKE_BINARY_DIR}/Doxyfile"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-        COMMENT "Generating the HTML documentation"
-        VERBATIM)
+    add_subdirectory(docs docs-build)
 endif()
 
 include(cmake/Install.cmake)
