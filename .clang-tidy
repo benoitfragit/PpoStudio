@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# What clang-tidy 18 looks for when asked (docs/reference/code-checks.md). It stops no build. The checks were chosen by running
+# them all on PPOKit/src, Distributed, Studio/ui and Tools/run: 131 files and the headers they include. Those below find about
+# thirty places there; a check that was right nowhere, or about taste only, is left out with its reason.
+#
+# Left out of bugprone, with the number of places:
+#   easily-swappable-parameters (181)    a size beside a size: the names are in the headers
+#   unchecked-optional-access (55)       does not see the check that the caller, or a former call, made
+#   empty-catch (28)                     cleaning that may fail without harm, as the comment beside says
+#   narrowing-conversions (11)           an iterator moved by a size
+#   branch-clone (4), inc-dec-in-conditions (4)        correct code each time
+#   infinite-loop (3)                    does not see that a function moves the counter it receives by reference
+#   exception-escape (2)                 copies of numbers and of pointers, which throw nothing
+# Left out of the others:
+#   concurrency-mt-unsafe (14)           getenv and dlerror, which are safe on the systems that we support
+#   cert-err33-c (15)                    the result of snprintf and of fprintf to the terminal
+#   cert-msc32-c, cert-msc51-cpp (8)     a seed known in advance is the purpose: a training can be repeated
+#   cert-err58-cpp (3)                   a constant table that needs memory before main
+#   performance-enum-size (29)           changes the size of types that are in public headers
+#   performance-avoid-endl (75)          Studio reads the lines while the program runs: they must leave at once
+#   performance-inefficient-* (37)       short lists and messages, never in a hot loop
+#   optin.performance.Padding (1)        the members follow their meaning
+#   DeprecatedOrUnsafeBufferHandling     asks for memcpy_s, which GCC and Clang do not have
+#   modernize and misc as a whole        only the checks that remove a mistake: [[nodiscard]] (668), public members (321),
+#                                        C arrays (118), const (59), raw strings (75), using (42, in C headers), auto (35)
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-unchecked-optional-access,
+  -bugprone-empty-catch,
+  -bugprone-narrowing-conversions,
+  -bugprone-branch-clone,
+  -bugprone-inc-dec-in-conditions,
+  -bugprone-infinite-loop,
+  -bugprone-exception-escape,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  concurrency-*,
+  -concurrency-mt-unsafe,
+  performance-*,
+  -performance-enum-size,
+  -performance-avoid-endl,
+  -performance-inefficient-*,
+  cert-dcl58-cpp,
+  cert-err34-c,
+  cert-err52-cpp,
+  cert-err60-cpp,
+  cert-flp30-c,
+  cert-mem57-cpp,
+  cert-oop57-cpp,
+  cert-oop58-cpp,
+  misc-definitions-in-headers,
+  misc-misplaced-const,
+  misc-new-delete-overloads,
+  misc-redundant-expression,
+  misc-throw-by-value-catch-by-reference,
+  misc-unconventional-assign-operator,
+  misc-uniqueptr-reset-release,
+  misc-unused-using-decls,
+  modernize-avoid-bind,
+  modernize-deprecated-headers,
+  modernize-loop-convert,
+  modernize-make-shared,
+  modernize-make-unique,
+  modernize-pass-by-value,
+  modernize-shrink-to-fit,
+  modernize-use-bool-literals,
+  modernize-use-emplace,
+  modernize-use-equals-default,
+  modernize-use-equals-delete,
+  modernize-use-noexcept,
+  modernize-use-nullptr,
+  modernize-use-override
+WarningsAsErrors: ''
+HeaderFilterRegex: '/(PPOKit|Distributed|Studio|Viewer|Tools)/'

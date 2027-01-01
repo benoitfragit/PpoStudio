@@ -17,6 +17,7 @@ These pages are for those who change PPOStudio. The user documentation is on [th
 | training on two computers in two minutes, `ppokit-worker`, `ppokit-run computers` and its JSON lines | [Several computers](reference/computers.md) |
 | what is checked before a version is published | [The audit](reference/audit.md) |
 | how damaged files are tried, and the sanitizers | [Damaged files and sanitizers](reference/fuzzing.md) |
+| the format, clang-tidy, and which lines the tests run | [Style, static analysis and coverage](reference/code-checks.md) |
 | what works today, and the known limits | [Current state](PROGRESS.md) |
 | what changed in each version | [Releases](releases) |
 | how the packages are made and published | [The download packages](../packaging/README.md) |

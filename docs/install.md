@@ -94,9 +94,11 @@ Add an option to the first `cmake` line, for example `-DPPOSTUDIO_BUILD_TESTS=ON
 | `PPOSTUDIO_BUILD_TESTS` | OFF | unit and integration tests; run them with `ctest --test-dir build --output-on-failure` |
 | `PPOSTUDIO_BUILD_FUZZERS` | OFF | with the tests and Clang, `ppokit-fuzz`: [look for files that break a reader](reference/fuzzing.md) |
 | `PPOSTUDIO_WARNINGS_AS_ERRORS` | OFF | nothing more, but stops at the first warning of the compiler |
+| `PPOSTUDIO_COVERAGE` | OFF | with the tests and GCC or Clang, [count the lines that they run](reference/code-checks.md#coverage) |
 | `PPOSTUDIO_BUILD_DOCS` | OFF | these pages and the C++ reference as HTML (needs Doxygen), in `share/doc/PPOStudio/html` |
 
-The usual choices have a name, in [CMakePresets.json](../CMakePresets.json): `release`, `tests`, `debug` and `headless` (no window).
+The usual choices have a name, in [CMakePresets.json](../CMakePresets.json): `release`, `tests`, `debug`, `headless` (no window)
+and `coverage`.
 Visual Studio and Visual Studio Code list them. In a terminal, for example:
 
 ```sh
@@ -108,8 +110,8 @@ ctest --preset tests --parallel 4
 Each one builds in its own folder, such as `build-tests`. `ctest --preset tests -L Studio` runs the tests of one product: `PPOKit`,
 `Studio`, `Tools`, `Viewer`, `Distributed`, or `tests` for those that cross them.
 
-The CI checks Windows x64 with MSVC, and Linux with GCC in 64 bits and in 32 bits (without the desktop programs). The packages to
-download are also built and tried in 32 bits on Windows, and with the desktop programs in 32 bits on Linux.
+The CI checks Windows x64 with MSVC, and Linux with Clang, and with GCC in 64 bits and in 32 bits (without the desktop programs).
+The packages to download are also built and tried in 32 bits on Windows, and with the desktop programs in 32 bits on Linux.
 
 What the installation folder holds:
 

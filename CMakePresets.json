@@ -30,16 +30,32 @@
       "description": "ppokit-run and the command line, for a server: no X11 nor OpenGL",
       "inherits": "release",
       "cacheVariables": { "PPOSTUDIO_BUILD_DESKTOP": "OFF" }
+    },
+    {
+      "name": "coverage",
+      "displayName": "Debug that counts the lines the tests run",
+      "description": "GCC or Clang, then lcov: docs/reference/code-checks.md",
+      "inherits": "debug",
+      "cacheVariables": { "PPOSTUDIO_BUILD_DESKTOP": "OFF", "PPOSTUDIO_COVERAGE": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release", "configuration": "Release" },
     { "name": "tests", "configurePreset": "tests", "configuration": "Release" },
     { "name": "debug", "configurePreset": "debug", "configuration": "Debug" },
-    { "name": "headless", "configurePreset": "headless", "configuration": "Release" }
+    { "name": "headless", "configurePreset": "headless", "configuration": "Release" },
+    { "name": "coverage", "configurePreset": "coverage", "configuration": "Debug" }
   ],
   "testPresets": [
     { "name": "tests", "configurePreset": "tests", "configuration": "Release", "output": { "outputOnFailure": true } },
-    { "name": "debug", "configurePreset": "debug", "configuration": "Debug", "output": { "outputOnFailure": true } }
+    { "name": "debug", "configurePreset": "debug", "configuration": "Debug", "output": { "outputOnFailure": true } },
+    {
+      "name": "coverage",
+      "configurePreset": "coverage",
+      "configuration": "Debug",
+      "description": "Without the tests that link our libraries in a project of a user, which has not these flags",
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "name": "ScaffoldBuildsAlone|InstalledSdk" } }
+    }
   ]
 }
