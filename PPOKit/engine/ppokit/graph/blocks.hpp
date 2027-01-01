@@ -1515,6 +1515,7 @@ public:
             tapOffsets_.push_back(static_cast<std::uint32_t>(
                 (channel * paddedHeight_ + line) * paddedWidth_ + tap % shape_.kernelWidth));
         }
+        positions_.reserve(Area());
         for (std::size_t line = 0; line < outputHeight_; ++line)
         {
             for (std::size_t column = 0; column < outputWidth_; ++column)
@@ -1560,13 +1561,16 @@ public:
         reservedRows_ = RequireRows(rows);
         rows_ = 0;
         // The rows above and below the grids stay zero: only the grids are written afterwards.
-        padded_.assign(rows * paddedSize_, 0.F);
-        preActivation_.assign(rows * outputs_, 0.F);
-        output_.assign(rows * outputs_, 0.F);
-        inputGradient_.assign(rows * inputs_, 0.F);
-        delta_.assign(rows * outputs_, 0.F);
-        packedDelta_.assign(rows * PackedOutputs(), 0.F);
-        paddedGradient_.assign(skipInputGradient_ ? 0 : rows * paddedSize_, 0.F);
+        padded_.assign(CheckedProduct(rows, paddedSize_), 0.F);
+        std::size_t const values = CheckedProduct(rows, outputs_);
+        // Only GELU needs the original sum. For ReLU, leaky ReLU and ELU the output
+        // is positive exactly when the sum was positive. The other slopes use the output.
+        preActivation_.assign(activation_ == Activation::Gelu ? values : 0, 0.F);
+        output_.assign(values, 0.F);
+        inputGradient_.assign(CheckedProduct(rows, inputs_), 0.F);
+        delta_.assign(values, 0.F);
+        packedDelta_.assign(CheckedProduct(rows, PackedOutputs()), 0.F);
+        paddedGradient_.assign(skipInputGradient_ || paddedSize_ == inputs_ ? 0 : padded_.size(), 0.F);
     }
 
     std::vector<float> const& Forward(float const* input, std::size_t rows)
@@ -1607,7 +1611,17 @@ public:
     }
 
     /** @brief Backward leaves d input at zero from now on: nobody reads it (Graph::SkipInputGradients). */
-    void SkipInputGradient() noexcept { skipInputGradient_ = true; }
+    void SkipInputGradient() noexcept
+    {
+        if (skipInputGradient_) return;
+        skipInputGradient_ = true;
+        // A first layer never needs the inverse mapping from pixels to filter taps.
+        std::vector<std::uint32_t>().swap(firstReader_);
+        std::vector<std::uint32_t>().swap(readers_);
+        std::vector<float>().swap(channelWeights_);
+        std::vector<float>().swap(paddedGradient_);
+        std::fill(inputGradient_.begin(), inputGradient_.end(), 0.F);
+    }
 
     Parameter& Weights() noexcept { return weights_; }
     Parameter& Biases() noexcept { return biases_; }
@@ -1618,7 +1632,7 @@ private:
 
     std::size_t TapGroups() const noexcept { return (shape_.channels * taps_ - 1) / TapsPerGroup + 1; }
     std::size_t Area() const noexcept { return outputHeight_ * outputWidth_; }
-    std::size_t PackedOutputs() const noexcept { return blocks_ * kernels::FilterBlock * Area(); }
+    std::size_t PackedOutputs() const noexcept { return SaturatedProduct(blocks_ * kernels::FilterBlock, Area()); }
     /** @brief The channels, rounded up to whole vectors. */
     std::size_t ChannelStep() const noexcept
     {
@@ -1637,24 +1651,34 @@ private:
     /** @brief For each cell of a padded grid, the weights that read it and the positions they read it for. */
     void ListReaders()
     {
+        std::size_t const pairs = CheckedProduct(Area(), taps_);
+        if (pairs > std::numeric_limits<std::uint32_t>::max())
+        {
+            throw std::invalid_argument("PPOKit graph: too many convolution input readers");
+        }
+        firstReader_.reserve(paddedHeight_ * paddedWidth_ + 1);
+        readers_.reserve(CheckedProduct(2, pairs));
         firstReader_.push_back(0);
+        // Only visit windows covering this cell. Descending window positions give
+        // ascending tap indices, preserving the addition order of the input gradient.
+        std::size_t const stride = shape_.stride;
         for (std::size_t y = 0; y < paddedHeight_; ++y)
         {
+            std::size_t const lineEnd = std::min(outputHeight_, y / stride + 1);
             for (std::size_t x = 0; x < paddedWidth_; ++x)
             {
-                for (std::size_t tap = 0; tap < taps_; ++tap)
+                std::size_t const columnEnd = std::min(outputWidth_, x / stride + 1);
+                for (std::size_t line = lineEnd; line > 0;)
                 {
-                    std::size_t const down = tap / shape_.kernelWidth;
-                    std::size_t const across = tap % shape_.kernelWidth;
-                    if (down > y || across > x || (y - down) % shape_.stride != 0 || (x - across) % shape_.stride != 0)
+                    --line;
+                    std::size_t const down = y - line * stride;
+                    if (down >= shape_.kernelHeight) break;
+                    for (std::size_t column = columnEnd; column > 0;)
                     {
-                        continue;
-                    }
-                    std::size_t const line = (y - down) / shape_.stride;
-                    std::size_t const column = (x - across) / shape_.stride;
-                    if (line < outputHeight_ && column < outputWidth_)
-                    {
-                        readers_.push_back(static_cast<std::uint32_t>(tap));
+                        --column;
+                        std::size_t const across = x - column * stride;
+                        if (across >= shape_.kernelWidth) break;
+                        readers_.push_back(static_cast<std::uint32_t>(down * shape_.kernelWidth + across));
                         readers_.push_back(static_cast<std::uint32_t>(line * outputWidth_ + column));
                     }
                 }
@@ -1699,15 +1723,23 @@ private:
     void ForwardRow(float const* input, std::size_t row) noexcept
     {
         float* const padded = &padded_[row * paddedSize_];
-        for (std::size_t channel = 0; channel < shape_.channels; ++channel)
+        if (paddedSize_ == inputs_)
         {
-            for (std::size_t line = 0; line < shape_.height; ++line)
+            std::copy_n(input, inputs_, padded);
+        }
+        else
+        {
+            for (std::size_t channel = 0; channel < shape_.channels; ++channel)
             {
-                PadLine(input + (channel * shape_.height + line) * shape_.width, shape_.width, left_, right_,
-                    shape_.horizontal, padded + (channel * paddedHeight_ + top_ + line) * paddedWidth_);
+                for (std::size_t line = 0; line < shape_.height; ++line)
+                {
+                    PadLine(input + (channel * shape_.height + line) * shape_.width, shape_.width, left_, right_,
+                        shape_.horizontal, padded + (channel * paddedHeight_ + top_ + line) * paddedWidth_);
+                }
             }
         }
-        float* const sums = &preActivation_[row * outputs_];
+        float* const output = &output_[row * outputs_];
+        float* const sums = preActivation_.empty() ? output : &preActivation_[row * outputs_];
         std::size_t const weights = shape_.channels * taps_;
         for (std::size_t block = 0; block < blocks_; ++block)
         {
@@ -1715,7 +1747,12 @@ private:
                 &packedWeights_[block * weights * kernels::FilterBlock], &packedBiases_[block * kernels::FilterBlock],
                 FiltersOf(block), sums + block * kernels::FilterBlock * Area());
         }
-        float* const output = &output_[row * outputs_];
+        if (activation_ == Activation::Identity) return;
+        if (activation_ == Activation::Relu)
+        {
+            kernels::Active().rectify(sums, outputs_, output);
+            return;
+        }
         for (std::size_t index = 0; index < outputs_; ++index)
         {
             output[index] = Activate(activation_, sums[index]);
@@ -1726,11 +1763,18 @@ private:
     void BackwardRow(float const* outputGradient, std::size_t row) noexcept
     {
         float* const delta = &delta_[row * outputs_];
-        float const* const preActivation = &preActivation_[row * outputs_];
         float const* const output = &output_[row * outputs_];
-        for (std::size_t index = 0; index < outputs_; ++index)
+        if (activation_ == Activation::Relu)
         {
-            delta[index] = outputGradient[index] * ActivationSlope(activation_, preActivation[index], output[index]);
+            kernels::Active().rectifyGradient(output, outputGradient, outputs_, delta);
+        }
+        else
+        {
+            float const* const sums = preActivation_.empty() ? output : &preActivation_[row * outputs_];
+            for (std::size_t index = 0; index < outputs_; ++index)
+            {
+                delta[index] = outputGradient[index] * ActivationSlope(activation_, sums[index], output[index]);
+            }
         }
         float* const packed = &packedDelta_[row * PackedOutputs()];
         for (std::size_t filter = 0; filter < shape_.filters; ++filter)
@@ -1746,9 +1790,11 @@ private:
         {
             return;
         }
-        float* const padded = &paddedGradient_[row * paddedSize_];
+        float* const padded = paddedSize_ == inputs_ ? &inputGradient_[row * inputs_]
+                                                     : &paddedGradient_[row * paddedSize_];
         kernels::Active().convolutionInputs({firstReader_.data(), readers_.data(), paddedHeight_ * paddedWidth_},
             channelWeights_.data(), taps_, ChannelStep(), shape_.filters, delta, Area(), shape_.channels, padded);
+        if (paddedSize_ == inputs_) return;
         // The gradient of the zero rows above and below a grid is dropped; circular columns add theirs.
         for (std::size_t channel = 0; channel < shape_.channels; ++channel)
         {

@@ -94,7 +94,7 @@ public:
         std::vector<InputSlice> criticInputs, core::PpoSettings const& settings, std::size_t observationSize,
         std::size_t criticSize, std::size_t actionSize, heads::ActionHeads heads);
 
-    /** @brief Rows the graphs run at once at least: enough to share the per-pass work. */
+    /** @brief Default pass size before accounting for convolution storage. */
     static constexpr std::size_t BatchRows = 64;
     /** @brief Node outputs of a minibatch that a graph takes whole (HeldRows): some 30 MiB with its other buffers. */
     static constexpr std::size_t HeldValues = std::size_t{1} << 20;
@@ -282,7 +282,7 @@ private:
 
     /**
      * @brief Rows of the batches of `network`: a whole minibatch, which then goes forward once, or BatchRows when what its
-     *        nodes keep would exceed HeldValues (thousands of rows, or convolutions).
+     *        nodes keep would exceed HeldValues. Large convolution buffers can further reduce either size.
      */
     std::size_t HeldRows(Graph const& network) const noexcept;
 

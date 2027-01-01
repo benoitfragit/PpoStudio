@@ -871,6 +871,29 @@ void Conv2dByHand()
         "conv2d: sizes that overflow are refused");
 }
 
+/** @brief In-place activation must preserve the slope at zero and the sign of the original sum. */
+void Conv2dActivationStorage()
+{
+    std::vector<float> const input{-3.F, -0.5F, 0.F, 0.5F, 3.F};
+    std::vector<float> const gradient{1.F, -2.F, 3.F, -4.F, 5.F};
+    for (Activation const activation : {Activation::Identity, Activation::Relu, Activation::Tanh,
+             Activation::LeakyRelu, Activation::Elu, Activation::Gelu, Activation::Sigmoid})
+    {
+        Conv2d layer(1, 1, input.size(), 1, 1, 1, GridPadding::None, activation);
+        layer.Weights().value[0] = 1.F;
+        auto const& output = layer.Forward(input.data());
+        auto const& dx = layer.Backward(gradient.data());
+        bool same = true;
+        for (std::size_t i = 0; i < input.size(); ++i)
+        {
+            float const expected = Activate(activation, input[i]);
+            same = same && output[i] == expected
+                && dx[i] == gradient[i] * ActivationSlope(activation, input[i], expected);
+        }
+        Check(same, "conv2d: outputs and input slopes for all activations, including zero");
+    }
+}
+
 /** @brief Input, weight and bias gradients of a grid convolution against finite differences. */
 void Conv2dGradients()
 {
@@ -891,6 +914,7 @@ void Conv2dGradients()
              Variant{3, 1, GridPadding::CircularWidth, Activation::Tanh},
              Variant{2, 2, GridPadding::CircularWidth, Activation::Identity},
              Variant{3, 2, GridPadding::Zero, Activation::Relu},
+             Variant{2, 3, GridPadding::None, Activation::Gelu},
              Variant{4, 1, GridPadding::CircularWidth, Activation::Tanh}})
     {
         Conv2d conv(Channels, Height, Width, Filters, variant.kernel, variant.stride, variant.padding,
@@ -1616,6 +1640,7 @@ int main()
     Conv1dGradients();
     Conv1dBatches();
     Conv2dByHand();
+    Conv2dActivationStorage();
     Conv2dGradients();
     Conv2dBatches();
     GruByHand();

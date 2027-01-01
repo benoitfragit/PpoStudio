@@ -440,12 +440,31 @@ void LargeConvolutionSplitsPasses()
         "edges": [ ["state", "value"] ]
       }
     })";
-    auto learner = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, path.string().c_str(), SwitchSettings());
-    std::size_t const rows = learner.Actor().ReservedRows();
-    Check(rows > 0 && rows < ppokit::graph::GraphLearnerCore::DefaultBatchRows
-            && rows == learner.Critic().ReservedRows(),
-        "large convolutions limit storage for both graphs without changing the PPO minibatch");
-    std::filesystem::remove_all(folder);
+    auto settings = SwitchSettings();
+    settings.epochs = 1;
+    auto const train = [&](bool automatic) {
+        auto learner = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, path.string().c_str(), settings);
+        if (automatic)
+        {
+            std::size_t const rows = learner.Actor().ReservedRows();
+            Check(rows > 0 && rows < settings.minibatch && rows == learner.Critic().ReservedRows(),
+                "large convolutions limit storage for both graphs without changing the PPO minibatch");
+        }
+        else
+        {
+            learner.ReserveBatch(1);
+        }
+        SwitchTask task(settings.seed);
+        SwitchLearner::Buffer buffer(settings.minibatch + 3);
+        RolloutCollector<SwitchTask, SwitchLearner, SwitchLearner::Buffer> collector(task, learner);
+        collector.Collect(buffer);
+        auto const stats = learner.Update(buffer);
+        return TrainingTrace{{stats.policyLoss, stats.valueLoss, stats.entropy, stats.approximateKl},
+            TensorsOf(learner.Actor()), TensorsOf(learner.Critic())};
+    };
+    Check(train(true) == train(false), "automatic convolution passes train exactly as one row at a time");
+    std::filesystem::remove(path);
+    std::filesystem::remove(folder);
 }
 
 /**
@@ -481,6 +500,8 @@ void ConvolutionTrainingIsExact()
     };
     SwitchTask straightTask(5);
     auto straight = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, graphPath.c_str(), SwitchSettings());
+    Check(straight.Actor().ReservedRows() == ppokit::graph::GraphLearnerCore::DefaultBatchRows,
+        "small convolutions keep the default pass size");
     run(straight, straightTask);
     straight.SaveTraining(checkpoint, identity);
     SwitchTask resumedTask = straightTask;
