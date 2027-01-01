@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""Build a copy of the SDK example and check the one-step reward on independent, offline fixtures."""
+"""Exercise the installed plates example, its optional training and one-step rewards offline."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -43,7 +44,10 @@ def run(project, runner, command, *args, failure=None):
 
 def scores(project, suite, count, photo):
     report = project / "checkpoints" / ("evaluation_plates_" + suite + ".json")
-    episodes = json.loads(report.read_text())["episodes"]
+    return check_episodes(json.loads(report.read_text())["episodes"], count, photo)
+
+
+def check_episodes(episodes, count, photo):
     check(len(episodes) == count, "Wrong number of plates")
     hits = []
     for row in episodes:
@@ -55,11 +59,71 @@ def scores(project, suite, count, photo):
     return hits
 
 
-def exercise(project, runner):
+def snapshot(root):
+    return {
+        path: hashlib.sha256(path.read_bytes()).digest()
+        for path in root.rglob("*")
+        if root / "build" not in path.parents and path.is_file()
+    }
+
+
+def refuse(train, reason):
+    result = subprocess.run(train, capture_output=True, text=True)
+    log = result.stdout + result.stderr
+    check(result.returncode != 0 and reason in log, log)
+
+
+def practice(project, train):
+    before = snapshot(project)
+    learning = project / "build" / "learning"
+    data = project / "data"
+    data.mkdir()
+    refuse(train, "data")
+    check(not learning.exists(), "Photo mode must be refused before writing files")
+    data.rmdir()
+    subprocess.run(train, check=True)
+
+    demos = learning / "demonstrations"
+    teacher = json.loads((demos / "teacher.json").read_text())
+    check(teacher["episodes"] == teacher["lines"] == 32, "Expected one step per demonstration")
+    check(teacher["source"] == "teacher" and teacher["mean_return"] == 1, "Incorrect teacher answers")
+    with (demos / "teacher.csv").open() as stream:
+        # Only the full image precedes the seven actions, reward and end flag.
+        inputs = next(stream).split(",")[1:-9]
+        check(inputs == [f"observation.plate[{i}]" for i in range(320 * 104)], "Unexpected teacher inputs")
+        check(sum(1 for _ in stream) == 32, "Missing demonstrations")
+
+    # Check that PPO really ran, even though its first update only trains the critic.
+    with (learning / "checkpoints/metrics.jsonl").open() as stream:
+        settings = json.loads(next(stream))["settings"]
+        update = json.loads(next(stream))
+    check(settings["improve_policy"] == 1 and settings["improve_critic_updates"] == 3, "Missing PPO transfer")
+    check("ppo" in update and update["episodes"] == 128, "Expected a PPO rollout on full plates")
+    initial = (learning / "imitation.ppokit").read_bytes()
+    check(initial == (demos / "copy.ppokit").read_bytes(), "PPO did not start from the imitation policy")
+    final = (learning / "imitation-ppo.ppokit").read_bytes()
+    check(initial.split(b"\n", 1)[1] == final.split(b"\n", 1)[1], "Actor changed on a critic-only update")
+    for name, policy in (("imitation", initial), ("imitation-ppo", final)):
+        report = json.loads((learning / (name + ".json")).read_text())
+        check(report["policy_sha256"] == hashlib.sha256(policy).hexdigest(), "Scored the wrong policy")
+        check(report["suite"] == "plates_generated" and report["update"] == 1, "Unexpected evaluation")
+        check(report["seeds"] == list(range(96001, 96033)), "Unexpected evaluation seeds")
+        check(teacher["seed"] not in report["seeds"] and settings["environment_seed"] not in report["seeds"],
+              "Use held-out seeds for both evaluations")
+        check_episodes(report["episodes"], 4096, 0)
+
+    saved = snapshot(learning)
+    refuse(train, "already exists")
+    check(snapshot(learning) == saved, "A second run changed the saved training")
+    check(snapshot(project) == before, "Training changed the original project or its checkpoints")
+
+
+def exercise(project, runner, train):
     run(project, runner, "train", "--updates", "1", "--threads", "1")
     run(project, runner, "eval", "--suite", "plates_validation")
     scores(project, "validation", 12, 0)
     run(project, runner, "play", "--episodes", "1")
+    practice(project, train)
 
     data = project / "data"
     data.symlink_to(project / "missing", target_is_directory=True)
@@ -71,6 +135,8 @@ def exercise(project, runner):
     (data / "validation.bin").unlink()
     bank(data / "train.bin", [[0] * 7] * 74)
     bank(data / "validation.bin", [[0] * 3 + [i % 10] * 4 for i in range(12)])
+    run(project, runner, "demonstrate", "--episodes", "1", "--seed", "110007", failure="generated plates")
+    check(not (project / "demonstrations/teacher.csv").exists(), "A photo escaped into demonstrations")
     # Training and validation must not need the confirmation file.
     run(project, runner, "train", "--updates", "1", "--fresh", "--threads", "1")
     run(project, runner, "eval", "--suite", "plates_validation")
@@ -104,10 +170,15 @@ def main():
                 build,
                 "-DCMAKE_BUILD_TYPE=" + config,
                 "-DCMAKE_PREFIX_PATH=" + prefix,
+                "-DPLATES_DEMOS=32",
+                "-DPLATES_IMITATION_UPDATES=1",
+                "-DPLATES_PPO_UPDATES=1",
             ],
             check=True,
         )
-        subprocess.run([cmake, "--build", build, "--config", config], check=True)
+        command = [cmake, "--build", build, "--config", config]
+        subprocess.run(command, check=True)
+        check(not (build / "learning").exists(), "The default build started training")
         subprocess.run(
             [
                 watch,
@@ -117,7 +188,7 @@ def main():
             ],
             check=True,
         )
-        exercise(project, Path(prefix) / "bin/ppokit-run")
+        exercise(project, Path(prefix) / "bin/ppokit-run", [*command, "--target", "plates_train"])
 
 
 if __name__ == "__main__":

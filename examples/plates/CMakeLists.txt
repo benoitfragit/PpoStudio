@@ -21,3 +21,17 @@ add_custom_target(plates_libraries ALL
         "$<TARGET_FILE:ppokit_graph_network>" "${CMAKE_CURRENT_SOURCE_DIR}"
     DEPENDS plates_environment plates_visualiser
     VERBATIM)
+
+# Explicit only. A regular build and the project's Train command keep their existing behaviour.
+set(PLATES_DEMOS 8192 CACHE STRING "Generated plates to record for imitation")
+set(PLATES_IMITATION_UPDATES 44 CACHE STRING "Imitation updates before switching to PPO")
+set(PLATES_PPO_UPDATES 20 CACHE STRING "PPO updates starting from the imitation policy")
+add_custom_target(plates_train
+    COMMAND "${CMAKE_COMMAND}"
+        "-DRUNNER=$<TARGET_FILE:ppokit-run>" "-DNETWORK=$<TARGET_FILE:ppokit_graph_network>"
+        "-DENVIRONMENT=$<TARGET_FILE:plates_environment>" "-DVIEW=$<TARGET_FILE:plates_visualiser>"
+        "-DDEMOS=${PLATES_DEMOS}" "-DIMITATION_UPDATES=${PLATES_IMITATION_UPDATES}"
+        "-DPPO_UPDATES=${PLATES_PPO_UPDATES}" -P "${CMAKE_CURRENT_SOURCE_DIR}/train.cmake"
+    DEPENDS ppokit-run ppokit_graph_network plates_environment plates_visualiser
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    USES_TERMINAL VERBATIM)

@@ -1,0 +1,11 @@
+{
+  "schema": "ppokit.train/1",
+  "algorithm": "imitation",
+  "imitation": {
+    "seed": 7,
+    "minibatch": 64,
+    "gradient_steps": 16,
+    "learning_rate": 0.001,
+    "validation_every": 10
+  }
+}

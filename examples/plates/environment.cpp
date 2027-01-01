@@ -60,6 +60,13 @@ public:
 
     void SetLearning(bool learning) { learning_ = learning; }
 
+    // The teacher supplies the seven target actions. Only pixels go to the actor.
+    void Teacher(float* action) const
+    {
+        if (photos_) throw std::runtime_error("Record demonstrations only on generated plates, without data/.");
+        std::copy(current_.labels.begin(), current_.labels.end(), action);
+    }
+
     void Reset(float* observation, float* world)
     {
         if (!photos_) Generate(current_, random_);

@@ -25,7 +25,8 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
   image minibatches into smaller passes, keeping the optimizer step unchanged. A recurrent pass
   still holds at least one sequence. Rollouts and replay buffers store the observations separately.
   `examples/conveyor` sorts parts from a video. [Plates](../examples/plates/README.md) reads seven characters
-  from a 320 × 104 image with PPO. It can generate practice plates offline or use a local OpenALPR BR import.
+  from a 320 × 104 image with PPO. The optional `plates_train` target compares imitation and the same
+  actor after PPO on 4,096 generated plates. Ordinary PPO also supports a local OpenALPR BR import.
 - **Process control.** `examples/tanks` holds the levels of four tanks with two pumps, beside a tuned PID controller.
 - **Networks as graphs.** Dense, entity encoder, masked attention, set attention, pooling,
   conv1d, conv2d, pool2d, embedding, [dynamic range](reference/dynamic-range.md), GRU, LSTM and native components, described in
