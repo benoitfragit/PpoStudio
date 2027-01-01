@@ -17,3 +17,10 @@ install(DIRECTORY lander cart catch walker starbot starteam storm conveyor flapp
     REGEX "/(catch/catch|walker/walker)(\\.exe)?$" EXCLUDE
     PATTERN ".venv" EXCLUDE PATTERN "__pycache__" EXCLUDE PATTERN "agent*" EXCLUDE
     PATTERN "*.so" EXCLUDE PATTERN "*.dll" EXCLUDE)
+
+# Plates has an optional local dataset. Ship only the files for the offline example and its importer.
+install(DIRECTORY plates DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/PPOStudio/examples" COMPONENT examples
+    FILES_MATCHING PATTERN "CMakeLists.txt" PATTERN "README.md" PATTERN "*.cpp" PATTERN "*.hpp"
+    PATTERN "prepare.py" PATTERN "*.json"
+    PATTERN "models.json" EXCLUDE PATTERN "data" EXCLUDE PATTERN "checkpoints" EXCLUDE PATTERN "build*" EXCLUDE
+    PATTERN ".venv" EXCLUDE PATTERN "__pycache__" EXCLUDE)

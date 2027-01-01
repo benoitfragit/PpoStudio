@@ -90,3 +90,13 @@ foreach (_name pong_template team memory)
     ppokit_add_watchable_test(scaffold_${_name} "${PPOKIT_TEST_SCAFFOLD_DIR}/${_name}"
         ${_name}_environment ${_name}_visualiser)
 endforeach()
+
+# Build the installed example as a user would. No network, external images or Python modules.
+if (PPOKIT_TEST_INSTALLATION AND PPOSTUDIO_BUILD_GAMES AND Python3_FOUND)
+    ppokit_add_command_test(PPOKitPlates
+        COMMAND "${CMAKE_COMMAND}" -E env "CXX=${CMAKE_CXX_COMPILER}" "CXXFLAGS=${CMAKE_CXX_FLAGS}"
+            "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/plates.py"
+            "${PPOKIT_TEST_INSTALLED_DIR}" "${CMAKE_INSTALL_DATAROOTDIR}" "$<TARGET_FILE:PPOKitWatchableTests>"
+            "${CMAKE_COMMAND}" "$<CONFIG>" "${CMAKE_SHARED_LIBRARY_SUFFIX}" "${CMAKE_SHARED_MODULE_SUFFIX}")
+    set_tests_properties(PPOKitPlates PROPERTIES FIXTURES_REQUIRED ppokit_installed)
+endif()

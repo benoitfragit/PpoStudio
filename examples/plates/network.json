@@ -1,0 +1,39 @@
+{
+  "schema": "ppokit.graph/2",
+  "components": ["plates_visualiser"],
+  "actor": {
+    "nodes": {
+      "pixels": { "type": "input", "from": "observation.plate" },
+      "conv1": { "type": "conv2d", "channels": 1, "height": 104, "width": 320, "kernel": 5, "stride": 2, "filters": 8, "activation": "relu" },
+      "conv2": { "type": "conv2d", "channels": 8, "height": 50, "width": 158, "kernel": 3, "stride": 2, "filters": 16, "activation": "relu" },
+      "conv3": { "type": "conv2d", "channels": 16, "height": 24, "width": 78, "kernel": 3, "stride": 2, "filters": 16, "activation": "relu" },
+      "read": { "type": "categorical_head" }
+    },
+    "edges": [
+      ["pixels", "conv1"],
+      ["conv1", "conv2"],
+      ["conv2", "conv3"],
+      ["conv3", "read"]
+    ]
+  },
+  "critic": {
+    "nodes": {
+      "pixels": { "type": "input", "from": "observation.plate" },
+      "value": { "type": "value" }
+    },
+    "edges": [["pixels", "value"]]
+  },
+  "observers": {
+    "nodes": {
+      "image": { "type": "input", "from": "world.image" },
+      "reading": { "type": "input", "from": "world.reading" },
+      "reference": { "type": "input", "from": "world.reference" },
+      "watch": { "type": "component:plates_watch@1", "config": { "port": 47000, "rate": 12 } }
+    },
+    "edges": [
+      ["image", "watch.image"],
+      ["reading", "watch.reading"],
+      ["reference", "watch.reference"]
+    ]
+  }
+}

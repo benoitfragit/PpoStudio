@@ -1,0 +1,13 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "plates_validation",
+  "seeds": { "first": 2001, "count": 1 },
+  "episodes": 12,
+  "policy": "deterministic",
+  "during_training": { "every_updates": 10 },
+  "gates": { "characters.mean": ">= 0.95" },
+  "best": [
+    { "metric": "characters.mean", "prefer": "higher" },
+    { "metric": "exact.rate", "prefer": "higher" }
+  ]
+}
