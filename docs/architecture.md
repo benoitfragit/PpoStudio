@@ -180,6 +180,11 @@ models for the X-ray, `export` and `ppokit-artifact`. After a change of the engi
 Outside libraries: nlohmann_json everywhere; Dear ImGui, ImPlot, imnodes, raylib and rlImGui in the desktop programs only.
 All are pinned in [Dependencies.cmake](../cmake/Dependencies.cmake).
 
+**The build follows the folders.** Each folder of sources has its `CMakeLists.txt`, which builds its library and its program, and the
+folder above only adds it. A few libraries cover several folders, because these include each other: `PPOKit::Engine`, `Schema`, `Network`,
+`ppokit_graph_network`, `PPOKit::Editor` and the views of Studio. Each folder adds its own files to them. The rules are in [AGENTS.md](../AGENTS.md), and the test
+`PPOKitCMakeRules` checks them.
+
 ## From the Train button to the model
 
 ```mermaid
@@ -436,7 +441,7 @@ A block for everyone touches these places, in this order:
 1. its arithmetic, in [blocks_extra.hpp](../PPOKit/engine/ppokit/graph/blocks_extra.hpp), and its node, in [nodes_extra.hpp](../PPOKit/engine/ppokit/graph/nodes_extra.hpp);
 2. its name, its settings and its creation, in [block_graph_schema.cpp](../PPOKit/src/schema/block_graph_schema.cpp);
 3. the editor, in [graph_document.cpp](../Studio/editor/documents/graph_document.cpp), and its settings in Studio, in [block_settings.cpp](../Studio/views/block_settings.cpp);
-4. the C export, in [policy_export.cpp](../Tools/run/policy_export.cpp);
+4. the C export, in [policy_export.cpp](../Tools/export/policy_export.cpp);
 5. its tests, in [PPOKit/tests/graph](../PPOKit/tests/graph) and [Tools/tests/export](../Tools/tests/export).
 
 ## A page of Studio

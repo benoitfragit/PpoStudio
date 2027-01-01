@@ -5,7 +5,7 @@
 # JSON files and images cannot hold them: LICENSE covers them.
 cmake_minimum_required(VERSION 3.21)
 set(files "${SOURCE_DIR}/CMakeLists.txt")
-foreach(folder PPOKit Studio Viewer Tools cmake examples tests)
+foreach(folder PPOKit Studio Viewer Tools Distributed cmake docs examples tests)
     foreach(pattern *.cpp *.hpp *.h *.c *.py *.cmake *.in CMakeLists.txt)
         file(GLOB_RECURSE found "${SOURCE_DIR}/${folder}/${pattern}")
         list(APPEND files ${found})

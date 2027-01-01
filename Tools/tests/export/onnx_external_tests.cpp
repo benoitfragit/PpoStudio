@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 /** @brief External, metadata-free dense models. The fixture is independent of the Studio ONNX writer. */
-#include "../../run/onnx_codec.hpp"
-#include "../../run/onnx_exchange.hpp"
+#include "onnx_codec.hpp"
+#include "onnx_exchange.hpp"
 
 #include "ppokit/graph/graph_learner.hpp"
 
