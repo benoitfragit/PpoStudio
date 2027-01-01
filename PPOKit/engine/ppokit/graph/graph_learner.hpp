@@ -403,7 +403,7 @@ public:
     /** @brief True when critic blocks share actor parameters: one loss and one optimizer. */
     bool Joint() const noexcept { return !ties_.empty(); }
 
-    /** @brief Rows of a batch after construction: enough to share the per-pass work, small enough for the cache. */
+    /** @brief Default pass size, reduced for large convolutions and raised to fit a recurrent sequence. */
     static constexpr std::size_t DefaultBatchRows = 64;
 
     /**

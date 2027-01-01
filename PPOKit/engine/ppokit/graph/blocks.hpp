@@ -1546,6 +1546,14 @@ public:
     std::size_t Inputs() const noexcept { return inputs_; }
     std::size_t Outputs() const noexcept { return outputs_; }
 
+    /** @brief Floats per row in the pass buffers, excluding the row-independent weights and indices. */
+    std::uint64_t PassSize() const noexcept
+    {
+        return (std::uint64_t{padded_.size()} + preActivation_.size() + output_.size() + inputGradient_.size()
+                   + delta_.size() + packedDelta_.size() + paddedGradient_.size())
+            / reservedRows_;
+    }
+
     /** @brief Storage for passes of up to `rows` rows; forgets the last pass. */
     void Reserve(std::size_t rows)
     {
@@ -1877,6 +1885,7 @@ public:
     std::size_t Inputs() const noexcept { return convolution_.Inputs(); }
     /** @brief Values of one output row: filters x output length. */
     std::size_t Outputs() const noexcept { return convolution_.Outputs(); }
+    std::uint64_t PassSize() const noexcept { return convolution_.PassSize(); }
 
     /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
     void Reserve(std::size_t rows) { convolution_.Reserve(rows); }
@@ -1951,6 +1960,7 @@ public:
     std::size_t Inputs() const noexcept { return convolution_.Inputs(); }
     /** @brief Values of one output row: filters x output height x output width. */
     std::size_t Outputs() const noexcept { return convolution_.Outputs(); }
+    std::uint64_t PassSize() const noexcept { return convolution_.PassSize(); }
 
     /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
     void Reserve(std::size_t rows) { convolution_.Reserve(rows); }

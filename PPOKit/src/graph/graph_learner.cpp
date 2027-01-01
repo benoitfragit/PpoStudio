@@ -44,7 +44,7 @@ GraphLearnerCore::GraphLearnerCore(Graph actor, Graph critic, PolicyLayout layou
     }
     Initialize();
     randomAtLastUpdate_ = rng_;
-    ReserveBatch(DefaultBatchRows);
+    ReserveBatch(std::min(actor_.ConvolutionPassRows(DefaultBatchRows), critic_.ConvolutionPassRows(DefaultBatchRows)));
     if (Joint())
     {
         jointOptimizer_ =

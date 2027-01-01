@@ -143,6 +143,23 @@ std::size_t Graph::RowSize() const noexcept
     return size;
 }
 
+std::size_t Graph::ConvolutionPassRows(std::size_t requested) const noexcept
+{
+    // Target 64 MiB per graph for convolution buffers and node gradients. Other allocations
+    // (e.g. the rollout) are independent. Chunk passes, never the optimizer's minibatch.
+    constexpr std::size_t Budget = 64 * 1024 * 1024 / sizeof(float);
+    std::size_t remaining = Budget;
+    bool convolution = false;
+    for (Entry const& entry : nodes_)
+    {
+        std::uint64_t const buffers = entry.node->ConvolutionSize();
+        convolution = convolution || buffers != 0;
+        remaining -= std::min(remaining, entry.outputSize);
+        remaining -= static_cast<std::size_t>(std::min<std::uint64_t>(remaining, buffers));
+    }
+    return convolution ? std::min(requested, Budget / (Budget - remaining)) : requested;
+}
+
 NodeId Graph::Find(std::string const& name) const
 {
     for (NodeId node = 0; node < nodes_.size(); ++node)

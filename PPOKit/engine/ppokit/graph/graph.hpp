@@ -103,6 +103,8 @@ public:
     virtual void Reserve(std::size_t rows) = 0;
     /** @brief Values kept for each row of a pass that nothing else tells: those that a library of the user asks for. */
     virtual std::size_t CacheSize() const noexcept { return 0; }
+    /** @brief Floats per row in convolution buffers, zero for all other blocks. */
+    virtual std::uint64_t ConvolutionSize() const noexcept { return 0; }
     /** @brief Output of `rows` rows of every input. */
     virtual Signal Forward(Signal const* inputs, std::size_t rows) = 0;
     /** @brief Backward of the last Forward, which ran the same `rows`. */
@@ -426,6 +428,7 @@ public:
     Shape OutputShape() const override { return Shape::Vector(conv_.Outputs()); }
 
     void Reserve(std::size_t rows) override { conv_.Reserve(rows); }
+    std::uint64_t ConvolutionSize() const noexcept override { return conv_.PassSize(); }
     Signal Forward(Signal const* inputs, std::size_t rows) override;
     void Backward(float const* outputGradient, float* const* inputGradients, std::size_t rows) override;
     void SkipInputGradient(std::size_t /*port*/) noexcept override { conv_.SkipInputGradient(); }
@@ -469,6 +472,7 @@ public:
     Shape OutputShape() const override { return Shape::Vector(conv_.Outputs()); }
 
     void Reserve(std::size_t rows) override { conv_.Reserve(rows); }
+    std::uint64_t ConvolutionSize() const noexcept override { return conv_.PassSize(); }
     Signal Forward(Signal const* inputs, std::size_t rows) override;
     void Backward(float const* outputGradient, float* const* inputGradients, std::size_t rows) override;
     void SkipInputGradient(std::size_t /*port*/) noexcept override { conv_.SkipInputGradient(); }
@@ -694,6 +698,8 @@ public:
 
     /** @brief Values of one row in the outputs and the caches of all the nodes: how the storage of a pass grows with its rows. */
     std::size_t RowSize() const noexcept;
+    /** @brief Limit automatic pass storage for convolutions. Always allow one row. */
+    std::size_t ConvolutionPassRows(std::size_t requested) const noexcept;
 
     std::size_t NodeCount() const noexcept { return nodes_.size(); }
     std::size_t InputCount() const noexcept { return inputs_.size(); }

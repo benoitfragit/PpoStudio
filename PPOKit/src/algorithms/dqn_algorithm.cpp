@@ -55,9 +55,9 @@ void DqnAlgorithm::Decide(float const* observation, float* action, double& logPr
 void DqnAlgorithm::DecideAll(float const* const* observations, float* const* actions, double* logProbabilities,
     double* values)
 {
-    for (std::size_t first = 0; first < Environments(); first += BatchRows)
+    for (std::size_t first = 0; first < Environments(); first += online_.ReservedRows())
     {
-        std::size_t const rows = std::min(BatchRows, Environments() - first);
+        std::size_t const rows = std::min(online_.ReservedRows(), Environments() - first);
         for (std::size_t row = 0; row < rows; ++row) collection_.Checked(observations[first + row]);
         DecideRows(observations + first, actions + first, logProbabilities + first, values + first, rows);
     }
@@ -187,14 +187,15 @@ DqnAlgorithm::DqnAlgorithm(AlgorithmSetup const& setup, graph::PolicyLayout layo
     CopyOnlineToTarget();
     randomAtLastUpdate_ = random_;
     online_.SkipInputGradients();
-    online_.Reserve(BatchRows);
-    target_.Reserve(BatchRows);
-    onlineInputs_.Reserve(BatchRows);
-    targetInputs_.Reserve(BatchRows);
-    normalized_.assign(normalizer_.Enabled() ? BatchRows * observationSize_ : 0, 0.F);
-    rows_.assign(BatchRows, nullptr);
+    std::size_t const passRows = online_.ConvolutionPassRows(BatchRows);
+    online_.Reserve(passRows);
+    target_.Reserve(passRows);
+    onlineInputs_.Reserve(passRows);
+    targetInputs_.Reserve(passRows);
+    normalized_.assign(normalizer_.Enabled() ? passRows * observationSize_ : 0, 0.F);
+    rows_.assign(passRows, nullptr);
     chosen_.assign(setup.task.actionSize, 0.F);
-    gradient_.assign(BatchRows * actions_, 0.F);
+    gradient_.assign(passRows * actions_, 0.F);
 }
 
 void DqnAlgorithm::RequireChoices() const
@@ -283,9 +284,9 @@ void DqnAlgorithm::Learn(core::UpdateStatistics& statistics)
             drawn = std::min(replay_.Size() - 1,
                 static_cast<std::size_t>(random.Uniform() * static_cast<double>(replay_.Size())));
         online_.ZeroGradients();
-        for (std::size_t first = 0; first < minibatch; first += BatchRows)
+        for (std::size_t first = 0; first < minibatch; first += online_.ReservedRows())
         {
-            std::size_t const rows = std::min(BatchRows, minibatch - first);
+            std::size_t const rows = std::min(online_.ReservedRows(), minibatch - first);
             ReadTargets(first, rows);
             AccumulateGradients(first, rows, step + 1 == steps, totals);
         }
