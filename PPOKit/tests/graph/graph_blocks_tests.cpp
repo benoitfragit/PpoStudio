@@ -33,6 +33,7 @@
 #include "support/test_threads.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -871,6 +872,96 @@ void Conv2dByHand()
         "conv2d: sizes that overflow are refused");
 }
 
+/** @brief In-place activation must preserve the slope at zero and the sign of the original sum. */
+void Conv2dActivationStorage()
+{
+    std::vector<float> const input{-3.F, -0.5F, 0.F, 0.5F, 3.F};
+    std::vector<float> const gradient{1.F, -2.F, 3.F, -4.F, 5.F};
+    for (Activation const activation : {Activation::Identity, Activation::Relu, Activation::Tanh,
+             Activation::LeakyRelu, Activation::Elu, Activation::Gelu, Activation::Sigmoid})
+    {
+        Conv2d layer(1, 1, input.size(), 1, 1, 1, GridPadding::None, activation);
+        layer.Weights().value[0] = 1.F;
+        auto const& output = layer.Forward(input.data());
+        auto const& dx = layer.Backward(gradient.data());
+        bool same = true;
+        for (std::size_t i = 0; i < input.size(); ++i)
+        {
+            float const expected = Activate(activation, input[i]);
+            same = same && output[i] == expected
+                && dx[i] == gradient[i] * ActivationSlope(activation, input[i], expected);
+        }
+        Check(same, "conv2d: outputs and input slopes for all activations, including zero");
+    }
+}
+
+/** @brief Exercise a range larger than half the address space without allocating its elements. */
+void LargePassRanges()
+{
+    ppokit::tests::TestThreads threads(2);
+    constexpr std::size_t Count = std::numeric_limits<std::size_t>::max() / 2 + 1;
+    std::atomic<bool> reachedEnd{false};
+    detail::Share(&threads, Count, [&](std::size_t, std::size_t last) noexcept {
+        if (last == Count) reachedEnd = true;
+    });
+    Check(reachedEnd, "a large pass reaches the last position without overflowing the worker bounds");
+}
+
+/** @brief Share one image across workers, including the tail of the last filter block. */
+void Conv2dSingleImage()
+{
+    bool tooManyReaders = false;
+    try
+    {
+        // More than 2^32 inverse references, rejected before reserving their backing array.
+        Conv2d large(1, 512, 512, 1, 129, 1, GridPadding::Zero, Activation::Identity);
+    }
+    catch (std::invalid_argument const&)
+    {
+        tooManyReaders = true;
+    }
+    Check(tooManyReaders, "conv2d: reject an inverse index that cannot be represented");
+    std::mt19937 rng(43);
+    for (GridPadding const padding : {GridPadding::None, GridPadding::Zero, GridPadding::CircularWidth})
+    {
+        Conv2d layer(3, 33, 37, 17, 3, 1, padding, Activation::Relu);
+        layer.Initialize(rng);
+        auto const input = RandomVector(layer.Inputs() * 2, rng);
+        auto const gradient = RandomVector(2 * layer.Outputs(), rng);
+        auto const output = layer.Forward(input.data());
+        auto const dx = layer.Backward(gradient.data());
+        auto const dw = layer.Weights().gradient;
+        auto const db = layer.Biases().gradient;
+        layer.Weights().ZeroGradient();
+        layer.Biases().ZeroGradient();
+        ppokit::tests::TestThreads threads(3);
+        {
+            ParallelScope const scope(&threads);
+            Check(SameBits(output, layer.Forward(input.data())) && SameBits(dx, layer.Backward(gradient.data()))
+                    && SameBits(dw, layer.Weights().gradient) && SameBits(db, layer.Biases().gradient)
+                    && threads.Runs() >= 2,
+                "conv2d: one image shared by three threads keeps each output and gradient bit for bit");
+        }
+        layer.Reserve(2);
+        auto const both = layer.Forward(input.data(), 2);
+        auto const storage = layer.PassSize();
+        layer.PrepareForInference();
+        layer.Reserve(2);
+        Check(layer.PassSize() < storage && SameBits(both, layer.Forward(input.data(), 2)),
+            "conv2d: inference drops training buffers and keeps the same outputs after Reserve");
+        bool refused = false;
+        try
+        {
+            layer.Backward(gradient.data());
+        }
+        catch (std::logic_error const&)
+        {
+            refused = true;
+        }
+        Check(refused, "conv2d: an inference-only layer refuses backward");
+    }
+}
+
 /** @brief Input, weight and bias gradients of a grid convolution against finite differences. */
 void Conv2dGradients()
 {
@@ -891,6 +982,7 @@ void Conv2dGradients()
              Variant{3, 1, GridPadding::CircularWidth, Activation::Tanh},
              Variant{2, 2, GridPadding::CircularWidth, Activation::Identity},
              Variant{3, 2, GridPadding::Zero, Activation::Relu},
+             Variant{2, 3, GridPadding::None, Activation::Gelu},
              Variant{4, 1, GridPadding::CircularWidth, Activation::Tanh}})
     {
         Conv2d conv(Channels, Height, Width, Filters, variant.kernel, variant.stride, variant.padding,
@@ -1616,6 +1708,9 @@ int main()
     Conv1dGradients();
     Conv1dBatches();
     Conv2dByHand();
+    Conv2dActivationStorage();
+    LargePassRanges();
+    Conv2dSingleImage();
     Conv2dGradients();
     Conv2dBatches();
     GruByHand();

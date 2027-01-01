@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="912" height="242" viewBox="0 0 912 242" role="img" aria-labelledby="title description">
+  <!-- SPDX-FileCopyrightText: 2026 benoitfragit
+       SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+  <title id="title">Reading a generated plate before and after PPO</title>
+  <desc id="description">Imitation reads QDH8298. PPO corrects the second letter to O and reads QOH8298, the reference.</desc>
+  <rect width="912" height="242" rx="14" fill="#101923"/>
+  <path d="M446 26v190" stroke="#334559"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#f3f6fa">
+    <g font-size="16" font-weight="bold" letter-spacing="1.5" fill="#b9c9dc">
+      <text x="30" y="39">GENERATED INPUT</text>
+      <text x="476" y="39">IMITATION</text>
+      <text x="476" y="143">AFTER PPO</text>
+    </g>
+    <text x="414" y="39" text-anchor="end" font-size="17" fill="#b9c9dc">320 × 104 px</text>
+    <g transform="translate(30 57) scale(1.2)">
+      <rect width="320" height="104" rx="4" fill="#f4f6f7"/>
+      <!-- Generated pixels, seed 96002, zero-based global episode 246. Dark ink as in the viewer. -->
+      <path fill="#131b24" shape-rendering="crispEdges" d="
+        M3 7h3v90h-3ZM3 5h314v2h-314ZM3 97h314v2h-314ZM4 4h312v1h-312ZM4 99h312v1h-312ZM14 47h9v28h-9Z
+        M14 46h10v1h-10ZM14 75h10v1h-10ZM14 76h11v1h-11ZM15 44h31v2h-31ZM15 77h32v1h-32ZM15 78h33v1h-33Z
+        M16 43h29v1h-29ZM16 79h33v1h-33ZM17 42h26v1h-26ZM18 41h24v1h-24ZM18 80h31v1h-31ZM19 40h22v1h-22Z
+        M19 81h31v1h-31ZM20 39h20v1h-20ZM20 82h29v1h-29ZM21 38h18v1h-18ZM21 83h20v1h-20ZM22 84h18v1h-18Z
+        M23 37h14v1h-14ZM24 85h14v1h-14ZM26 71h21v1h-21ZM27 69h8v1h-8ZM27 70h10v1h-10ZM27 72h20v2h-20Z
+        M28 68h6v1h-6ZM28 19h9v1h-9ZM28 74h19v1h-19ZM29 17h7v2h-7ZM29 20h7v2h-7ZM30 67h2v1h-2Z
+        M30 16h5v1h-5ZM30 22h5v1h-5ZM30 75h17v1h-17ZM31 76h16v1h-16ZM32 15h1v1h-1ZM32 23h1v1h-1Z
+        M36 46h11v1h-11ZM37 47h10v1h-10ZM38 48h9v23h-9ZM42 83h7v1h-7ZM43 84h5v1h-5ZM45 85h1v1h-1Z
+        M53 47h9v28h-9ZM53 46h10v1h-10ZM53 75h10v1h-10ZM53 76h11v1h-11ZM54 44h31v2h-31ZM54 77h31v2h-31Z
+        M55 43h29v1h-29ZM55 79h29v1h-29ZM56 42h26v1h-26ZM57 41h24v1h-24ZM57 80h26v1h-26ZM58 40h22v1h-22Z
+        M58 81h24v1h-24ZM59 39h20v1h-20ZM59 82h22v1h-22ZM60 38h18v1h-18ZM60 83h20v1h-20ZM61 84h18v1h-18Z
+        M62 37h14v1h-14ZM63 85h14v1h-14ZM75 46h11v1h-11ZM76 47h10v1h-10ZM76 76h10v1h-10ZM77 48h9v28h-9Z
+        M95 41h9v16h-9ZM95 66h9v16h-9ZM95 57h33v9h-33ZM96 39h7v2h-7ZM96 82h7v2h-7ZM97 38h5v1h-5Z
+        M97 84h5v1h-5ZM99 37h1v1h-1ZM99 85h1v1h-1ZM119 41h9v16h-9ZM119 66h9v16h-9ZM120 39h7v2h-7Z
+        M120 82h7v2h-7ZM121 38h5v1h-5ZM121 84h5v1h-5ZM123 37h1v1h-1ZM123 85h1v1h-1ZM125 14h3v4h-3Z
+        M125 21h3v4h-3ZM125 12h9v1h-9ZM125 26h9v1h-9ZM125 13h10v1h-10ZM125 19h10v1h-10ZM125 25h10v1h-10Z
+        M125 18h11v1h-11ZM125 20h11v1h-11ZM126 11h7v1h-7ZM126 27h7v1h-7ZM131 61h15v1h-15ZM132 59h13v2h-13Z
+        M132 62h13v2h-13ZM133 14h3v4h-3ZM133 21h3v4h-3ZM134 58h9v1h-9ZM134 64h9v1h-9ZM137 14h3v4h-3Z
+        M137 21h3v6h-3ZM137 20h8v1h-8ZM137 12h9v1h-9ZM137 13h10v1h-10ZM137 19h10v1h-10ZM137 18h11v1h-11Z
+        M138 27h1v1h-1ZM138 11h7v1h-7ZM142 21h3v2h-3ZM143 23h3v2h-3ZM144 25h3v1h-3ZM145 14h3v4h-3Z
+        M145 26h3v1h-3ZM146 27h1v1h-1ZM149 24h3v3h-3ZM149 48h9v8h-9ZM149 67h9v8h-9ZM149 23h10v1h-10Z
+        M149 47h10v1h-10ZM149 56h10v1h-10ZM149 66h10v1h-10ZM149 75h10v1h-10ZM149 46h11v1h-11ZM149 76h11v1h-11Z
+        M150 27h1v1h-1ZM150 20h3v1h-3ZM150 21h8v1h-8ZM150 22h9v1h-9ZM150 44h31v2h-31ZM150 57h31v2h-31Z
+        M150 64h31v2h-31ZM150 77h31v2h-31ZM151 19h3v1h-3ZM151 16h6v3h-6ZM151 43h29v1h-29ZM151 59h29v1h-29Z
+        M151 63h29v1h-29ZM151 79h29v1h-29ZM152 13h4v3h-4ZM152 60h26v1h-26ZM152 62h26v1h-26ZM153 12h3v1h-3Z
+        M153 61h24v1h-24ZM153 42h26v1h-26ZM153 80h26v1h-26ZM154 11h1v1h-1ZM154 41h24v1h-24ZM154 81h24v1h-24Z
+        M155 19h3v2h-3ZM155 40h22v1h-22ZM155 82h22v1h-22ZM156 24h3v2h-3ZM156 39h20v1h-20ZM156 83h20v1h-20Z
+        M157 26h3v1h-3ZM157 38h18v1h-18ZM157 84h18v1h-18ZM158 27h1v1h-1ZM159 37h14v1h-14ZM159 85h14v1h-14Z
+        M161 14h3v4h-3ZM161 24h3v1h-3ZM161 18h9v1h-9ZM162 23h1v1h-1ZM162 13h9v1h-9ZM162 19h9v1h-9Z
+        M162 25h9v1h-9ZM163 12h7v1h-7ZM163 26h7v1h-7ZM164 11h5v1h-5ZM164 27h5v1h-5ZM164 20h8v1h-8Z
+        M169 14h3v1h-3ZM169 21h3v4h-3ZM170 15h1v1h-1ZM171 56h11v1h-11ZM171 66h11v1h-11ZM172 46h10v1h-10Z
+        M172 55h10v1h-10ZM172 67h10v1h-10ZM172 76h10v1h-10ZM173 47h9v8h-9ZM173 68h9v8h-9ZM175 12h7v1h-7Z
+        M175 26h7v1h-7ZM176 11h5v1h-5ZM176 13h5v1h-5ZM176 25h5v1h-5ZM176 27h5v1h-5ZM177 14h3v11h-3Z
+        M185 12h3v13h-3ZM185 25h10v1h-10ZM185 26h11v1h-11ZM186 11h1v1h-1ZM186 27h9v1h-9ZM190 76h10v1h-10Z
+        M190 46h11v1h-11ZM190 77h29v1h-29ZM190 78h31v1h-31ZM190 79h32v2h-32ZM190 81h33v1h-33ZM191 48h8v1h-8Z
+        M191 47h9v1h-9ZM191 75h10v1h-10ZM191 74h12v1h-12ZM191 44h31v2h-31ZM191 82h31v2h-31ZM192 49h6v1h-6Z
+        M192 73h12v1h-12ZM192 43h29v1h-29ZM192 84h29v1h-29ZM193 72h12v1h-12ZM194 50h2v1h-2ZM194 71h12v1h-12Z
+        M194 85h25v1h-25ZM194 42h26v1h-26ZM195 70h12v1h-12ZM195 41h24v1h-24ZM196 69h13v1h-13ZM196 40h22v1h-22Z
+        M197 68h13v1h-13ZM197 39h20v1h-20ZM198 38h18v1h-18ZM199 67h12v1h-12ZM200 66h12v1h-12ZM200 37h14v1h-14Z
+        M201 65h12v1h-12ZM202 64h13v1h-13ZM203 63h13v1h-13ZM205 62h12v1h-12ZM206 61h12v1h-12ZM207 60h12v1h-12Z
+        M208 59h13v1h-13ZM209 58h13v1h-13ZM211 57h11v1h-11ZM212 56h11v1h-11ZM213 46h10v1h-10ZM213 55h10v1h-10Z
+        M214 47h9v8h-9ZM229 47h9v8h-9ZM229 46h10v1h-10ZM229 55h10v1h-10ZM229 56h11v1h-11ZM229 76h11v1h-11Z
+        M230 74h8v1h-8ZM230 75h9v1h-9ZM230 44h31v2h-31ZM230 77h31v2h-31ZM230 57h32v2h-32ZM231 73h6v1h-6Z
+        M231 43h29v1h-29ZM231 79h29v1h-29ZM231 59h31v1h-31ZM232 42h26v1h-26ZM233 72h2v1h-2ZM233 41h24v1h-24Z
+        M233 80h26v1h-26ZM233 60h29v1h-29ZM234 40h22v1h-22ZM234 81h24v1h-24ZM234 61h28v1h-28ZM235 39h20v1h-20Z
+        M235 82h22v1h-22ZM235 62h27v1h-27ZM236 38h18v1h-18ZM236 83h20v1h-20ZM236 63h26v1h-26ZM237 84h18v1h-18Z
+        M237 64h25v1h-25ZM238 37h14v1h-14ZM239 85h14v1h-14ZM239 65h23v1h-23ZM251 46h11v1h-11ZM252 47h10v1h-10Z
+        M252 76h10v1h-10ZM253 48h9v9h-9ZM253 66h9v10h-9ZM271 48h9v8h-9ZM271 67h9v8h-9ZM271 47h10v1h-10Z
+        M271 56h10v1h-10ZM271 66h10v1h-10ZM271 75h10v1h-10ZM271 46h11v1h-11ZM271 76h11v1h-11ZM272 44h31v2h-31Z
+        M272 57h31v2h-31ZM272 64h31v2h-31ZM272 77h31v2h-31ZM273 43h29v1h-29ZM273 59h29v1h-29ZM273 63h29v1h-29Z
+        M273 79h29v1h-29ZM274 60h26v1h-26ZM274 62h26v1h-26ZM275 61h24v1h-24ZM275 42h26v1h-26ZM275 80h26v1h-26Z
+        M276 41h24v1h-24ZM276 81h24v1h-24ZM277 40h22v1h-22ZM277 82h22v1h-22ZM278 39h20v1h-20ZM278 83h20v1h-20Z
+        M279 38h18v1h-18ZM279 84h18v1h-18ZM281 37h14v1h-14ZM281 85h14v1h-14ZM283 19h9v1h-9ZM284 17h7v2h-7Z
+        M284 20h7v2h-7ZM285 16h5v1h-5ZM285 22h5v1h-5ZM287 15h1v1h-1ZM287 23h1v1h-1ZM293 56h11v1h-11Z
+        M293 66h11v1h-11ZM294 46h10v1h-10ZM294 55h10v1h-10ZM294 67h10v1h-10ZM294 76h10v1h-10ZM295 47h9v8h-9Z
+        M295 68h9v8h-9ZM314 7h3v90h-3Z
+      "/>
+    </g>
+    <text x="30" y="214" font-size="18" fill="#b9c9dc">Reference</text>
+    <text x="414" y="215" text-anchor="end" font-family="monospace" font-size="23" letter-spacing="3">QOH8298</text>
+    <text x="880" y="39" text-anchor="end" font-size="20" font-weight="bold" fill="#ff9886">6 / 7</text>
+    <g transform="translate(476 55)" text-anchor="middle" font-family="monospace" font-size="36" font-weight="bold">
+      <rect x="0" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="25" y="41" fill="#f3f6fa">Q</text>
+      <rect x="57" width="50" height="56" rx="5" fill="#512e32"/>
+      <text x="82" y="41" fill="#ff9886">D</text>
+      <rect x="114" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="139" y="41" fill="#f3f6fa">H</text>
+      <rect x="183" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="208" y="41" fill="#f3f6fa">8</text>
+      <rect x="240" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="265" y="41" fill="#f3f6fa">2</text>
+      <rect x="297" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="322" y="41" fill="#f3f6fa">9</text>
+      <rect x="354" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="379" y="41" fill="#f3f6fa">8</text>
+    </g>
+    <text x="880" y="143" text-anchor="end" font-size="20" font-weight="bold" fill="#68e2b2">7 / 7</text>
+    <g transform="translate(476 159)" text-anchor="middle" font-family="monospace" font-size="36" font-weight="bold">
+      <rect x="0" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="25" y="41" fill="#f3f6fa">Q</text>
+      <rect x="57" width="50" height="56" rx="5" fill="#163d38"/>
+      <text x="82" y="41" fill="#68e2b2">O</text>
+      <rect x="114" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="139" y="41" fill="#f3f6fa">H</text>
+      <rect x="183" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="208" y="41" fill="#f3f6fa">8</text>
+      <rect x="240" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="265" y="41" fill="#f3f6fa">2</text>
+      <rect x="297" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="322" y="41" fill="#f3f6fa">9</text>
+      <rect x="354" width="50" height="56" rx="5" fill="#233448"/>
+      <text x="379" y="41" fill="#f3f6fa">8</text>
+    </g>
+  </g>
+</svg>

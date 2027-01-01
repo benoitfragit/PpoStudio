@@ -83,3 +83,13 @@ __pycache__/
 
 # The presets of one person
 CMakeUserPresets.json
+
+# Local photographs, policies and training outputs for the plate reader
+/examples/plates/data
+/examples/plates/demonstrations/
+/examples/plates/**/learning-photos/
+/examples/plates/models.json
+/examples/plates/**/*.csv
+/examples/plates/**/*.ppokit
+/examples/plates/**/*.ppkr
+/examples/plates/checkpoints/

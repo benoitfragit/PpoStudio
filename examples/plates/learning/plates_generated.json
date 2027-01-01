@@ -1,0 +1,14 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "plates_generated",
+  "seeds": {
+    "first": 96001,
+    "count": 32
+  },
+  "episodes": 128,
+  "policy": "deterministic",
+  "gates": {
+    "characters.mean": ">= 0.95",
+    "exact.rate": ">= 0.95"
+  }
+}

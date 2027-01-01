@@ -17,3 +17,5 @@ install(DIRECTORY lander cart catch walker starbot starteam storm conveyor flapp
     REGEX "/(catch/catch|walker/walker)(\\.exe)?$" EXCLUDE
     PATTERN ".venv" EXCLUDE PATTERN "__pycache__" EXCLUDE PATTERN "agent*" EXCLUDE
     PATTERN "*.so" EXCLUDE PATTERN "*.dll" EXCLUDE)
+
+include(plates/install.cmake)

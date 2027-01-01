@@ -161,15 +161,16 @@ ImitationAlgorithm::ImitationAlgorithm(AlgorithmSetup const& setup, demonstratio
     }
     randomAtLastUpdate_ = random_;
     actor_.SkipInputGradients();
-    actor_.Reserve(PassRows);
-    inputs_.Reserve(PassRows);
-    normalized_.assign(normalizer_.Enabled() ? PassRows * observationSize_ : 0, 0.F);
+    std::size_t const passRows = actor_.ConvolutionPassRows(PassRows);
+    actor_.Reserve(passRows);
+    inputs_.Reserve(passRows);
+    normalized_.assign(normalizer_.Enabled() ? passRows * observationSize_ : 0, 0.F);
     batch_.assign(settings_.Whole(core::ImitationParameter::Minibatch), 0);
     action_.assign(setup.task.actionSize, 0.F);
     played_.assign(setup.task.actionSize, 0.F);
-    gaussianGradient_.assign(PassRows * distribution_.GaussianSize(), 0.F);
-    bernoulliGradient_.assign(PassRows * distribution_.BernoulliSize(), 0.F);
-    categoricalGradient_.assign(PassRows * distribution_.CategoricalLogits(), 0.F);
+    gaussianGradient_.assign(passRows * distribution_.GaussianSize(), 0.F);
+    bernoulliGradient_.assign(passRows * distribution_.BernoulliSize(), 0.F);
+    categoricalGradient_.assign(passRows * distribution_.CategoricalLogits(), 0.F);
     for (std::vector<float>* const gradient : {&gaussianGradient_, &bernoulliGradient_, &categoricalGradient_})
         if (!gradient->empty()) outputGradients_.push_back(gradient->data());
     agreement_.resize(setup.task.actionSize);
@@ -339,9 +340,9 @@ void ImitationAlgorithm::Learn(core::UpdateStatistics& statistics)
                 static_cast<std::size_t>(random.Uniform() * static_cast<double>(learned_.size())))];
         }
         actor_.ZeroGradients();
-        for (std::size_t first = 0; first < batch_.size(); first += PassRows)
+        for (std::size_t first = 0; first < batch_.size(); first += actor_.ReservedRows())
         {
-            std::size_t const rows = std::min(PassRows, batch_.size() - first);
+            std::size_t const rows = std::min(actor_.ReservedRows(), batch_.size() - first);
             ForwardLines(batch_.data() + first, rows);
             if (step + 1 == steps && probes_ != nullptr) probes_->ObserveForward();
             for (std::size_t row = 0; row < rows; ++row)
@@ -392,9 +393,9 @@ void ImitationAlgorithm::Measure(core::UpdateStatistics& statistics)
     std::size_t const count = lines.size();
     std::fill(agreement_.begin(), agreement_.end(), Agreement{});
     double loss = 0.0;
-    for (std::size_t first = 0; first < count; first += PassRows)
+    for (std::size_t first = 0; first < count; first += actor_.ReservedRows())
     {
-        std::size_t const rows = std::min(PassRows, count - first);
+        std::size_t const rows = std::min(actor_.ReservedRows(), count - first);
         ForwardLines(lines.data() + first, rows);
         for (std::size_t row = 0; row < rows; ++row)
         {

@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "plates",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}", "--updates", "100", "--history-every", "20"],
+    "evaluate": ["eval", "--project", "{project}", "--suite", "plates_validation"],
+    "inference": ["play", "--project", "{project}", "--episodes", "12", "--realtime", "--step-seconds", "1.5"]
+  },
+  "libraries": { "environment": "plates_environment", "network": "ppokit_graph_network" }
+}
