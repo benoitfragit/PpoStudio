@@ -189,6 +189,7 @@ DqnAlgorithm::DqnAlgorithm(AlgorithmSetup const& setup, graph::PolicyLayout layo
     online_.SkipInputGradients();
     std::size_t const passRows = online_.ConvolutionPassRows(BatchRows);
     online_.Reserve(passRows);
+    target_.PrepareForInference();
     target_.Reserve(passRows);
     onlineInputs_.Reserve(passRows);
     targetInputs_.Reserve(passRows);

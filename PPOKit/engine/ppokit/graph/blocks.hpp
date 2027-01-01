@@ -1561,12 +1561,13 @@ public:
         reservedRows_ = RequireRows(rows);
         rows_ = 0;
         // The rows above and below the grids stay zero: only the grids are written afterwards.
-        padded_.assign(CheckedProduct(rows, paddedSize_), 0.F);
+        padded_.assign(inference_ && paddedSize_ == inputs_ ? 0 : CheckedProduct(rows, paddedSize_), 0.F);
         std::size_t const values = CheckedProduct(rows, outputs_);
         // Only GELU needs the original sum. For ReLU, leaky ReLU and ELU the output
         // is positive exactly when the sum was positive. The other slopes use the output.
-        preActivation_.assign(activation_ == Activation::Gelu ? values : 0, 0.F);
         output_.assign(values, 0.F);
+        if (inference_) return;
+        preActivation_.assign(activation_ == Activation::Gelu ? values : 0, 0.F);
         inputGradient_.assign(CheckedProduct(rows, inputs_), 0.F);
         delta_.assign(values, 0.F);
         packedDelta_.assign(CheckedProduct(rows, PackedOutputs()), 0.F);
@@ -1577,12 +1578,18 @@ public:
     {
         RequireReservedRows(rows, reservedRows_);
         rows_ = rows;
-        Parallel* const threads = rows > 1 ? ParallelFor(Work()) : nullptr;
+        Parallel* const threads = ParallelFor(Work());
         PackWeights();
+        // A single large image can fill the pass. Share its output positions instead of rows.
+        if (rows == 1)
+        {
+            ForwardRow(input, 0, threads);
+            return output_;
+        }
         Share(threads, rows, [this, input](std::size_t first, std::size_t last) noexcept {
             for (std::size_t row = first; row < last; ++row)
             {
-                ForwardRow(input + row * inputs_, row);
+                ForwardRow(input + row * inputs_, row, nullptr);
             }
         });
         return output_;
@@ -1590,12 +1597,13 @@ public:
 
     std::vector<float> const& Backward(float const* outputGradient)
     {
-        Parallel* const threads = rows_ > 1 ? ParallelFor(Work()) : nullptr;
+        if (inference_) throw std::logic_error("PPOKit graph: cannot train an inference-only convolution");
+        Parallel* const threads = ParallelFor(Work());
         if (!skipInputGradient_)
         {
             PackChannels();
         }
-        Share(threads, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
+        Share(rows_ > 1 ? threads : nullptr, rows_, [this, outputGradient](std::size_t first, std::size_t last) noexcept {
             for (std::size_t row = first; row < last; ++row)
             {
                 BackwardRow(outputGradient + row * outputs_, row);
@@ -1621,6 +1629,19 @@ public:
         std::vector<float>().swap(channelWeights_);
         std::vector<float>().swap(paddedGradient_);
         std::fill(inputGradient_.begin(), inputGradient_.end(), 0.F);
+    }
+
+    /** @brief Permanently release training storage for a policy or target that is only played. */
+    void PrepareForInference() noexcept
+    {
+        inference_ = true;
+        SkipInputGradient();
+        if (paddedSize_ == inputs_) std::vector<float>().swap(padded_);
+        std::vector<float>().swap(preActivation_);
+        std::vector<float>().swap(inputGradient_);
+        std::vector<float>().swap(delta_);
+        std::vector<float>().swap(packedDelta_);
+        std::vector<float>().swap(packedGradients_);
     }
 
     Parameter& Weights() noexcept { return weights_; }
@@ -1720,8 +1741,10 @@ private:
         }
     }
 
-    void ForwardRow(float const* input, std::size_t row) noexcept
+    float const* InputGrid(float const* input, std::size_t row) noexcept
     {
+        // With no borders to fill or backward pass to remember, read the source directly.
+        if (padded_.empty()) return input;
         float* const padded = &padded_[row * paddedSize_];
         if (paddedSize_ == inputs_)
         {
@@ -1738,15 +1761,26 @@ private:
                 }
             }
         }
+        return padded;
+    }
+
+    void ForwardRow(float const* input, std::size_t row, Parallel* threads) noexcept
+    {
+        float const* const padded = InputGrid(input, row);
         float* const output = &output_[row * outputs_];
         float* const sums = preActivation_.empty() ? output : &preActivation_[row * outputs_];
-        std::size_t const weights = shape_.channels * taps_;
-        for (std::size_t block = 0; block < blocks_; ++block)
-        {
-            kernels::Active().convolve(Plan(0, weights), padded,
-                &packedWeights_[block * weights * kernels::FilterBlock], &packedBiases_[block * kernels::FilterBlock],
-                FiltersOf(block), sums + block * kernels::FilterBlock * Area());
-        }
+        Share(threads, Area(), [this, padded, sums](std::size_t first, std::size_t last) noexcept {
+            std::size_t const weights = shape_.channels * taps_;
+            auto plan = Plan(0, weights);
+            plan.first = first;
+            plan.end = last;
+            for (std::size_t block = 0; block < blocks_; ++block)
+            {
+                kernels::Active().convolve(plan, padded, &packedWeights_[block * weights * kernels::FilterBlock],
+                    &packedBiases_[block * kernels::FilterBlock], FiltersOf(block),
+                    sums + block * kernels::FilterBlock * Area());
+            }
+        });
         if (activation_ == Activation::Identity) return;
         if (activation_ == Activation::Relu)
         {
@@ -1777,13 +1811,19 @@ private:
             }
         }
         float* const packed = &packedDelta_[row * PackedOutputs()];
-        for (std::size_t filter = 0; filter < shape_.filters; ++filter)
+        // Complete the cache lines of a tile before advancing to the next positions.
+        constexpr std::size_t Tile = 128;
+        for (std::size_t first = 0; first < Area(); first += Tile)
         {
-            std::size_t const lane = filter % kernels::FilterBlock;
-            for (std::size_t position = 0; position < Area(); ++position)
+            std::size_t const end = std::min(first + Tile, Area());
+            for (std::size_t filter = 0; filter < shape_.filters; ++filter)
             {
-                packed[(filter - lane) * Area() + position * kernels::FilterBlock + lane]
-                    = delta[filter * Area() + position];
+                std::size_t const lane = filter % kernels::FilterBlock;
+                for (std::size_t position = first; position < end; ++position)
+                {
+                    packed[(filter - lane) * Area() + position * kernels::FilterBlock + lane]
+                        = delta[filter * Area() + position];
+                }
             }
         }
         if (skipInputGradient_)
@@ -1879,6 +1919,7 @@ private:
     Parameter weights_;
     Parameter biases_;
     bool skipInputGradient_ = false;
+    bool inference_ = false;
     std::vector<std::uint32_t> tapOffsets_;
     std::vector<std::uint32_t> positions_;
     std::vector<std::uint32_t> firstReader_;
@@ -1952,6 +1993,7 @@ public:
      */
     std::vector<float> const& Backward(float const* outputGradient) { return convolution_.Backward(outputGradient); }
     void SkipInputGradient() noexcept { convolution_.SkipInputGradient(); }
+    void PrepareForInference() noexcept { convolution_.PrepareForInference(); }
 
     /** @brief [filters x channels x kernel] and [filters]. */
     Parameter& Weights() noexcept { return convolution_.Weights(); }
@@ -2027,6 +2069,7 @@ public:
      */
     std::vector<float> const& Backward(float const* outputGradient) { return convolution_.Backward(outputGradient); }
     void SkipInputGradient() noexcept { convolution_.SkipInputGradient(); }
+    void PrepareForInference() noexcept { convolution_.PrepareForInference(); }
 
     /** @brief [filters x channels x kernel x kernel] and [filters]. */
     Parameter& Weights() noexcept { return convolution_.Weights(); }

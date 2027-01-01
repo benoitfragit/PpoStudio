@@ -894,6 +894,50 @@ void Conv2dActivationStorage()
     }
 }
 
+/** @brief Share one image across workers, including the tail of the last filter block. */
+void Conv2dSingleImage()
+{
+    std::mt19937 rng(43);
+    for (GridPadding const padding : {GridPadding::None, GridPadding::Zero, GridPadding::CircularWidth})
+    {
+        Conv2d layer(3, 33, 37, 17, 3, 1, padding, Activation::Relu);
+        layer.Initialize(rng);
+        auto const input = RandomVector(layer.Inputs() * 2, rng);
+        auto const gradient = RandomVector(layer.Outputs(), rng);
+        auto const output = layer.Forward(input.data());
+        auto const dx = layer.Backward(gradient.data());
+        auto const dw = layer.Weights().gradient;
+        auto const db = layer.Biases().gradient;
+        layer.Weights().ZeroGradient();
+        layer.Biases().ZeroGradient();
+        ppokit::tests::TestThreads threads(3);
+        {
+            ParallelScope const scope(&threads);
+            Check(SameBits(output, layer.Forward(input.data())) && SameBits(dx, layer.Backward(gradient.data()))
+                    && SameBits(dw, layer.Weights().gradient) && SameBits(db, layer.Biases().gradient)
+                    && threads.Runs() >= 2,
+                "conv2d: one image shared by three threads keeps each output and gradient bit for bit");
+        }
+        layer.Reserve(2);
+        auto const both = layer.Forward(input.data(), 2);
+        auto const storage = layer.PassSize();
+        layer.PrepareForInference();
+        layer.Reserve(2);
+        Check(layer.PassSize() < storage && SameBits(both, layer.Forward(input.data(), 2)),
+            "conv2d: inference drops training buffers and keeps the same outputs after Reserve");
+        bool refused = false;
+        try
+        {
+            layer.Backward(gradient.data());
+        }
+        catch (std::logic_error const&)
+        {
+            refused = true;
+        }
+        Check(refused, "conv2d: an inference-only layer refuses backward");
+    }
+}
+
 /** @brief Input, weight and bias gradients of a grid convolution against finite differences. */
 void Conv2dGradients()
 {
@@ -1641,6 +1685,7 @@ int main()
     Conv1dBatches();
     Conv2dByHand();
     Conv2dActivationStorage();
+    Conv2dSingleImage();
     Conv2dGradients();
     Conv2dBatches();
     GruByHand();

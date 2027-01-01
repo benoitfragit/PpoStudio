@@ -250,8 +250,7 @@ KERNEL_INLINE void ConvolvePositions(ConvolutionPlan const& plan, float const* p
 void Convolve(ConvolutionPlan const& plan, float const* padded, float const* weights, float const* biases,
     std::size_t filters, float* sums) noexcept
 {
-    std::size_t const area = plan.lines * plan.columns;
-    std::size_t at = 0;
+    std::size_t at = plan.first;
     // On a half-full block, double the positions for the same number of accumulators.
     // The tap pitch stays FilterBlock. The ordinary tiles below handle any positions left.
     if constexpr (VectorsPerBlock >= 2)
@@ -259,18 +258,18 @@ void Convolve(ConvolutionPlan const& plan, float const* padded, float const* wei
         if (filters <= FilterBlock / 2)
         {
             constexpr std::size_t Positions = 2 * PositionsTogether;
-            for (; at + Positions <= area; at += Positions)
+            for (; at + Positions <= plan.end; at += Positions)
             {
                 ConvolvePositions<Positions, VectorsPerBlock / 2>(
                     plan, padded, weights, biases, filters, at, sums);
             }
         }
     }
-    for (; at + PositionsTogether <= area; at += PositionsTogether)
+    for (; at + PositionsTogether <= plan.end; at += PositionsTogether)
     {
         ConvolvePositions<PositionsTogether>(plan, padded, weights, biases, filters, at, sums);
     }
-    for (; at < area; ++at)
+    for (; at < plan.end; ++at)
     {
         ConvolvePositions<1>(plan, padded, weights, biases, filters, at, sums);
     }

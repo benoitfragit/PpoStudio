@@ -112,6 +112,7 @@ Learner MakePolicy(ProjectNetworks const& project)
         ppokit::core::InferenceSettings(project.plan.Settings()),
         project.task.observation.size, project.task.actionSize);
     learner.SetSequenceLength(project.plan.SequenceLength());
+    learner.Actor().PrepareForInference();
     return learner;
 }
 

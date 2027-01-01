@@ -160,6 +160,11 @@ std::size_t Graph::ConvolutionPassRows(std::size_t requested) const noexcept
     return convolution ? std::min(requested, Budget / (Budget - remaining)) : requested;
 }
 
+void Graph::PrepareForInference() noexcept
+{
+    for (Entry& entry : nodes_) entry.node->PrepareForInference();
+}
+
 NodeId Graph::Find(std::string const& name) const
 {
     for (NodeId node = 0; node < nodes_.size(); ++node)
