@@ -183,43 +183,68 @@ void WeightedSums(float const* weights, float const* biases, float const* input,
 // --- Convolutions ------------------------------------------------------------
 
 /** `Positions` output positions of a block of filters, from `at`. */
-template<std::size_t Positions>
+template<std::size_t Positions, std::size_t Vectors = VectorsPerBlock>
 KERNEL_INLINE void ConvolvePositions(ConvolutionPlan const& plan, float const* padded, float const* weights,
     float const* biases, std::size_t filters, std::size_t at, float* sums) noexcept
 {
     float const* sources[Positions];
-    Vector totals[Positions][VectorsPerBlock];
+    Vector totals[Positions][Vectors];
     ForEach<Positions>::Do([&](auto position) KERNEL_INLINE_LAMBDA {
         sources[position] = padded + plan.positions[at + position];
-        ForEach<VectorsPerBlock>::Do([&](auto vector) KERNEL_INLINE_LAMBDA {
+        ForEach<Vectors>::Do([&](auto vector) KERNEL_INLINE_LAMBDA {
             totals[position][vector] = Load(biases + vector * Lanes);
         });
     });
     for (std::size_t tap = 0; tap < plan.tapCount; ++tap)
     {
         std::uint32_t const offset = plan.taps[tap];
-        Vector values[VectorsPerBlock];
-        ForEach<VectorsPerBlock>::Do([&](auto vector) KERNEL_INLINE_LAMBDA {
+        Vector values[Vectors];
+        ForEach<Vectors>::Do([&](auto vector) KERNEL_INLINE_LAMBDA {
             values[vector] = Load(weights + tap * FilterBlock + vector * Lanes);
         });
         ForEach<Positions>::Do([&](auto position) KERNEL_INLINE_LAMBDA {
             Vector const source = Splat(sources[position][offset]);
-            ForEach<VectorsPerBlock>::Do([&](auto vector) KERNEL_INLINE_LAMBDA {
+            ForEach<Vectors>::Do([&](auto vector) KERNEL_INLINE_LAMBDA {
                 totals[position][vector] = Add(totals[position][vector], Multiply(values[vector], source));
             });
         });
     }
     std::size_t const area = plan.lines * plan.columns;
+    // The accumulators run across filters. Each output plane runs across positions instead.
+    float values[Positions][Vectors * Lanes];
     ForEach<Positions>::Do([&](auto position) KERNEL_INLINE_LAMBDA {
-        float values[FilterBlock];
-        ForEach<VectorsPerBlock>::Do([&](auto vector) KERNEL_INLINE_LAMBDA {
-            Store(values + vector * Lanes, totals[position][vector]);
+        ForEach<Vectors>::Do([&](auto vector) KERNEL_INLINE_LAMBDA {
+            Store(values[position] + vector * Lanes, totals[position][vector]);
         });
-        for (std::size_t filter = 0; filter < filters; ++filter)
-        {
-            sums[filter * area + at + position] = values[filter];
-        }
     });
+    std::size_t filter = 0;
+#if PPOKIT_KERNELS_X86
+    // Four consecutive positions per store. A tile may cross a line of the output grid.
+    if constexpr (Positions % 4 == 0)
+    {
+        for (; filter + 4 <= filters; filter += 4)
+        {
+            ForEach<Positions / 4>::Do([&](auto group) KERNEL_INLINE_LAMBDA {
+                __m128 a = _mm_loadu_ps(values[group * 4] + filter);
+                __m128 b = _mm_loadu_ps(values[group * 4 + 1] + filter);
+                __m128 c = _mm_loadu_ps(values[group * 4 + 2] + filter);
+                __m128 d = _mm_loadu_ps(values[group * 4 + 3] + filter);
+                _MM_TRANSPOSE4_PS(a, b, c, d);
+                float* const out = sums + filter * area + at + group * 4;
+                _mm_storeu_ps(out, a);
+                _mm_storeu_ps(out + area, b);
+                _mm_storeu_ps(out + 2 * area, c);
+                _mm_storeu_ps(out + 3 * area, d);
+            });
+        }
+    }
+#endif
+    for (; filter < filters; ++filter)
+    {
+        ForEach<Positions>::Do([&](auto position) KERNEL_INLINE_LAMBDA {
+            sums[filter * area + at + position] = values[position][filter];
+        });
+    }
 }
 
 void Convolve(ConvolutionPlan const& plan, float const* padded, float const* weights, float const* biases,
@@ -227,6 +252,20 @@ void Convolve(ConvolutionPlan const& plan, float const* padded, float const* wei
 {
     std::size_t const area = plan.lines * plan.columns;
     std::size_t at = 0;
+    // On a half-full block, double the positions for the same number of accumulators.
+    // The tap pitch stays FilterBlock. The ordinary tiles below handle any positions left.
+    if constexpr (VectorsPerBlock >= 2)
+    {
+        if (filters <= FilterBlock / 2)
+        {
+            constexpr std::size_t Positions = 2 * PositionsTogether;
+            for (; at + Positions <= area; at += Positions)
+            {
+                ConvolvePositions<Positions, VectorsPerBlock / 2>(
+                    plan, padded, weights, biases, filters, at, sums);
+            }
+        }
+    }
     for (; at + PositionsTogether <= area; at += PositionsTogether)
     {
         ConvolvePositions<PositionsTogether>(plan, padded, weights, biases, filters, at, sums);
