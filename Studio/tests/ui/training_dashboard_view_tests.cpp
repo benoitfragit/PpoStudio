@@ -470,6 +470,56 @@ void RefusedWeightsSayWhy()
     std::filesystem::remove(path);
 }
 
+/** @brief How far the widest cell of a table of the last frame goes past its column; 0 when every cell is whole. */
+float LargestCut(int columns)
+{
+    float cut = 0.F;
+    ImPool<ImGuiTable>& tables = ImGui::GetCurrentContext()->Tables;
+    for (int index = 0; index < tables.GetMapSize(); ++index)
+    {
+        ImGuiTable* const table = tables.TryGetMapData(index);
+        if (!table || table->ColumnsCount != columns || table->LastFrameActive != ImGui::GetFrameCount()) continue;
+        for (int column = 0; column < columns; ++column)
+            cut = std::max(cut, table->Columns[column].ContentMaxXUnfrozen - table->Columns[column].WorkMaxX);
+    }
+    return cut;
+}
+
+/** @brief Beside the viewer the page is narrow: the weights that can be changed still show whole, changed or not. */
+void WeightsFitANarrowPage()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_narrow_weights.jsonl";
+    WriteRun(path, true);
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        ImVec2 const usual = io.DisplaySize;
+        studio::TrainingDashboardView view(path);
+        ipc::Supervisor supervisor;
+        ipc::Worker worker(supervisor.Endpoint(), true);
+        view.SetSupervisor(&supervisor);
+        Check(Pump(supervisor, view, [&] { return supervisor.Connected(); }), "the run joins the window");
+        view.SelectTab(studio::TrainingDashboardView::Tab::Rewards);
+        for (float const width : {340.F, 420.F, 520.F, 900.F})
+        {
+            io.DisplaySize = ImVec2(width, usual.y);
+            view.Weights().Discard();
+            for (bool const edited : {false, true})
+            {
+                if (edited) view.Weights().SetDraft(0, 2.0);
+                Frame(view);
+                Frame(view);
+                Check(LargestCut(4) <= 1.F, "in a page of " + std::to_string(width) + " pixels a weight is cut by "
+                    + std::to_string(LargestCut(4)) + (edited ? ", once changed" : ""));
+            }
+        }
+        std::string const text = TabText(view, studio::TrainingDashboardView::Tab::Rewards);
+        Check(Has(text, "in force 1"), "with room, the weight in force is said beside its change: " + text);
+        io.DisplaySize = usual;
+        view.SetSupervisor(nullptr);
+    }
+    std::filesystem::remove(path);
+}
+
 /** @brief A copy of a teacher plays no episode: its figures are its agreement and its time, without a return nor steps. */
 void CopyShowsItsAgreement()
 {
@@ -533,6 +583,26 @@ void EmptyJournalIsATrainingThatStarts()
         { std::ofstream again(path, std::ios::binary); }
         read();
         Check(Has(text, "Return per episode") && !Has(text, "cannot be read"), "a training that starts again empties it: the page waits: " + text);
+    }
+    std::filesystem::remove(path);
+}
+
+/** @brief The first line can come between two looks at the journal: the page still waits, it says nothing of a journal that cannot be read. */
+void FirstLineBetweenTwoLooksIsNoError()
+{
+    std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_dashboard_first_line.jsonl";
+    std::filesystem::remove(path);
+    {
+        studio::TrainingDashboardView view(path);
+        WriteRun(path, true);
+        std::string text;
+        Frame(view, nullptr);
+        Frame(view, &text);
+        Check(Has(text, "No curves yet") && !Has(text, "cannot be read"), "the page waits for its next look: " + text);
+        view.Refresh();
+        Frame(view, nullptr);
+        Frame(view, &text);
+        Check(Has(text, "Return per episode"), "then the run is there: " + text);
     }
     std::filesystem::remove(path);
 }
@@ -1189,8 +1259,10 @@ int Run()
         "a malformed journal keeps the last good one, got: " + view.Error());
 
     RefusedWeightsSayWhy();
+    WeightsFitANarrowPage();
     CopyShowsItsAgreement();
     EmptyJournalIsATrainingThatStarts();
+    FirstLineBetweenTwoLooksIsNoError();
     VerdictsFirst();
     ThinnedCurve();
     LongRunIsDrawnWhole();

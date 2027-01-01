@@ -289,6 +289,8 @@ private:
     editor::RunLogFollower follower_{path_};
     std::optional<runtime::RunLog> log_;
     std::string error_;
+    /** @brief The last look found nothing to read yet: `error_` then says what is awaited, not what is wrong. */
+    bool waiting_ = false;
     std::filesystem::file_time_type fileTime_{};
     /** @brief While a training of the studio runs: when the journal was last written before it started. */
     std::optional<std::filesystem::file_time_type> writtenBefore_;

@@ -172,7 +172,7 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
         double draft = weights_.Draft(channel);
         // About 1 % of the weight per pixel, so that small and large weights both drag well.
         float const speed = static_cast<float>(std::max(std::abs(weights_.Current(channel)), 0.1) * 0.01);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
+        ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 7.F, ImGui::GetContentRegionAvail().x));
         if (ImGui::DragScalar("##draft", ImGuiDataType_Double, &draft, speed, nullptr, nullptr, "%.4g"))
         {
             weights_.SetDraft(channel, draft);
@@ -184,7 +184,11 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
         if (weights_.Edited(channel))
         {
             ImGui::SameLine();
-            ImGui::TextColored(HealthColor(editor::Health::Watch), "edited \xC2\xB7 in force %g", weights_.Current(channel));
+            char inForce[64];
+            std::snprintf(inForce, sizeof(inForce), "edited \xC2\xB7 in force %g", weights_.Current(channel));
+            // Without room beside the field, its tooltip says it.
+            if (ImGui::CalcTextSize(inForce).x <= ImGui::GetContentRegionAvail().x)
+                ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", inForce);
         }
     }
     ImGui::PopID();

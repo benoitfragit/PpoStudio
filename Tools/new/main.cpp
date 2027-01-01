@@ -45,6 +45,12 @@ void PrintUsage(std::ostream& stream)
               "can be switched on later (project.json \"curriculumEnabled\", or the studio).\n";
 }
 
+/** @brief After an error of the command line: one line, so that what is wrong stays the last thing read. */
+void PointToHelp()
+{
+    std::cerr << "Every option: ppokit-new --help\n";
+}
+
 /** @brief One line per template: its name, what it teaches and what it is. */
 void PrintTemplates(std::ostream& stream)
 {
@@ -187,7 +193,7 @@ int main(int argc, char** argv)
     Request request;
     if (!Read(argc, argv, request))
     {
-        PrintUsage(std::cerr);
+        PointToHelp();
         return 2;
     }
     try
@@ -197,7 +203,7 @@ int main(int argc, char** argv)
     catch (std::invalid_argument const& error)
     {
         std::cerr << "ppokit-new: " << error.what() << '\n';
-        PrintUsage(std::cerr);
+        PointToHelp();
         return 2;
     }
     catch (std::exception const& error)
