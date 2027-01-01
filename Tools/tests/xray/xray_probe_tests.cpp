@@ -782,6 +782,61 @@ void RecordedPaddleShift(tools::XrayProbeSetup const& setup, std::filesystem::pa
     Check(artifacts::Sha256OfFile(file) == digest, "recorded shift leaves the original X-ray file untouched");
 }
 
+/** @brief A limit moved past the other one: a sentence that names the input, and a smaller shift still works. */
+void ShiftedLimitOfADynamicRange()
+{
+    auto const source = WriteProject("range_shift", std::filesystem::path(PPOKIT_PONG_DIR) / "task.json", R"({
+          "schema": "ppokit.graph/2",
+          "actor": {
+            "nodes": {
+              "x": { "type": "input", "from": "observation.ball" },
+              "speed": { "type": "select", "indices": [0] },
+              "minimum": { "type": "select", "indices": [1] },
+              "maximum": { "type": "select", "indices": [2] },
+              "range": { "type": "dynamic_range" },
+              "move": { "type": "categorical_head" }
+            },
+            "edges": [["x", "speed"], ["x", "minimum"], ["x", "maximum"], ["speed", "range.value"],
+                      ["minimum", "range.minimum"], ["maximum", "range.maximum"], ["range", "move"]]
+          },
+          "critic": {
+            "nodes": { "x": { "type": "input", "from": "observation.paddle" }, "v": { "type": "value" } },
+            "edges": [["x", "v"]]
+          }
+        })");
+    TestProject const project(source);
+    auto learner = MakeSingle(project);
+    auto const file = project.root / "policy.ppokit";
+    learner.SavePolicy(file, project.Identity());
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::Policy policy(library, project.root, file);
+    auto const setup = project.Setup(file, {});
+    auto const recording = project.root / "range.xray";
+    {
+        tools::XrayProbe probe(setup);
+        view::XrayWriter writer(recording, probe.Header());
+        probe.RecordTo(&writer);
+        probe.StartEpisode(0);
+        std::vector<float> observation(project.task.observation.size, 0.F);
+        observation[0] = 0.25F;
+        observation[2] = 0.5F;
+        float action = -1.F;
+        policy.Act(observation.data(), &action, true);
+        probe.Decide(observation.data(), nullptr, &action);
+        double const reward = 0.0;
+        probe.Close(&reward, nullptr, runtime::StepEnd::Terminated, observation.data());
+        Check(probe.Finish(), "range shift: write the decision");
+    }
+    auto const result = tools::MeasureXrayShift(setup, recording, 0, 1, 0.25F, -1.F, 1.F);
+    Check(result.after == 0.25F && result.shiftedProbabilities.size() == 3, "range shift: a limit that stays in order is measured");
+    std::string reason;
+    try { (void)tools::MeasureXrayShift(setup, recording, 0, 1, 0.75F, -1.F, 1.F); }
+    catch (std::invalid_argument const& error) { reason = error.what(); }
+    Check(reason.find("once input 1 goes from 0") != std::string::npos && reason.find("Choose another shift") != std::string::npos
+            && reason.find("'range'") != std::string::npos,
+        "range shift: a minimum moved above the maximum is explained: " + reason);
+}
+
 /** @brief A synthetic Pong policy with logits (-paddle_x, 0.5, paddle_x).
  * A small shift changes the probabilities even when the deterministic action stays put.
  */
@@ -1432,6 +1487,7 @@ int main()
         ShadowOfAPolicyThatSelectsColumnsOfASet();
         ShadowOfACategoricalPolicy();
         ControlledPaddleShift();
+        ShiftedLimitOfADynamicRange();
         ShadowOfAPolicyWithMemory(false);
         ShadowOfAPolicyWithMemory(true);
         ShadowOfATeam(false);

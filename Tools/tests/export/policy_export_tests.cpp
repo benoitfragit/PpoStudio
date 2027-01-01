@@ -945,6 +945,256 @@ void WrongObservationsAreRefused(bool compiler)
     BothRefuse("a network that overflows", "grids", "0.0f, 0.0f", calm, huge, BadOutput);
 }
 
+std::string ExportError(tools::PolicyExportSetup const& setup)
+{
+    try
+    {
+        (void)tools::ExportPolicy(setup, "policy.h");
+    }
+    catch (std::exception const& failure)
+    {
+        return failure.what();
+    }
+    return "";
+}
+
+/** @brief The three raw fields of a dynamic range, beside fields that the model normalizes. */
+constexpr char RangeTask[] = R"({
+  "schema": "ppokit.task/1", "name": "range", "namespace": "ppokit::tests::export_range",
+  "observation": {
+    "flight": { "fields": ["altitude", "tas_mps", "tas_min_mps", "tas_max_mps"],
+                "normalize": { "mode": "running", "exclude": ["tas_mps", "tas_min_mps", "tas_max_mps"] } }
+  },
+  "actions": { "throttle": { "head": "gaussian", "names": ["throttle"], "bounds": [0.25, 1], "map": "clip" },
+               "brake": { "head": "bernoulli", "names": ["brake"] } },
+  "rewards": { "Goal": { "label": "Goal reached" } }
+})";
+
+constexpr char RangeNetworks[] = R"({
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "flight":   { "type": "input", "from": "observation.flight" },
+      "altitude": { "type": "select", "indices": [0] },
+      "speed":    { "type": "select", "indices": [1] },
+      "minimum":  { "type": "select", "indices": [2] },
+      "maximum":  { "type": "select", "indices": [3] },
+      "relative": { "type": "dynamic_range" },
+      "centered": { "type": "dynamic_range", "mode": "centered" },
+      "margins":  { "type": "dynamic_range", "mode": "margins", "scale": 100 },
+      "joined":   { "type": "concat" },
+      "trunk":    { "type": "dense", "width": 8, "activation": "tanh" },
+      "memory":   { "type": "gru", "width": 6 },
+      "throttle": { "type": "gaussian_head" },
+      "brake":    { "type": "bernoulli_head" }
+    },
+    "edges": [ ["flight", "altitude"], ["flight", "speed"], ["flight", "minimum"], ["flight", "maximum"],
+               ["speed", "relative.value"], ["minimum", "relative.minimum"], ["maximum", "relative.maximum"],
+               ["speed", "centered.value"], ["minimum", "centered.minimum"], ["maximum", "centered.maximum"],
+               ["speed", "margins.value"], ["minimum", "margins.minimum"], ["maximum", "margins.maximum"],
+               ["relative", "joined.in1"], ["centered", "joined.in2"], ["margins", "joined.in3"],
+               ["altitude", "joined.in4"], ["joined", "trunk"], ["trunk", "memory"], ["memory", "throttle"],
+               ["memory", "brake"] ]
+  },
+  "critic": {
+    "nodes": { "flight": { "type": "input", "from": "observation.flight" }, "value": { "type": "value" } },
+    "edges": [ ["flight", "value"] ]
+  }
+})";
+
+/** @brief Speeds around limits that move at every step, the speed outside them at times. */
+void ShapeRange(float* observation)
+{
+    observation[2] = 200.F + 25.F * observation[2];
+    observation[3] = observation[2] + 60.F + 25.F * observation[3];
+    observation[1] = 250.F + 50.F * observation[1];
+}
+
+/** @brief The three modes before a memory, trained, then the rows that both sides refuse without touching the memory. */
+void DynamicRangesBeforeAMemory(bool compiler)
+{
+    fs::path const project = WriteProject("range_project", RangeTask, RangeNetworks);
+    std::string const header = ProveSingle("range", project, "range", ShapeRange, compiler);
+    Check(Contains(header, "if (!range_priv_range_place(false, b2[0U], b3[0U], b4[0U], b5)) {")
+            && Contains(header, "range_priv_range_margins(100.0f, ") && Contains(header, "RANGE_MEMORY_SIZE 6")
+            && Contains(header, "if ((status == RANGE_OK) && (!finite)) {")
+            && Contains(header, "a minimum that is not below its maximum"),
+        "range: the header computes each mode, and keeps the status of a refused range");
+    fs::path const folder = fs::temp_directory_path() / "ppokit_policy_export_tests" / "range";
+    Check(Contains(TextOf(folder / "policy_report.md"), "except 14 in `double` for the observation normalization and the dynamic ranges"),
+        "range: the report counts the operations in double");
+    if (!compiler)
+    {
+        return;
+    }
+    constexpr int BadInput = 1;
+    constexpr float Largest = std::numeric_limits<float>::max();
+    std::vector<float> const valid{1.F, 250.F, 150.F, 350.F};
+    auto const refuse = [&](std::string const& name, std::vector<float> const& wrong) {
+        BothRefuse("a dynamic range with " + name, "range", "0.25f, 0.0f", valid, wrong, BadInput);
+    };
+    refuse("equal limits", {1.F, 250.F, 250.F, 250.F});
+    refuse("every value at zero", {0.F, 0.F, 0.F, 0.F});
+    refuse("limits in the wrong order", {1.F, 250.F, 350.F, 150.F});
+    refuse("a limit that is not a number", {1.F, 250.F, std::nanf(""), 350.F});
+    refuse("an infinite limit", {1.F, 250.F, 150.F, HUGE_VALF});
+    refuse("a result too large for a float", {1.F, Largest, 0.F, 1e-3F});
+}
+
+/** @brief Gives every output of the blocks as an action: one head, whose weights copy its input. */
+constexpr char RangesTask[] = R"({
+  "schema": "ppokit.task/1", "name": "ranges", "namespace": "ppokit::tests::export_ranges",
+  "observation": { "flight": { "fields": ["tas_mps", "tas_min_mps", "tas_max_mps"], "convention": "m/s" } },
+  "actions": { "out": { "head": "gaussian", "names": ["low", "high", "relative", "centered"], "map": "none" } },
+  "rewards": { "Goal": { "label": "Goal reached" } }
+})";
+
+constexpr char RangesNetworks[] = R"({
+  "schema": "ppokit.graph/2",
+  "actor": {
+    "nodes": {
+      "flight":   { "type": "input", "from": "observation.flight" },
+      "speed":    { "type": "select", "indices": [0] },
+      "minimum":  { "type": "select", "indices": [1] },
+      "maximum":  { "type": "select", "indices": [2] },
+      "relative": { "type": "dynamic_range", "mode": "relative" },
+      "centered": { "type": "dynamic_range", "mode": "centered" },
+      "margins":  { "type": "dynamic_range", "mode": "margins", "scale": 100 },
+      "joined":   { "type": "concat" },
+      "out":      { "type": "gaussian_head" }
+    },
+    "edges": [ ["flight", "speed"], ["flight", "minimum"], ["flight", "maximum"],
+               ["speed", "relative.value"], ["minimum", "relative.minimum"], ["maximum", "relative.maximum"],
+               ["speed", "centered.value"], ["minimum", "centered.minimum"], ["maximum", "centered.maximum"],
+               ["speed", "margins.value"], ["minimum", "margins.minimum"], ["maximum", "margins.maximum"],
+               ["margins", "joined.in1"], ["relative", "joined.in2"], ["centered", "joined.in3"], ["joined", "out"] ]
+  },
+  "critic": {
+    "nodes": { "flight": { "type": "input", "from": "observation.flight" }, "value": { "type": "value" } },
+    "edges": [ ["flight", "value"] ]
+  }
+})";
+
+/** @brief A program that writes, for each row of observations.bin, the status then the action. */
+std::string StatusSource()
+{
+    return "#define RANGES_IMPLEMENTATION\n#include \"policy.h\"\n#include <stdio.h>\n\nint main(void)\n{\n"
+        "    float row[RANGES_OBSERVATION_SIZE];\n    float out[1 + RANGES_ACTION_SIZE];\n    ranges_state state;\n"
+        "    FILE* in = fopen(\"rows.bin\", \"rb\");\n    FILE* to = fopen(\"answers.bin\", \"wb\");\n"
+        "    if (in == NULL || to == NULL) return 1;\n    ranges_reset(&state);\n"
+        "    while (fread(row, sizeof(row), 1, in) == 1) {\n"
+        "        out[0] = (float)ranges_act(&state, row, &out[1]);\n"
+        "        if (fwrite(out, sizeof(out), 1, to) != 1) return 2;\n    }\n"
+        "    fclose(in);\n    return fclose(to) == 0 ? 0 : 3;\n}\n";
+}
+
+/** @brief The rows of the specification and hostile rows: the same bits, or a refusal, in the library and in the header. */
+void DynamicRangeValues(bool compiler)
+{
+    TestProject const project(WriteProject("ranges_project", RangesTask, RangesNetworks));
+    fs::path const folder = Folder("ranges");
+    fs::path const policy = folder / "policy.ppokit";
+    graph::GraphLearnerCore learner(schema::BuildGraph(project.graphs.actor), schema::BuildGraph(project.graphs.critic),
+        schema::MakePolicyLayout(project.graphs, project.task), project.settings, project.task.observation.size,
+        project.task.actionSize);
+    auto const parameters = learner.Actor().Parameters();
+    std::size_t const size = project.task.actionSize;
+    for (std::size_t index = 0; index < parameters.at(0)->value.size(); ++index)
+    {
+        parameters[0]->value[index] = index % (size + 1) == 0 ? 1.F : 0.F;
+    }
+    std::fill(parameters.at(1)->value.begin(), parameters[1]->value.end(), 0.F);
+    learner.SavePolicy(policy, project.Identity());
+
+    // Speed, minimum, maximum, then the two margins over 100 m/s, relative and centered: the table of the specification.
+    std::vector<std::vector<float>> const specified{
+        {250.F, 150.F, 350.F, 1.F, 1.F, 0.5F, 0.F}, {250.F, 240.F, 260.F, 0.1F, 0.1F, 0.5F, 0.F},
+        {250.F, 240.F, 340.F, 0.1F, 0.9F, 0.1F, -0.8F}, {250.F, 260.F, 360.F, -0.1F, 1.1F, -0.1F, -1.2F},
+        {250.F, 150.F, 250.F, 1.F, 0.F, 1.F, 1.F}, {250.F, 250.F, 350.F, 0.F, 1.F, 0.F, -1.F},
+        {250.F, 140.F, 240.F, 1.1F, -0.1F, 1.1F, 1.2F},
+        // A width that a float cannot hold, and the narrowest one at this speed.
+        {0.F, -0x1p127F, 0x1p127F, 0x1p127F / 100.F, 0x1p127F / 100.F, 0.5F, 0.F},
+        {250.F, 250.F, 250.F + 0x1p-16F, 0.F, 0x1p-16F / 100.F, 0.F, -1.F}};
+    std::vector<float> rows;
+    for (std::vector<float> const& row : specified) rows.insert(rows.end(), row.begin(), row.begin() + 3);
+    std::mt19937 engine(ComparedStreamSeed);
+    auto const wide = [&engine] {
+        float const sign = heads::UnitUniform<float>(engine) < 0.5F ? -1.F : 1.F;
+        return sign * std::pow(2.F, 250.F * heads::UnitUniform<float>(engine) - 122.F);
+    };
+    for (std::size_t row = 0; row < 20000; ++row)
+    {
+        float const first = wide();
+        float limit = wide();
+        // One row in four has the narrowest interval there is, one in sixteen an empty one.
+        if (row % 4 == 0) limit = std::nextafter(first, HUGE_VALF);
+        if (row % 16 == 1) limit = first;
+        rows.insert(rows.end(), {row % 3 == 0 ? first : wide(), first, limit});
+    }
+    std::vector<float> accepted;
+    std::vector<float> expected;
+    std::vector<float> answers;
+    for (std::size_t at = 0; at < rows.size(); at += 3)
+    {
+        std::vector<float> action(size, 0.F);
+        bool taken = true;
+        try { learner.Mean(&rows[at], action.data()); }
+        catch (std::invalid_argument const&) { taken = false; }
+        answers.push_back(taken ? 0.F : 1.F);
+        if (!taken) std::fill(action.begin(), action.end(), 0.F);
+        answers.insert(answers.end(), action.begin(), action.end());
+        if (!taken) continue;
+        accepted.insert(accepted.end(), &rows[at], &rows[at] + 3);
+        expected.insert(expected.end(), action.begin(), action.end());
+    }
+    std::size_t const taken = accepted.size() / 3;
+    Check(taken > 5000 && taken < rows.size() / 3 - 5000, "ranges: many rows are taken, many are refused");
+    for (std::size_t row = 0; row < specified.size(); ++row)
+    {
+        for (std::size_t axis = 0; axis < size; ++axis)
+        {
+            float const value = specified[row][3 + axis];
+            Check(std::abs(expected[row * size + axis] - value) <= 1.2e-7F * std::max(1.F, std::abs(value)),
+                "ranges: the library gives the values of the specification, row " + std::to_string(row));
+        }
+    }
+    tools::PolicyExportFiles const files = tools::ExportPolicy(project.Setup(policy, "ranges"), "policy.h");
+    ProveCompanions("ranges", folder, "ranges", files, compiler);
+    Check(Contains(files.report, "in `double` for the dynamic ranges: slower"), "ranges: the report says what needs double");
+    ProveOnnx("ranges", project, policy, accepted, expected);
+    WriteFloats(folder / "onnx_rows.bin", rows);
+    WriteFloats(folder / "onnx_answers.bin", answers);
+
+    // The saved policy knows its mode and its scale: another project is refused, before any file is written.
+    for (auto const& [from, to] : std::map<std::string, std::string>{
+             {R"("mode": "relative")", R"("mode": "centered")"}, {R"("scale": 100)", R"("scale": 50)"}})
+    {
+        std::string other = RangesNetworks;
+        other.replace(other.find(from), from.size(), to);
+        TestProject const changed(WriteProject("ranges_other_project", RangesTask, other));
+        bool refused = false;
+        try { tools::onnx::Import(changed.Setup(policy, "policy"), folder / "actor.onnx", folder / "other.ppokit"); }
+        catch (std::exception const&) { refused = true; }
+        Check(refused && !fs::exists(folder / "other.ppokit"), "ranges: ONNX import refuses a project with " + to);
+        Check(!ExportError(changed.Setup(policy, "ranges")).empty(), "ranges: so does the C export");
+        refused = false;
+        try { tools::onnx::Export(changed.Setup(policy, "policy"), folder / "other.onnx"); }
+        catch (std::exception const&) { refused = true; }
+        Check(refused && !fs::exists(folder / "other.onnx"), "ranges: and the ONNX export, which writes nothing");
+    }
+    if (!compiler)
+    {
+        return;
+    }
+    WriteFloats(folder / "rows.bin", rows);
+    WriteText(folder / "status.c", StatusSource());
+    std::string const command = "cd \"" + folder.string() + "\" && \"" + PPOKIT_C_COMPILER
+        + "\" " PPOKIT_C_FLAGS " -std=c99 -O2 status.c -o status -lm && ./status";
+    Check(std::system(command.c_str()) == 0, "ranges: the header plays every row");
+    Check(SameBits(ReadFloats(folder / "answers.bin"), answers),
+        "ranges: the header refuses the rows the library refuses, and gives the same bits for the others");
+}
+
 constexpr char FarTask[] = R"({"schema": "ppokit.task/1", "name": "t", "namespace": "a::b", "observation": {"s":
 {"fields": ["north", "east"], "normalize": {"mode": "fixed", "center": [5000000, 400000], "scale": [100, 100]}}},
 "actions": {"a": {"head": "gaussian", "names": ["a", "b"], "bounds": [-1, 1], "map": "clip"}}, "rewards": {"G":
@@ -1198,7 +1448,8 @@ std::vector<float> PlayTeamLibrary(TestProject const& project, fs::path const& p
  *        plays the row of one agent, with ppokit_team_policy_act on every agent of the teams.
  * @return The text of the generated header.
  */
-std::string ProveTeam(std::string const& name, TestProject const& project, std::string const& prefix, bool compiler)
+std::string ProveTeam(std::string const& name, TestProject const& project, std::string const& prefix, bool compiler,
+    ObservationShaper shape = AsDrawn)
 {
     fs::path const folder = Folder(name);
     graph::TeamGraphLearner learner(project.task, project.graphs, project.settings, RolloutSteps);
@@ -1210,7 +1461,7 @@ std::string ProveTeam(std::string const& name, TestProject const& project, std::
     std::size_t const capacity = project.task.maximumAgents;
     std::size_t const teamSteps = ComparedSteps / capacity;
     std::vector<float> const observations =
-        ComparedObservations(project.task.observation.size, AsDrawn, teamSteps * capacity);
+        ComparedObservations(project.task.observation.size, shape, teamSteps * capacity);
     std::vector<float> expected = PlayTeamLibrary(project, policyFile, observations);
     ClipAsTheEnvironment(project.task, expected);
     ProveOnnx(name, project, policyFile, observations, expected);
@@ -1235,6 +1486,27 @@ void ActorOfATeam(bool compiler)
         "team: the header is the actor of one agent; the centralized critic is not exported");
 }
 
+/** @brief The same team, whose actor reads the margins of a speed between limits: each agent has its own. */
+void DynamicRangeOfATeam(bool compiler)
+{
+    auto task = nlohmann::json::parse(TextOf(fs::path(PPOKIT_TEAM_GRAPH_PROJECT) / "task.json"));
+    auto networks = nlohmann::ordered_json::parse(TextOf(fs::path(PPOKIT_TEAM_GRAPH_PROJECT) / "network.json"));
+    task["observation"]["line"] = {{"fields", {"altitude", "tas_mps", "tas_min_mps", "tas_max_mps"}}};
+    auto& actor = networks["actor"];
+    for (int field = 1; field <= 3; ++field)
+    {
+        std::string const name = graph::DynamicRangeNode::Ports.at(static_cast<std::size_t>(field - 1));
+        actor["nodes"][name + "_field"] = {{"type", "select"}, {"indices", {field}}};
+        actor["edges"].push_back({"line", name + "_field"});
+        actor["edges"].push_back({name + "_field", "range." + name});
+    }
+    actor["nodes"]["range"] = {{"type", "dynamic_range"}, {"mode", "margins"}, {"scale", 100}};
+    actor["edges"][0][0] = "range";
+    TestProject const project(WriteProject("team_range_project", task.dump(), networks.dump()));
+    std::string const header = ProveTeam("team_range", project, "team_range", compiler, ShapeRange);
+    Check(Contains(header, "team_range_priv_range_margins(100.0f, "), "team range: the header computes the margins");
+}
+
 /**
  * @brief A whole attention actor of a team (tests/fixtures/blue_patrol task, blue_attention
  *        networks, with the team critic a team learner needs): sets of red and blue tracks,
@@ -1255,19 +1527,6 @@ void TeamAttention(bool compiler)
     Check(tools::UnsupportedExportBlocks(project.graphs.actor).empty() && Contains(header, "blue_priv_masked_attention(")
             && Contains(header, "blue_priv_masked_pool(") && Contains(header, "blue_priv_entity_encoder("),
         "blue_attention: the attention actor is exported whole");
-}
-
-std::string ExportError(tools::PolicyExportSetup const& setup)
-{
-    try
-    {
-        (void)tools::ExportPolicy(setup, "policy.h");
-    }
-    catch (std::exception const& failure)
-    {
-        return failure.what();
-    }
-    return "";
 }
 
 void UnsupportedBlocksAreRefusedByName()
@@ -1327,8 +1586,11 @@ int main()
         SetsAndAttention(compiler);
         ColumnsOfSets(compiler);
         ActorOfATeam(compiler);
+        DynamicRangeOfATeam(compiler);
         TeamAttention(compiler);
         WrongObservationsAreRefused(compiler);
+        DynamicRangesBeforeAMemory(compiler);
+        DynamicRangeValues(compiler);
         ANormalizationFarFromZeroIsReplayed(compiler);
         AnOverflowDoesNotEnterTheSelfTest(compiler);
         for (tools::MisraDeviation const& deviation : tools::PolicyExportDeviations())

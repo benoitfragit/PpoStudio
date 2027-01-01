@@ -89,6 +89,28 @@ struct BenchState final
 };
 
 /**
+ * @brief Gives the slots without an agent the observation of the first agent present: the measure makes any number of
+ *        agents decide, and nothing says what the slot of an absent one holds (a dynamic range refuses it).
+ * @return False when nobody is present.
+ */
+bool EveryAgentPresent(BenchState& state)
+{
+    std::size_t const agents = state.available.size();
+    if (agents <= 1) return true;
+    auto const present = static_cast<std::size_t>(
+        std::find_if(state.available.begin(), state.available.end(), [](std::uint8_t one) { return one != 0; })
+        - state.available.begin());
+    if (present == agents) return false;
+    std::size_t const size = state.observation.size() / agents;
+    for (std::size_t agent = 0; agent < agents; ++agent)
+    {
+        if (state.available[agent] == 0)
+            std::copy_n(state.observation.data() + present * size, size, state.observation.data() + agent * size);
+    }
+    return true;
+}
+
+/**
  * @brief Times BenchInferenceCalls decisions of `actor` (the network library's policy, as play
  *        uses it), each on one of the kept states with `available` as its present agents.
  */
@@ -171,7 +193,8 @@ public:
         if (states_.size() < BenchKeptStates && steps_ % 7 == 0)
         {
             StepSignals const& signals = environments_.At(steps_ % environments_.Count()).signals;
-            states_.push_back({signals.current, signals.currentAvailable});
+            BenchState state{signals.current, signals.currentAvailable};
+            if (EveryAgentPresent(state)) states_.push_back(std::move(state));
         }
         auto const decideStarted = Clock::now();
         trainee_.Decide(environments_);

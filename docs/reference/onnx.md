@@ -56,11 +56,11 @@ in the actor cannot be translated. The original project may still need its compo
 | `memory` | in, recurrent only | [1, H] | Zero at episode start, separate per agent. Concatenate GRU hidden states and LSTM hidden then cell states in graph order. |
 | `action` | out | [1, M] | Commands in task order, after activity, mask, clipping and tanh mapping. Categories are zero-based. |
 | `next_memory` | out, recurrent only | [1, H] | Feed back as memory for this agent's next decision. Reset on a new episode or agent. |
-| `status` | out | [1, 1] | 0 for success, 1 for invalid inputs such as an empty active mask, 2 for a non-finite head. |
+| `status` | out | [1, 1] | 0 for success, 1 for invalid inputs such as an empty active mask or a dynamic range whose minimum is not below its maximum, 2 for a non-finite head. |
 
 Use the action only when status is zero. On refusal the actor returns neutral commands and keeps the previous
 memory. Check that the selected runtime supports the graph's operators and types, including double precision
-for observation normalization and some masks. Compare representative decisions on your target. The order of
+for observation normalization, dynamic ranges and some masks. Compare representative decisions on your target. The order of
 reductions and implementations of math functions can change a last bit or flip a choice near a tie.
 
 ### Try Pong with Python

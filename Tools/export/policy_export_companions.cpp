@@ -16,6 +16,7 @@
 #include <random>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 namespace ppokit::tools {
 
@@ -140,13 +141,66 @@ std::vector<ValueKind> KindsOf(PolicyExportModel const& model)
                 kind.type = ValueKind::Type::Category;
             }
         }
+        if (block.type == BlockType::DynamicRange && block.rangeMode == graph::DynamicRangeMode::Margins)
+        {
+            // Margins drawn within the scale: otherwise the decisions of the test would not depend on them.
+            for (std::string const& port : block.sources)
+            {
+                if (std::optional<std::size_t> const value = ObservationIndex(model, port, 0))
+                {
+                    kinds.at(*value).spread = std::max(kinds.at(*value).spread, static_cast<double>(block.scale));
+                }
+            }
+        }
     }
     return kinds;
+}
+
+/** @brief The observation values that hold the minimum and the maximum of each dynamic range. */
+std::vector<std::pair<std::size_t, std::size_t>> LimitsOf(PolicyExportModel const& model, std::vector<ValueKind> const& kinds)
+{
+    std::vector<std::pair<std::size_t, std::size_t>> limits;
+    for (BlockSpec const& block : model.actor->blocks)
+    {
+        if (block.type != BlockType::DynamicRange)
+        {
+            continue;
+        }
+        std::optional<std::size_t> const minimum = ObservationIndex(model, block.sources.at(1), 0);
+        std::optional<std::size_t> const maximum = ObservationIndex(model, block.sources.at(2), 0);
+        // A flag or a category keeps its own draw.
+        if (minimum && maximum && kinds.at(*minimum).type == ValueKind::Type::Number
+            && kinds.at(*maximum).type == ValueKind::Type::Number)
+        {
+            limits.emplace_back(*minimum, *maximum);
+        }
+    }
+    return limits;
+}
+
+/** @brief Exchanges the limits drawn in the wrong order: a dynamic range refuses them. */
+void OrderLimits(std::vector<std::pair<std::size_t, std::size_t>> const& limits, float* observation)
+{
+    // A limit shared by several ranges may need several passes; ranges that contradict each other never settle.
+    bool ordered = false;
+    for (std::size_t pass = 0; !ordered && pass <= limits.size() * limits.size(); ++pass)
+    {
+        ordered = true;
+        for (auto const& [minimum, maximum] : limits)
+        {
+            if (observation[minimum] > observation[maximum])
+            {
+                std::swap(observation[minimum], observation[maximum]);
+                ordered = false;
+            }
+        }
+    }
 }
 
 std::vector<float> DrawObservations(PolicyExportModel const& model, std::vector<ValueKind> const& kinds,
     std::uint32_t seed)
 {
+    std::vector<std::pair<std::size_t, std::size_t>> const limits = LimitsOf(model, kinds);
     std::mt19937 engine(seed);
     std::vector<float> observations;
     for (std::size_t step = 0; step < TestSteps; ++step)
@@ -170,6 +224,7 @@ std::vector<float> DrawObservations(PolicyExportModel const& model, std::vector<
                 break;
             }
         }
+        OrderLimits(limits, &observations[first]);
         for (heads::CategoricalComponent const& component : model.heads.categorical)
         {
             if (component.maskOffset)
@@ -426,6 +481,17 @@ std::string FunctionsOf(PolicyExportOperations const& operations)
     return text.empty() ? "none" : text;
 }
 
+/** @brief What computes in double. */
+char const* DoubleUsers(PolicyExportCost const& cost) noexcept
+{
+    if (cost.rangeDoubleOperations == 0)
+    {
+        return "the observation normalization";
+    }
+    return cost.rangeDoubleOperations == cost.doubleOperations ? "the dynamic ranges"
+                                                               : "the observation normalization and the dynamic ranges";
+}
+
 /** @brief A name of the project inside a cell of a Markdown table. */
 std::string InCell(std::string const& text)
 {
@@ -565,7 +631,7 @@ std::string detail::PolicyReport(PolicyExportModel const& model, std::string con
     if (cost.doubleOperations != 0)
     {
         out << ", except " << Grouped(cost.doubleOperations)
-            << " in `double` for the observation normalization: slower on a processor without\ndouble precision (a Cortex-M4, for instance)";
+            << " in `double` for " << DoubleUsers(cost) << ": slower on a processor without\ndouble precision (a Cortex-M4, for instance)";
     }
     out << ".\n\n## Check it on your board\n\n`" << test << "` ";
     if (sequence.steps != 0)

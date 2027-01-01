@@ -236,6 +236,39 @@ void ReaderRefusals()
     refuse(onnx::EncodeGraph(model), "one output tensor. Export only the actor");
 }
 
+/** @brief A plain dense model says nothing of a dynamic range: it is refused, never imported as if the block were absent. */
+void DynamicRangeIsRefused(fs::path const& path)
+{
+    auto const task = schema::ParseTaskSchema(R"({
+        "schema":"ppokit.task/1","name":"plane","namespace":"plane",
+        "observation":{"speed":{"size":1},"low":{"size":1},"high":{"size":1}},
+        "actions":{"controls":{"head":"gaussian","names":["pitch","roll"]}},"rewards":{"Goal":{}}
+    })", "task.json");
+    auto const graphs = schema::ParseBlockGraph(R"({
+        "schema":"ppokit.graph/2",
+        "actor":{
+            "nodes":{
+                "speed":{"type":"input","from":"observation.speed"},"low":{"type":"input","from":"observation.low"},
+                "high":{"type":"input","from":"observation.high"},
+                "range":{"type":"dynamic_range","mode":"margins","scale":100},"out":{"type":"gaussian_head"}
+            },
+            "edges":[["speed","range.value"],["low","range.minimum"],["high","range.maximum"],["range","out"]]
+        },
+        "critic":{
+            "nodes":{"speed":{"type":"input","from":"observation.speed"},"value":{"type":"value"}},
+            "edges":[["speed","value"]]
+        }
+    })", "network.json", task);
+    tools::PolicyExportSetup setup;
+    setup.task = &task;
+    setup.graphs = &graphs;
+    std::string reason;
+    try { onnx::ImportExternal(Example(), setup, path); }
+    catch (tools::PolicyExportError const& error) { reason = error.what(); }
+    Check(reason.find("unsupported actor block 'range' (dynamic_range)") != std::string::npos && !fs::exists(path),
+        "a dynamic range is refused by name on an external import: " + reason);
+}
+
 void Refusals(fs::path const& path)
 {
     auto const refuse = [&](std::string const& reason, auto change) {
@@ -305,6 +338,7 @@ int main()
         RoundTrip(path, "bernoulli");
         ReaderRefusals();
         Refusals(path);
+        DynamicRangeIsRefused(path);
         fs::remove(folder);
         return 0;
     }

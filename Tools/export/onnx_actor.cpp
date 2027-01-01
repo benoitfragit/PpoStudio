@@ -291,6 +291,36 @@ private:
         return Op("Flatten", {Op("Gather", {table, indices})});
     }
 
+    // In double, as the library: a float subtraction loses a narrow interval and overflows on a huge one.
+    std::string DynamicRange(BlockSpec const& block, std::string const& value, std::string const& minimum,
+        std::string const& maximum)
+    {
+        auto const ordered = Op("Less", {minimum, maximum});
+        auto const x = Cast(value, Double);
+        auto const low = Cast(minimum, Double);
+        auto const high = Cast(maximum, Double);
+        auto const above = Op("Sub", {x, low});
+        std::string result;
+        if (block.rangeMode == graph::DynamicRangeMode::Margins)
+        {
+            auto const margins = Concat({above, Op("Sub", {high, x})});
+            result = Op("Div", {margins, Vector<double>({static_cast<double>(block.scale)})});
+        }
+        else
+        {
+            // Every node executes, even on a refusal: never divide by an empty interval.
+            auto const width = Op("Where", {ordered, Op("Sub", {high, low}), Vector<double>({1.})});
+            result = Op("Div", {above, width});
+            if (block.rangeMode == graph::DynamicRangeMode::Centered)
+                result = Op("Sub", {Op("Mul", {Vector<double>({2.}), result}), Vector<double>({1.})});
+        }
+        // Compared before the conversion, which has no defined result past the largest float.
+        auto const largest = Vector<double>({static_cast<double>(std::numeric_limits<float>::max())});
+        auto const valid = Op("And", {ordered, Op("LessOrEqual", {Op("Abs", {result}), largest})});
+        inputValid_ = Op("And", {inputValid_, All(valid)});
+        return Cast(Op("Where", {valid, result, Vector<double>({0.})}), Float);
+    }
+
     Names Gates(std::string const& x, std::size_t count)
     {
         Names gates;
@@ -481,6 +511,7 @@ private:
         }
         case BlockType::LayerNorm: return {LayerNorm(block, input), width, {}};
         case BlockType::Embedding: return {Embedding(block, input), width, {}};
+        case BlockType::DynamicRange: return {DynamicRange(block, x, source(1).values, source(2).values), width, {}};
         case BlockType::Gru:
         case BlockType::Lstm: return {Recurrent(block, input), width, {}};
         case BlockType::Conv1d:
@@ -651,7 +682,7 @@ private:
     }
 
     // Float32 status [1,1]: 0 = success, 1 = invalid input (including memory,
-    // embedding or mask), 2 = nonfinite actor output. Refusals preserve memory.
+    // embedding, dynamic range or mask), 2 = nonfinite actor output. Refusals preserve memory.
     void Decisions()
     {
         Names heads;

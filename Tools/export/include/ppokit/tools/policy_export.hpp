@@ -41,11 +41,14 @@
  * expm1f, erff), without -ffast-math, its actions equal those of the network library bit for
  * bit; a compiler the pragmas do not reach needs -ffp-contract=off (policy_export_tests.cpp
  * proves the equality for every exported block and for a whole attention actor of a team).
+ * A dynamic range is the one block computed in double, as its node (dynamic_range_node.hpp), then
+ * rounded once to a float: the same bits as the library for a narrow and for a huge interval. On a
+ * processor without double precision the C compiler calls its software library for it.
  *
  * Exported: the actor of graphs made of input (a vector group or a set, whose entities are
  * present where their mask feature is above 0.5, as at run time), dense, mlp, concat, select,
  * layer_norm, add, embedding, gru, lstm, conv1d, conv2d, pool2d, concat_sets, entity_encoder,
- * masked_attention, masked_pool, set_attention, and the gaussian, bernoulli and categorical
+ * masked_attention, masked_pool, set_attention, dynamic_range, and the gaussian, bernoulli and categorical
  * heads (action masks and activity rules read from the observation, as at run time), with
  * the activations tanh, relu, identity, elu, leaky_relu, gelu and sigmoid. Not exported:
  * component DLLs, whose arithmetic is their own; such a project is refused with the name of
@@ -53,7 +56,8 @@
  * agent runs, with one state per agent.
  *
  * Refusals: `<prefix>_act` refuses what the training refuses and returns why: an observation value
- * that is not finite, a value of an embedding that is not the number of a category, a mask that
+ * that is not finite, a value of an embedding that is not the number of a category, a minimum of a
+ * dynamic range that is not below its maximum or a result a float cannot hold, a mask that
  * allows no category (`_BAD_INPUT`), a head output that is not finite (`_BAD_OUTPUT`). The action
  * is then neutral and the memory unchanged. A continuous action of a group with `"map": "clip"` is
  * clipped to its bounds, as the environment and ppokit::host::Agent clip it; with `"map": "tanh"` it is the
@@ -152,8 +156,10 @@ struct PolicyExportCost final
     };
 
     std::vector<Block> blocks;
-    /** @brief Operations in double: those of the observation normalization. */
+    /** @brief Operations in double: those of the observation normalization and of the dynamic ranges. */
     std::uint64_t doubleOperations = 0;
+    /** @brief The part of doubleOperations that the dynamic ranges need. */
+    std::uint64_t rangeDoubleOperations = 0;
     /** @brief Constant tables (they can stay in flash), the state of one agent, the arrays of one decision. */
     std::uint64_t constantBytes = 0;
     std::uint64_t stateBytes = 0;

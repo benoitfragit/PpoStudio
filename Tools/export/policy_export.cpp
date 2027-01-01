@@ -54,7 +54,7 @@ constexpr char FlagThreshold[] = "0.5f";
 
 constexpr char SupportedBlocks[] =
     "input (a vector group or a set), dense, mlp, concat, select, layer_norm, add, embedding, gru, lstm, "
-    "conv1d, conv2d, pool2d, concat_sets, entity_encoder, masked_attention, masked_pool, set_attention, "
+    "conv1d, conv2d, pool2d, concat_sets, entity_encoder, masked_attention, masked_pool, set_attention, dynamic_range, "
     "gaussian_head, bernoulli_head, categorical_head";
 
 // --- The C helpers. Each repeats the arithmetic of one block, in the same order. ----------------
@@ -157,6 +157,48 @@ static bool @p_priv_embedding(const float* table, size_t features, size_t catego
             width * sizeof(float));
     }
     return valid;
+}
+
+)";
+
+/** @brief In double, as graph::DynamicRangeNode: a float subtraction loses a narrow interval and overflows on a huge one. */
+constexpr char RangeFitHelper[] = R"(/* `result` as a float, or 0 and false when a float cannot hold it. */
+static bool @p_priv_range_fit(double result, float* output)
+{
+    const double largest = (double)FLT_MAX;
+    const bool fits = (result >= -largest) && (result <= largest);
+    *output = fits ? (float)result : 0.0f;
+    return fits;
+}
+
+)";
+
+constexpr char RangePlaceHelper[] = R"(/* The place of a value between two limits: 0 to 1, or -1 to 1 (`centered`), and beyond outside them.
+   False when the minimum is not below the maximum, or when a float cannot hold the result. */
+static bool @p_priv_range_place(bool centered, float value, float minimum, float maximum, float* output)
+{
+    bool valid = false;
+    *output = 0.0f;
+    if (minimum < maximum) {
+        double place = ((double)value - (double)minimum) / ((double)maximum - (double)minimum);
+        if (centered) {
+            place = (2.0 * place) - 1.0;
+        }
+        valid = @p_priv_range_fit(place, output);
+    }
+    return valid;
+}
+
+)";
+
+constexpr char RangeMarginsHelper[] = R"(/* The distances of a value to its minimum, then to its maximum, in units of `scale`; negative outside them.
+   False when the minimum is not below the maximum, or when a float cannot hold a result. */
+static bool @p_priv_range_margins(float scale, float value, float minimum, float maximum, float* output)
+{
+    const double unit = (double)scale;
+    const bool above = @p_priv_range_fit(((double)value - (double)minimum) / unit, &output[0]);
+    const bool below = @p_priv_range_fit(((double)maximum - (double)value) / unit, &output[1]);
+    return (minimum < maximum) && above && below;
 }
 
 )";
@@ -872,6 +914,9 @@ private:
         case BlockType::Embedding:
             EmitEmbedding(index, block, Buffer(buffer, block.output.width));
             break;
+        case BlockType::DynamicRange:
+            EmitDynamicRange(block, Buffer(buffer, block.output.width));
+            break;
         case BlockType::Gru:
         case BlockType::Lstm:
             EmitRecurrent(index, block, Buffer(buffer, block.output.width));
@@ -1228,6 +1273,27 @@ private:
               << ")) {\n" << Indent << "    status = " << upper_ << "_BAD_INPUT;\n" << Indent << "}\n";
     }
 
+    /** @brief The place of a measure between its limits, or its margins: graph::DynamicRangeNode, and what it refuses. */
+    void EmitDynamicRange(BlockSpec const& block, std::string const& buffer)
+    {
+        bool const margins = block.rangeMode == graph::DynamicRangeMode::Margins;
+        bool const centered = block.rangeMode == graph::DynamicRangeMode::Centered;
+        (margins ? usesRangeMargins_ : usesRangePlace_) = true;
+        body_ << Indent << "if (!" << Name(margins ? "range_margins" : "range_place") << "("
+              << (margins ? detail::PolicyFloatLiteral(block.scale, "scale of block '" + block.name + "'") : Flag(centered));
+        for (std::size_t port = 0; port < graph::DynamicRangeNode::Ports.size(); ++port)
+        {
+            body_ << ", " << Source(block, port).Element(0);
+        }
+        body_ << ", " << buffer << ")) {\n" << Indent << "    status = " << upper_ << "_BAD_INPUT;\n" << Indent << "}\n";
+        // Two subtractions, then one division (relative), and a product and a subtraction more (centered), or two divisions.
+        std::uint64_t const operations = margins ? 4 : centered ? 5 : 3;
+        cost_.doubleOperations += operations;
+        cost_.rangeDoubleOperations += operations;
+    }
+
+    bool UsesRange() const noexcept { return usesRangePlace_ || usesRangeMargins_; }
+
     /** @brief A gru or an lstm: its place in the memory follows the recurrent blocks before it. */
     void EmitRecurrent(std::size_t index, BlockSpec const& block, std::string const& buffer)
     {
@@ -1372,8 +1438,8 @@ private:
         {
             RequireFiniteHead(type);
         }
-        bool const embeds = usesEmbedding_; // Only an embedding can have refused before.
-        body_ << Indent << (embeds ? "if ((status == " + upper_ + "_OK) && (!finite)) {\n" : "if (!finite) {\n")
+        bool const refuses = usesEmbedding_ || UsesRange(); // Only these blocks can have refused before.
+        body_ << Indent << (refuses ? "if ((status == " + upper_ + "_OK) && (!finite)) {\n" : "if (!finite) {\n")
               << Indent << "    status = " << upper_ << "_BAD_OUTPUT;\n" << Indent << "}\n"
               << Indent << "if (status == " << upper_ << "_OK) {\n"
               << Indent << "    /* The deterministic action: means, decisions and most likely allowed categories. */\n";
@@ -1567,7 +1633,9 @@ private:
             << " * and without fusing a multiply and an add (FMA): the pragmas below switch that off for GCC,\n"
             << " * Clang and MSVC; with another compiler, or a build that asks for the fusion (-ffp-contract=fast),\n"
             << " * pass -ffp-contract=off or its equivalent. GCC may round a function of a constant better than\n"
-            << " * the library does: -fno-builtin removes this last difference.\n *\n";
+            << " * the library does: -fno-builtin removes this last difference.\n"
+            << (UsesRange() ? " * A dynamic range is computed in double, as in the library, then rounded once to a float.\n" : "")
+            << " *\n";
         WriteObservationNames(out);
         WriteActionNames(out);
         WriteNormalizationNote(out);
@@ -1676,7 +1744,8 @@ private:
             << "#define " << upper_ << "_POLICY_UPDATE " << model_.update << "\n"
             << "#define " << upper_ << "_POLICY_SHA256 \"" << model_.policySha256 << "\"\n\n"
             << "/* What a decision returns: fine; refused, the observation holds a value that is not a finite number,\n"
-               "   a category that does not exist, or a mask that allows nothing; refused, the network overflowed. */\n"
+            << (UsesRange() ? "   a minimum that is not below its maximum, a value too far from its limits for a float,\n" : "")
+            << "   a category that does not exist, or a mask that allows nothing; refused, the network overflowed. */\n"
             << "#define " << upper_ << "_OK 0\n"
             << "#define " << upper_ << "_BAD_INPUT 1\n"
             << "#define " << upper_ << "_BAD_OUTPUT 2\n\n"
@@ -1711,6 +1780,9 @@ private:
         helpers += usesMaskedPool_ ? MaskedPoolHelper : "";
         helpers += usesLayerNorm_ ? LayerNormHelper : "";
         helpers += usesEmbedding_ ? EmbeddingHelper : "";
+        helpers += UsesRange() ? RangeFitHelper : "";
+        helpers += usesRangePlace_ ? RangePlaceHelper : "";
+        helpers += usesRangeMargins_ ? RangeMarginsHelper : "";
         helpers += usesClip_ ? ClipHelper : "";
         helpers += usesSquash_ ? SquashHelper : "";
         helpers += usesGru_ || usesLstm_ ? RecurrentHelper : "";
@@ -1890,6 +1962,8 @@ private:
     bool usesDense_ = false;
     bool usesLayerNorm_ = false;
     bool usesEmbedding_ = false;
+    bool usesRangePlace_ = false;
+    bool usesRangeMargins_ = false;
     bool usesGru_ = false;
     bool usesLstm_ = false;
     bool usesMode_ = false;
