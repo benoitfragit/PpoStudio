@@ -15,11 +15,11 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -87,7 +87,20 @@ private:
     void HearOne();
     void Accept();
     void AcceptOne();
-    void Greet(std::unique_ptr<transport::ByteStream> stream, std::uint32_t address);
+    /** @brief Someone who calls, until it proved who it is. */
+    struct Greeting final
+    {
+        std::uint32_t address = 0;
+        /** @brief Nothing once the connection is over, or given away with its channel: Stop must not close that one. */
+        std::weak_ptr<transport::ByteStream> stream;
+        /** @brief Its thread takes the mutex no more, and may be joined. */
+        bool finished = false;
+        /** @brief Of the accepting thread, then of Stop. */
+        std::thread thread;
+    };
+    void Greet(Greeting& greeting, std::unique_ptr<transport::ByteStream> stream);
+    /** @brief Forgets the greetings that are finished. */
+    void Reclaim();
     void Remember(protocol::Announcement const& self, std::uint32_t address);
     void Stop() noexcept;
 
@@ -102,8 +115,8 @@ private:
     std::condition_variable changed_;
     std::map<protocol::Identity, Seen> seen_;
     std::deque<Arrival> arrivals_;
-    /** @brief The addresses of the greetings going on, once for each. */
-    std::multiset<std::uint32_t> pending_;
+    /** @brief The greetings going on, and those just finished: a list, since each thread keeps the place of its own. */
+    std::list<Greeting> greetings_;
     std::atomic<bool> stopping_{false};
     std::vector<std::thread> threads_;
 };

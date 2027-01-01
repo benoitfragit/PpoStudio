@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# What the files of this repository already do. The C++ in detail: .clang-format.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+# 996 lines of C++ in 1000 are not longer.
+[*.{c,cpp,h,hpp,inl}]
+max_line_length = 140
+
+[*.{yml,json}]
+indent_size = 2
+
+# Compared byte for byte, or written by a program.
+[{tests/fixtures/**,tests/fuzz/seeds/**,*.jsonl}]
+trim_trailing_whitespace = unset
+insert_final_newline = unset

@@ -15,6 +15,11 @@ else()
     if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         # Takes a name given to a function that returns a field of a document for the document itself.
         add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-dangling-reference>)
+    elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # Each call of at() or contains() of an ordered_json with a json_pointer: to choose the function, nlohmann_json asks
+        # whether a pointer compares with a text, through an operator that it deprecates and that nobody calls. A function that
+        # we call ourselves and that is deprecated stays a warning of GCC and of Visual C++.
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
     endif()
     if (PPOSTUDIO_WARNINGS_AS_ERRORS)
         add_compile_options(-Werror)

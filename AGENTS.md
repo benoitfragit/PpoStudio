@@ -86,7 +86,7 @@ The test PPOKitCMakeRules (tests/cmake_rules.py) checks the first list. Change a
 - A folder that holds sources holds a CMakeLists.txt, which builds these sources and no others, each named, without a GLOB.
   The folder above only calls add_subdirectory: it never builds the sources of its subfolders.
 - Set options on a target, never on a folder: no include_directories, link_libraries, add_definitions, add_compile_options
-  nor CMAKE_CXX_FLAGS. What is for the whole build is in cmake/ (CompilerOptions, Package, Warnings), nowhere else.
+  nor CMAKE_CXX_FLAGS. What is for the whole build is in cmake/ (CompilerOptions, Coverage, Package, Warnings), nowhere else.
 - Link a library by its namespaced name (PPOKit::, PPOStudio::) when it has one: a wrong one stops the configuration.
   Its headers come with it: no include path starts from PROJECT_SOURCE_DIR or climbs with "..".
 - Declare tests with ppokit_add_test or ppokit_add_command_test (tests/cmake/TestSupport.cmake), which give them a label and
@@ -113,6 +113,7 @@ The review checks the others:
   Discover tests with ctest -N, build affected targets incrementally and run
   matching tests with --output-on-failure. Verify a nonzero test count.
   Expand at integration milestones or when shared contracts change.
+  The format, clang-tidy and the coverage inform and never block: docs/reference/code-checks.md.
 - Add a failing regression case before a fix and verify it passes afterwards.
   Exercise normal, invalid and boundary inputs. For relevant RL paths check
   termination versus truncation, bootstrap, padding, inactive agents, recurrent

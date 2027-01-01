@@ -8,6 +8,9 @@
 #include "page_text.hpp"
 #include "project_window.hpp"
 #include "studio_theme.hpp"
+#include "train_settings_view.hpp"
+
+#include "ppokit/editor/algorithm_readiness.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>

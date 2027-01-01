@@ -14,51 +14,90 @@
  * network or training changes are saved before a launch, so that the program sees them.
  * Stop asks the supervised process to finish using UDP; training saves at an update boundary.
  * Kill ends it at once. Needs current ImGui, imnodes and ImPlot contexts.
+ *
+ * The class is written in several files, by subject: project_window.cpp (the frame, the menu, the page shown), then
+ * project_window_files.cpp, _readiness.cpp, _launch.cpp, _run.cpp, _viewer.cpp, _pages.cpp, _task.cpp, _overview.cpp and
+ * _top_bar.cpp.
  */
 #pragma once
 
-#include "evaluation_view.hpp"
+#include "compiled_environment.hpp"
 #include "computers_panel.hpp"
 #include "console_view.hpp"
-#include "export_panel.hpp"
-#include "graph_editor_view.hpp"
-#include "overview_view.hpp"
-#include "reward_view.hpp"
-#include "scenario_view.hpp"
-#include "side_menu.hpp"
+#include "game_viewer.hpp"
 #include "launch_settings.hpp"
-#include "studio_icons.hpp"
+#include "page_header.hpp"
+#include "random_play.hpp"
+#include "reward_view.hpp"
 #include "task_dialog.hpp"
 #include "task_view.hpp"
-#include "time_machine_view.hpp"
-#include "train_settings_view.hpp"
-#include "training_dashboard_view.hpp"
+#include "teacher_recordings.hpp"
+#include "view_layout.hpp"
 
-#include "ppokit/editor/algorithm_readiness.hpp"
+#include "ppokit/editor/console_lines.hpp"
 #include "ppokit/editor/environment_check.hpp"
 #include "ppokit/editor/file_texts.hpp"
 #include "ppokit/editor/loaded_model.hpp"
-#include "ppokit/editor/console_lines.hpp"
 #include "ppokit/editor/process.hpp"
-#include "ppokit/editor/program_failure.hpp"
-#include "ppokit/editor/reward_estimate.hpp"
 #include "ppokit/editor/task_actions.hpp"
 #include "ppokit/editor/train_start.hpp"
 #include "ppokit/editor/trained_agents.hpp"
-#include "ppokit/ipc/control.hpp"
+#include "ppokit/editor/tune_document.hpp"
+#include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/project.hpp"
+#include "ppokit/schema/task_schema.hpp"
+
+#include <imgui.h>
 
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+// The views are only named here: a file that uses one includes its header.
+namespace ppokit::core {
+enum class PpoParameter : std::size_t;
+}
+namespace ppokit::editor {
+enum class ReadinessFix : std::uint8_t;
+struct ProgramFailure;
+struct ReadinessProblem;
+struct RunGoal;
+struct SeedTrial;
+}
+namespace ppokit::ipc {
+class Supervisor;
+}
+namespace ppokit::runtime {
+struct EvaluationRecord;
+struct RunLog;
+}
+
 namespace ppokit::studio {
+
+class EvaluationView;
+class ExportPanel;
+class GraphEditorView;
+class ScenarioView;
+class TimeMachineView;
+class TrainSettingsView;
+class TrainingDashboardView;
+struct MenuEntry;
+struct OverviewFigure;
+struct OverviewGuide;
+struct OverviewModel;
+struct OverviewPart;
+struct OverviewState;
+struct ReplayRequest;
+struct TimeMachineContext;
+struct TuneContext;
 
 class ProjectWindow final
 {
@@ -92,7 +131,7 @@ public:
         /** @brief True when the view of the section says the problem itself: the frame does not repeat it there. */
         bool shownByView = false;
         /** @brief What the "Fix" button beside it does; None for a problem without one. */
-        editor::ReadinessFix fix = editor::ReadinessFix::None;
+        editor::ReadinessFix fix{};
         /** @brief True for a problem of the algorithm: one line, the detail behind "?". */
         bool readiness = false;
         /** @brief The command that solves it in a terminal, offered to copy; empty without one. */
@@ -220,7 +259,7 @@ public:
      */
     bool OpenReplayViewer(ReplayRequest const& request);
     /** @brief Whether a replay viewer waits for the previous viewer to exit before it starts. */
-    bool ReplayViewerPending() const noexcept { return pendingReplay_.has_value(); }
+    bool ReplayViewerPending() const noexcept { return pendingReplay_ != nullptr; }
     /**
      * @brief Whether one of the libraries `command` needs is not built yet: none, for a program of its own. Until it is, Train,
      *        Evaluate, Play, Build timeline and the search of settings start nothing and say
@@ -328,7 +367,7 @@ public:
     ImVec2 StopButtonCenter() const noexcept { return stopButtonCenter_; }
     GraphEditorView* Network() noexcept { return network_.get(); }
     /** @brief The view of the scenario and of the curriculum the project declares. */
-    ScenarioView& Scenario() noexcept { return scenario_; }
+    ScenarioView& Scenario() noexcept { return *scenario_; }
     TrainSettingsView* Training() noexcept { return training_.get(); }
     /** @brief The dashboard of the Run page: its tabs, its journal. */
     TrainingDashboardView& Dashboard() noexcept { return *dashboard_; }
@@ -340,7 +379,7 @@ public:
     void OpenTrainingSetting(std::string const& setting);
     EvaluationView* Evaluation() noexcept { return evaluation_.get(); }
     /** @brief The Time machine page. */
-    TimeMachineView& TimeMachine() noexcept { return timeMachine_; }
+    TimeMachineView& TimeMachine() noexcept { return *timeMachine_; }
     /** @brief The choices of the next launches ("Keep learning history", the training start...). */
     LaunchSettings& Launching() noexcept { return launchSettings_; }
     /** @brief "Computers" of the launch settings. */
@@ -402,12 +441,6 @@ private:
     bool TakeTaskChangedOutside();
     /** @brief The algorithm of the training checkpoint; empty: none, or not known. */
     std::string AlgorithmToContinue();
-    /** @brief The compiled library of the environment; empty for a Python file or before the first build. */
-    std::filesystem::path CompiledEnvironment() const;
-    /** @brief Remembers the contract the environment was compiled with, before task.json changes. */
-    void NoteCompiledContract();
-    /** @brief The command that builds the environment again, with the folder it was built in when it is known. */
-    std::string RebuildCommand() const;
     /** @brief Asks before changing the "map" of actions: the saved models no longer load. */
     void AskActionMap(std::vector<std::string> groups, std::string map);
     void DrawActionMapConfirmation();
@@ -494,8 +527,6 @@ private:
     ImVec4 PlayerPlace() const;
     /** @brief Whether the player is still over its place here, on a window wide enough for a page beside it. */
     bool PlayerFits() const;
-    /** @brief Stop the viewer independently, with a short forced-termination deadline. */
-    void RequestViewerStop();
     /** @brief On Progress, for a training that steps several environments: the one its observers (the viewer) watch. */
     void DrawWatchedEnvironment();
     /**
@@ -655,7 +686,6 @@ private:
     void ReadProgramLine(std::string line);
     char const* TaskEditBlocked() const noexcept;
     void DrawTaskDialog();
-    void InvalidateRewardProbe();
     void TaskKeyboard(bool enabled);
     void DrawRun();
     /** @brief "Open viewer" or "Close viewer", hidden for a project without a game to show; the network is read once a second. */
@@ -755,11 +785,11 @@ private:
     editor::FileTexts projectOnDisk_;
     /** @brief Why the project.json on disk is not project_: it does not read. Empty otherwise. */
     std::string projectError_;
-    ScenarioView scenario_;
+    std::unique_ptr<ScenarioView> scenario_;
     LaunchSettings launchSettings_;
     ComputersPanel computers_;
     /** @brief The Time machine page: it reads the checkpoints folder, which a reload does not move. */
-    TimeMachineView timeMachine_;
+    std::unique_ptr<TimeMachineView> timeMachine_;
     /** @brief Why the viewer cannot open a replay (no viewer, no Visualiseur); empty when it can. And when it was checked. */
     std::string replayViewerProblem_;
     std::optional<std::chrono::steady_clock::time_point> replayViewerCheckedAt_;
@@ -780,9 +810,9 @@ private:
     std::filesystem::path lastOnnxExport_;
     std::unique_ptr<TrainingDashboardView> dashboard_;
     /** @brief The Overview as last read, and when: it is read again after OverviewPeriod. */
-    OverviewModel overview_;
+    std::unique_ptr<OverviewModel> overview_;
     /** @brief Whether "How it learns" is open on the Overview, and the step it explains. */
-    OverviewState overviewState_;
+    std::unique_ptr<OverviewState> overviewState_;
     std::optional<std::chrono::steady_clock::time_point> overviewReadAt_;
     /** @brief When RefreshCurriculum last read the files of the curriculum. */
     std::optional<std::chrono::steady_clock::time_point> curriculumReadAt_;
@@ -799,10 +829,8 @@ private:
     /** @brief Environment chosen for the viewer, and the last one the training was asked to show. */
     std::uint32_t watchedEnvironment_ = 0;
     std::uint32_t requestedEnvironment_ = 0;
-    std::unique_ptr<ipc::Supervisor> viewerControl_;
-    std::optional<std::chrono::steady_clock::time_point> viewerStopAt_;
     /** @brief Replays to open once the viewer that was ended for them has exited. */
-    std::optional<ReplayRequest> pendingReplay_;
+    std::unique_ptr<ReplayRequest> pendingReplay_;
     bool escalated_ = false;
     /** @brief Whether the user asked the program in progress to stop (Stop or Kill). */
     bool userStopped_ = false;
@@ -836,26 +864,12 @@ private:
     RewardViewState rewardView_;
     /** @brief On demand only, independent of the program launched by Train. */
     editor::EnvironmentCheck environmentCheck_;
-    /** @brief The random play that measures the points of each reward (`ppokit-run rewards --probe`), and when it started. */
-    editor::Process rewardProbeProcess_;
-    std::chrono::steady_clock::time_point rewardProbeStarted_{};
-    std::vector<std::string> rewardProbeLines_;
-    bool rewardProbeRuns_ = false;
-    /** @brief What it measured; empty before, or when the game could not be played. */
-    std::optional<editor::RewardProbe> rewardProbe_;
-    /** @brief The game it measured: its task without the weights, its files and when each was written. */
-    std::string rewardProbeOf_;
-    std::optional<std::chrono::steady_clock::time_point> rewardProbeCheckedAt_;
+    /** @brief The random play that measures the points of each reward, while their page is shown. */
+    RandomPlay randomPlay_;
     ImVec2 stopButtonCenter_{};
     editor::Process process_;
     /** @brief ppokit-viewer, opened from the View button; independent of the run. */
-    editor::Process viewer_;
-    /** @brief A replay viewer runs that nothing asked to stop: an error at its end is news. */
-    bool replayViewerWatched_ = false;
-    /** @brief The same for the viewer of a live game. */
-    bool liveViewerWatched_ = false;
-    /** @brief Last message of the viewer: it may arrive some frames before the end of the program. */
-    std::string viewerMessage_;
+    GameViewer viewer_;
     std::optional<schema::ProjectCommand> running_;
     std::chrono::steady_clock::time_point started_{};
     bool stopRequested_ = false;
@@ -907,10 +921,8 @@ private:
     bool recordingTeacher_ = false;
     /** @brief The program that runs prepares the improvement of the copy (ImproveCopy). */
     bool improving_ = false;
-    /** @brief The demonstrations as last read, and what they were read from (DemonstrationsNow). */
-    mutable editor::DemonstrationSummary demonstrations_;
-    mutable std::string demonstrationsReadFrom_;
-    mutable std::optional<std::chrono::steady_clock::time_point> demonstrationsReadAt_;
+    /** @brief The demonstrations as last read (DemonstrationsNow). */
+    mutable TeacherRecordings recordings_;
     /** @brief Position and size of this window when the player was placed over its right; none for another viewer. */
     std::optional<ImVec4> playerWindow_;
     /** @brief The live viewer opens once the replay one it replaces is closed. */
@@ -973,9 +985,7 @@ private:
     /** @brief task.json before and after the last change of an action map; empty when there is none to undo. */
     std::string actionMapBefore_;
     std::string actionMapAfter_;
-    /** @brief The contract the environment was compiled with, and when; unset while nothing was changed here. */
-    std::uint64_t compiledContract_ = 0;
-    std::optional<std::filesystem::file_time_type> compiledAt_;
+    CompiledEnvironment compiledEnvironment_{project_, programs_};
     /** @brief EnvironmentOutdated() when the launch buttons were last read, to say when the build is done. */
     bool environmentOutdated_ = false;
 };

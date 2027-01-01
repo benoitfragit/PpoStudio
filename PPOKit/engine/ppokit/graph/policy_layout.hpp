@@ -14,12 +14,14 @@
 #include "ppokit/graph/graph.hpp"
 #include "ppokit/heads/action_distribution.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ppokit::graph {

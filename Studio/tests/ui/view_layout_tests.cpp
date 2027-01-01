@@ -4,11 +4,13 @@
  * @file
  * @brief The parts shared by the views, run headless: a header whose actions answer a click,
  *        a status line in plain words, settings that say "default" or offer Reset, the link
- *        to the advanced settings, and a sentence with blanks that wraps in a narrow column.
+ *        to the advanced settings, a sentence with blanks that wraps in a narrow column, and keys
+ *        that stay those of their window.
  */
 #include "page_text.hpp"
 #include "card.hpp"
 #include "form_panel.hpp"
+#include "page_keys.hpp"
 #include "segments.hpp"
 #include "step_field.hpp"
 #include "studio_icons.hpp"
@@ -981,6 +983,120 @@ void StepsAreNamedAndClicked()
     Check(told, "and says why");
 }
 
+/** @brief A context of its own, current while a page is drawn in it. */
+class OwnContext final
+{
+public:
+    OwnContext() : context_(ImGui::CreateContext())
+    {
+        ImGui::SetCurrentContext(context_);
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1400.F, 1000.F);
+        io.DeltaTime = 1.F / 60.F;
+        io.IniFilename = nullptr;
+        unsigned char* pixels = nullptr;
+        int width = 0;
+        int height = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    }
+    ~OwnContext() { ImGui::DestroyContext(context_); }
+    OwnContext(OwnContext const&) = delete;
+    OwnContext& operator=(OwnContext const&) = delete;
+
+    void Draw(std::function<void()> const& content)
+    {
+        ImGui::SetCurrentContext(context_);
+        Frame(content);
+    }
+    void Key(ImGuiKey key, bool down)
+    {
+        ImGui::SetCurrentContext(context_);
+        ImGui::GetIO().AddKeyEvent(key, down);
+    }
+
+private:
+    ImGuiContext* context_;
+};
+
+/** @brief Presses Ctrl+S in a field, which is left for it. @return The frame: the next one is to save. */
+int LeavesItsFieldToSave(OwnContext& context)
+{
+    char text[8] = "one";
+    bool saved = false;
+    auto const page = [&]() {
+        if (ImGui::GetFrameCount() == 1) ImGui::SetKeyboardFocusHere();
+        ImGui::InputText("##field", text, sizeof text);
+        saved = studio::SavePressed() || saved;
+    };
+    for (int frame = 0; frame < 3; ++frame) context.Draw(page);
+    bool typing = false;
+    context.Draw([&]() { page(); typing = ImGui::GetIO().WantTextInput; });
+    Check(typing, "the field has the cursor");
+    context.Key(ImGuiMod_Ctrl, true);
+    context.Key(ImGuiKey_S, true);
+    int left = 0;
+    context.Draw([&]() {
+        page();
+        left = ImGui::GetFrameCount();
+        typing = ImGui::GetActiveID() != 0;
+    });
+    Check(!saved && !typing, "Ctrl+S leaves the field first");
+    return left;
+}
+
+/** @brief A window opened after another one, or beside it, knows nothing of the keys pressed in that one. */
+void TheKeysOfAWindowAreItsOwn()
+{
+    int left = 0;
+    {
+        OwnContext first;
+        left = LeavesItsFieldToSave(first);
+    }
+    {
+        OwnContext second;
+        while (ImGui::GetFrameCount() < left) second.Draw([] {});
+        bool saved = false;
+        second.Draw([&]() { saved = studio::SavePressed(); });
+        Check(!saved, "a window does not save for the keys of the one before it");
+    }
+    {
+        OwnContext first;
+        OwnContext second;
+        LeavesItsFieldToSave(first);
+        bool saved = false;
+        second.Draw([&]() { saved = studio::SavePressed(); });
+        Check(!saved, "nor for those of the one beside it");
+        first.Draw([&]() { saved = studio::SavePressed(); });
+        Check(saved, "which saves at its next frame");
+    }
+
+    auto const menu = []() {
+        if (ImGui::GetFrameCount() == 1) ImGui::OpenPopup("menu");
+        if (ImGui::BeginPopup("menu"))
+        {
+            ImGui::TextUnformatted("choice");
+            ImGui::EndPopup();
+        }
+        studio::CloseMenuOnEscape();
+    };
+    auto const menuIsOpen = [] { return ImGui::GetCurrentContext()->OpenPopupStack.Size == 1; };
+    {
+        OwnContext first;
+        first.Draw(menu);
+        first.Draw(menu);
+        Check(menuIsOpen(), "a menu is open");
+    }
+    OwnContext second;
+    second.Key(ImGuiKey_Escape, true);
+    second.Draw(menu);
+    Check(menuIsOpen(), "Escape does not close the menu that opens with it, whatever was open in the window before");
+    second.Key(ImGuiKey_Escape, false);
+    second.Draw(menu);
+    second.Key(ImGuiKey_Escape, true);
+    second.Draw(menu);
+    Check(!menuIsOpen(), "the next one does");
+}
+
 int Run()
 {
     IMGUI_CHECKVERSION();
@@ -1029,6 +1145,7 @@ int Run()
 
     ImNodes::DestroyContext();
     ImGui::DestroyContext();
+    TheKeysOfAWindowAreItsOwn();
     return failures;
 }
 

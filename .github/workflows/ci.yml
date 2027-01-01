@@ -10,6 +10,7 @@
 # - the fetched dependencies are cached (keyed on cmake/Dependencies.cmake) and the
 #   compilations go through a compiler cache (ccache on Linux, sccache on Windows).
 # A third job builds and tests in 32 bits on Linux, without the desktop programs.
+# A fourth one builds and tests with Clang on Linux, and stops there: one more Linux job, kept short by its own ccache.
 # Besides the tests, the installed ppokit-run trains the Pong example (examples/pong/project) to a
 # passing evaluation: a few seconds that check the learner still learns. The templates of the
 # installed ppokit-new are generated, each is built from its own folder with the lines that
@@ -645,6 +646,60 @@ jobs:
 
       - name: Check that the programs are 32-bit ones
         run: file build/ppokit-run build/ppokit_graph_network.so | tee /dev/stderr | grep -c 'ELF 32-bit' | grep -x 2
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel $(nproc)
+
+  # The same code seen by another compiler: its warnings, and the tests without the steps that follow them in the first job.
+  linux-clang:
+    name: Linux Clang (${{ inputs.configuration || 'Release' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      # Two commits: the one that the pull request makes, and the one before, which the format is compared with.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Cache the fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-v2-ninja-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Linux packages (raylib's X11 and OpenGL headers, ccache, Clang and its formatter)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build ccache clang clang-format libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libgl1-mesa-dev
+
+      # For information: the lines of this pull request that .clang-format would write in another way. It never stops the job.
+      - name: Format of the changed lines
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python3 tests/format_diff.py --markdown HEAD^1 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-clang-${{ env.CONFIGURATION }}-${{ github.sha }}
+          restore-keys: ccache-clang-${{ env.CONFIGURATION }}-
+
+      - name: Configure
+        run: |
+          warnings=""
+          if [ "$CONFIGURATION" = "Release" ]; then warnings="-DPPOSTUDIO_WARNINGS_AS_ERRORS=ON"; fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=$CONFIGURATION \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DPPOSTUDIO_BUILD_TESTS=ON \
+            -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $warnings
+
+      - name: Build
+        # Every error of a push in one run, not the first ones only.
+        run: cmake --build build --parallel -- -k 0
 
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel $(nproc)

@@ -13,6 +13,7 @@
 #include "ppokit/graph/blocks_extra.hpp"
 #include "ppokit/graph/graph.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <random>

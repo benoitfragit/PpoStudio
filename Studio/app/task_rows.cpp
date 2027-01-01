@@ -51,7 +51,7 @@ Words const& WordsOf(TaskSection section)
 /** @brief Keeps what a name accepts while it is typed: a space becomes '_'; a list keeps its commas and its spaces too. */
 int KeepNameLetters(ImGuiInputTextCallbackData* data)
 {
-    bool const list = data->UserData != nullptr;
+    bool const list = *static_cast<bool const*>(data->UserData);
     ImWchar const letter = data->EventChar;
     if (list && (letter == ',' || letter == ' ')) return 0;
     if (letter == ' ' || letter == '-')
@@ -66,10 +66,9 @@ int KeepNameLetters(ImGuiInputTextCallbackData* data)
 template<std::size_t Size>
 bool NamesField(char const* id, char const* hint, std::array<char, Size>& text, bool list)
 {
-    static bool isList = true;
     ImGui::SetNextItemWidth(-1.F);
     return ImGui::InputTextWithHint(id, hint, text.data(), text.size(),
-        ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_EnterReturnsTrue, &KeepNameLetters, list ? &isList : nullptr);
+        ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_EnterReturnsTrue, &KeepNameLetters, &list);
 }
 
 /** @brief Whether Enter closed the number drawn last. */

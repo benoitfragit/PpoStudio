@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The style that the C++ files already have: each value is the one that changed the fewest of their lines (clang-format 18).
+# For the lines that you write: python3 tests/format_diff.py. Do not format whole files: what a change does would be lost.
+BasedOnStyle: LLVM
+Standard: c++17
+IndentWidth: 4
+AccessModifierOffset: -4
+# The author breaks the lines, near 140 characters at most (.editorconfig). A limit here would join or cut lines that are
+# fine: 120 changes six times as many of them.
+ColumnLimit: 0
+AlignAfterOpenBracket: DontAlign
+AlignOperands: DontAlign
+BreakBeforeBinaryOperators: NonAssignment
+AlignTrailingComments:
+  Kind: Leave
+PointerAlignment: Left
+SpaceAfterTemplateKeyword: false
+# A short statement stays on the line of its "if", "for" or "case"; a block has its braces on their own lines.
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortCaseLabelsOnASingleLine: true
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: true
+  AfterClass: true
+  AfterControlStatement: Always
+  AfterEnum: true
+  AfterFunction: true
+  AfterNamespace: false
+  AfterStruct: true
+  AfterUnion: true
+  AfterExternBlock: false
+  BeforeCatch: true
+  BeforeElse: true
+  BeforeLambdaBody: false
+  BeforeWhile: false
+  SplitEmptyFunction: false
+  SplitEmptyRecord: false
+  SplitEmptyNamespace: false
+# The order of the headers and of the "using" lines is the one of the author.
+SortIncludes: Never
+SortUsingDeclarations: Never
+ReflowComments: false

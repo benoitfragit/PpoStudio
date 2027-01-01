@@ -132,10 +132,12 @@ void FollowsTheNames()
     Check(seen(second).empty() && Text(InputFeatureNames(document, Task(), Network::Actor, "nobody")).empty(),
         "an unfinished drawing gives no name");
 
+    // The block first: SeenFrom copies the document, and a compiler may do it before it evaluates the other arguments.
     GraphDocument critic;
-    Check(SeenFrom(critic, Network::Critic, Input(critic, Network::Critic, "critic.world")) == "score, wind",
-        "the critic input has names too");
-    Check(SeenFrom(critic, Network::Critic, Input(critic, Network::Critic, "action")) == "pitch, roll",
+    std::string const world = Input(critic, Network::Critic, "critic.world");
+    std::string const action = Input(critic, Network::Critic, "action");
+    Check(SeenFrom(critic, Network::Critic, world) == "score, wind", "the critic input has names too");
+    Check(SeenFrom(critic, Network::Critic, action) == "pitch, roll",
         "and the action a critic judges");
 }
 
@@ -158,7 +160,8 @@ void TellsSameNamesApart()
     std::string seen = SeenFrom(document, Network::Actor, joined);
     Check(seen == flight + ".airspeed, altitude, " + other + ".airspeed, climb",
         "the same value read by two blocks is said with its block, got " + seen);
-    seen = SeenFrom(document, Network::Actor, kept(clock, Json::array({0, 0})));
+    std::string const copied = kept(clock, Json::array({0, 0}));
+    seen = SeenFrom(document, Network::Actor, copied);
     Check(seen == "time, time (2)", "a value copied by one block is numbered, got " + seen);
 }
 
