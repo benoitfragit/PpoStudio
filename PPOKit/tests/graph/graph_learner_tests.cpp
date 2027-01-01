@@ -413,6 +413,41 @@ std::filesystem::path WriteConvolutionGraph(std::filesystem::path const& folder)
     return path;
 }
 
+/** @brief A wide feature map need not be held for all 64 rows of a PPO minibatch at once. */
+void LargeConvolutionSplitsPasses()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_large_convolution";
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const path = folder / "graph.json";
+    std::ofstream(path) << R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "state": { "type": "input", "from": "observation.state" },
+          "map":   { "type": "dense", "width": 4096 },
+          "grid":  { "type": "conv2d", "height": 64, "width": 64, "filters": 17, "kernel": 1,
+                     "activation": "relu" },
+          "move":  { "type": "gaussian_head" },
+          "press": { "type": "bernoulli_head" }
+        },
+        "edges": [ ["state", "map"], ["map", "grid"], ["grid", "move"], ["grid", "press"] ]
+      },
+      "critic": {
+        "nodes": {
+          "state": { "type": "input", "from": "observation.state" },
+          "value": { "type": "value" }
+        },
+        "edges": [ ["state", "value"] ]
+      }
+    })";
+    auto learner = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, path.string().c_str(), SwitchSettings());
+    std::size_t const rows = learner.Actor().ReservedRows();
+    Check(rows > 0 && rows < ppokit::graph::GraphLearnerCore::DefaultBatchRows
+            && rows == learner.Critic().ReservedRows(),
+        "large convolutions limit storage for both graphs without changing the PPO minibatch");
+    std::filesystem::remove_all(folder);
+}
+
 /**
  * @brief Networks with convolutions train like the others: any number of rows per batch
  *        gives the same training bit for bit, and a training saved and resumed continues
@@ -1483,6 +1518,7 @@ int main()
         SharedTrunkLearns();
         SharedResumeIsExact();
         BatchRowsDoNotChangeTraining();
+        LargeConvolutionSplitsPasses();
         ConvolutionTrainingIsExact();
         Check(ThrowsWith(&SharedWithTwoLearningRates, "set critic_learning_rate to actor_learning_rate"),
             "shared: one optimizer, one learning rate");
