@@ -148,6 +148,7 @@ struct EngineAgent final
             policy.emplace(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
                 schema::MakePolicyLayout(graphs, task), core::InferenceSettings(plan.Settings()),
                 task.observation.size, task.actionSize);
+            policy->PrepareForInference();
             policy->LoadPolicy(project.Policy(), identity);
             return;
         }

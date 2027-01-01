@@ -495,6 +495,12 @@ public:
      * Use CriticProbes to probe the critic without giving up the kept value.
      */
     Graph& Critic() noexcept;
+    /** @brief Permanently release training storage for a learner opened only to play a policy. */
+    void PrepareForInference() noexcept
+    {
+        actor_.PrepareForInference();
+        critic_.PrepareForInference();
+    }
 
 private:
     /** @brief Shares the environments of a rollout between learners: it reads and fills what follows. */
