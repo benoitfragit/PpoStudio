@@ -295,7 +295,7 @@ void Catalog()
         documented = documented && std::string(info.help).size() > 20 && std::string(info.title).size() > 2
             && std::string(info.category).size() > 2;
     }
-    Check(editor::BlockCatalog().size() == 22 && documented, "every block type has a family, a title and a tooltip");
+    Check(editor::BlockCatalog().size() == 23 && documented, "every block type has a family, a title and a tooltip");
     Check(std::string(editor::FindBlock("mlp")->category) == "Dense" && std::string(editor::FindBlock("gru")->category) == "Memory"
             && std::string(editor::FindBlock("conv1d")->category) == std::string(editor::FindBlock("conv2d")->category),
         "blocks of the same kind share a family");
@@ -639,6 +639,94 @@ void ExtendedParameters()
     Check(refused, "the type cannot be changed through several parameters either");
 }
 
+/** @brief The one wire on a port of a block: its source, or nothing when there is none or several. */
+std::string SourceOf(GraphDocument const& document, std::string const& target, std::string const& port)
+{
+    std::string source;
+    std::size_t wires = 0;
+    for (editor::EditorEdge const& edge : document.At(Network::Actor).edges)
+    {
+        if (edge.target != target || edge.port != port) continue;
+        source = edge.source;
+        ++wires;
+    }
+    return wires == 1 ? source : std::string();
+}
+
+/**
+ * @brief A dynamic range drawn from the palette: wired, rewired, its mode changed, removed, undone, redone, saved
+ *        and opened again. Margins that no longer fit the next block are reported, not launched.
+ */
+void DynamicRange()
+{
+    auto const task = schema::LoadTaskSchema(PPOKIT_DYNAMIC_RANGE "/task.json");
+    GraphDocument document = GraphDocument::Open(ReadFile(PPOKIT_DYNAMIC_RANGE "/network.json"));
+    Check(document.Validate(task).valid && document.Validate(task).actorShapes["range"] == graph::Shape::Vector(2),
+        "dynamic range: the fixture validates: " + document.Validate(task).message);
+    for (char const* const file : {PPOKIT_DYNAMIC_RANGE "/network.json", PPOKIT_TEAM_GRAPH_PROJECT "/network.json", PPOKIT_BLUE_GRAPH_BLOCKS})
+    {
+        std::string const text = ReadFile(file);
+        Check(GraphDocument::Open(text).GraphJson() == nlohmann::ordered_json::parse(text).dump(2) + "\n",
+            std::string("dynamic range: opened and saved, a network keeps every byte of its content: ") + file);
+    }
+
+    document.RemoveNode(Network::Actor, "range");
+    Check(!document.Validate(task).valid, "dynamic range: the network misses the block removed");
+    std::string const range = document.AddNode(Network::Actor, BlockType::DynamicRange, {480, 0});
+    auto const parameters = [&document] { return document.At(Network::Actor).nodes.back().parameters.dump(); };
+    Check(range == "dynamic_range_1" && parameters() == R"({"mode":"relative"})", "dynamic range: a new block is relative: " + parameters());
+    document.Connect(Network::Actor, range, "trunk", "");
+    document.Connect(Network::Actor, "speed", range, "value");
+    document.Connect(Network::Actor, "minimum", range, "minimum");
+    editor::Validation const open = document.Validate(task);
+    Check(!open.valid && open.node == range && open.field == "maximum" && open.detail.find("select") != std::string::npos,
+        "dynamic range: a port without a wire is located, with what to wire to it: " + open.message);
+    document.Connect(Network::Actor, "minimum", range, "maximum");
+    editor::Validation const twice = document.Validate(task);
+    Check(!twice.valid && twice.node == range && twice.field == "maximum", "dynamic range: a field read twice is located: " + twice.message);
+    document.Connect(Network::Actor, "maximum", range, "maximum");
+    Check(SourceOf(document, range, "maximum") == "maximum" && document.Validate(task).valid
+            && document.Validate(task).actorShapes[range] == graph::Shape::Vector(1),
+        "dynamic range: a port rewired has its last wire only: " + document.Validate(task).message);
+
+    std::string const relative = document.GraphJson();
+    document.SetParameters(Network::Actor, range, {{"mode", "margins"}, {"scale", 1}});
+    std::string const margins = document.GraphJson();
+    Check(document.Validate(task).valid && document.Validate(task).actorShapes[range] == graph::Shape::Vector(2),
+        "dynamic range: the margins are two values: " + document.Validate(task).message);
+    document.SetParameters(Network::Actor, range, {{"mode", "centered"}, {"scale", nullptr}});
+    Check(parameters() == R"({"mode":"centered"})" && document.Validate(task).valid, "dynamic range: another mode has no scale");
+    document.Undo();
+    Check(document.GraphJson() == margins, "dynamic range: one undo brings the margins and their scale back");
+    GraphDocument const reopened = GraphDocument::Open(margins, document.LayoutJson());
+    Check(reopened.GraphJson() == margins && reopened.LayoutJson() == document.LayoutJson() && reopened.Validate(task).valid,
+        "dynamic range: saved and opened again, it is the same");
+    document.Undo();
+    Check(document.GraphJson() == relative, "dynamic range: one undo takes both away");
+    document.Redo();
+    Check(document.GraphJson() == margins, "dynamic range: redo writes both");
+    document.RemoveNode(Network::Actor, range);
+    Check(SourceOf(document, range, "value").empty() && SourceOf(document, "trunk", "").empty(), "dynamic range: removed with its wires");
+    document.Undo();
+    Check(document.GraphJson() == margins, "dynamic range: one undo brings the block and its wires back");
+    document.SetParameter(Network::Actor, range, "scale", -5.0);
+    editor::Validation const negative = document.Validate(task);
+    Check(!negative.valid && negative.node == range && negative.field == "scale" && parameters().find("-5") != std::string::npos,
+        "dynamic range: a wrong scale is kept and located: " + negative.message);
+    document.Undo();
+
+    // One value can be added to one value; the two margins cannot.
+    document.Undo();
+    std::string const sum = document.AddNode(Network::Actor, BlockType::Add, {600, 0});
+    document.Connect(Network::Actor, range, sum, "in1");
+    document.Connect(Network::Actor, "speed", sum, "in2");
+    document.Connect(Network::Actor, sum, "trunk", "");
+    Check(document.Validate(task).valid, "dynamic range: one value fits an add: " + document.Validate(task).message);
+    document.SetParameters(Network::Actor, range, {{"mode", "margins"}, {"scale", 1}});
+    editor::Validation const wide = document.Validate(task);
+    Check(!wide.valid && wide.node == sum, "dynamic range: margins too wide for an add are reported on it: " + wide.message);
+}
+
 /** @brief A critic block that shares an actor block follows its name; one undo brings both names back. */
 void SharedBlocks()
 {
@@ -773,6 +861,7 @@ int main()
         Components(corridor);
         Observers(schema::LoadTaskSchema(PPOKIT_OBSERVER_TASK));
         SharedBlocks();
+        DynamicRange();
         TeamCritic();
         HeadsInPlainWords();
     }

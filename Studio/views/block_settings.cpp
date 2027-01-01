@@ -42,6 +42,9 @@ constexpr int WidthFastStep = 32;
 /** @brief How the real-number fields show their value. */
 constexpr char const* MaskFillFormat = "%.10g";
 constexpr char const* LogStdFormat = "%.3f";
+constexpr char const* RangeScaleFormat = "%.10g";
+/** @brief After the scale of a dynamic range: the project does not say which unit it is. */
+constexpr char const* ScaleUnit = "input unit";
 /** @brief Text of the epsilon of a layer normalization, e.g. 1.0e-05. */
 constexpr char const* EpsilonFormat = "%.1e";
 /** @brief Longest text of a number shown by a field (a float written with "%.3f" has at most 43 characters). */
@@ -159,11 +162,12 @@ void CopyToBuffer(std::array<char, Size>& buffer, std::string const& text)
     std::snprintf(buffer.data(), buffer.size(), "%s", text.c_str());
 }
 
-/** @brief A choice of a setting, as network.json writes it, and what it does. */
+/** @brief A choice of a setting, as network.json writes it, what it does, and its name when it has another one. */
 struct Choice final
 {
     char const* value;
     char const* help;
+    char const* label = nullptr;
 };
 
 constexpr Choice ActivationChoices[] = {
@@ -193,6 +197,13 @@ constexpr Choice GridPaddingChoices[] = {
     {"zero", "Zeros beyond the sides: the size is kept at stride 1."},
     {"circular_width", "The first and last columns are joined (a lidar over 360 degrees), zeros above and below."},
 };
+constexpr Choice RangeChoices[] = {
+    {"relative", "(value - minimum) / (maximum - minimum): 0 at the minimum, 1 at the maximum, beyond them outside the limits.",
+        RelativeRangeLabel},
+    {"centered", "0 in the middle, -1 at the minimum, 1 at the maximum, beyond them outside the limits.", CenteredRangeLabel},
+    {"margins", "Two values: (value - minimum) / scale, then (maximum - value) / scale. Negative once a limit is passed.",
+        MarginsRangeLabel},
+};
 constexpr Choice LogStdChoices[] = {
     {"parameter", "One learned log-std per action, the same in every state."},
     {"state", "A dense layer gives it from the input of the head, kept between min and max."},
@@ -203,10 +214,13 @@ template<std::size_t Count>
 char const* ChoiceField(char const* id, std::string const& shown, Choice const (&choices)[Count])
 {
     char const* chosen = nullptr;
-    if (!ImGui::BeginCombo(id, shown.c_str())) return nullptr;
+    auto const nameOf = [](Choice const& choice) { return choice.label != nullptr ? choice.label : choice.value; };
+    auto const current = std::find_if(std::begin(choices), std::end(choices),
+        [&shown](Choice const& choice) { return shown == choice.value; });
+    if (!ImGui::BeginCombo(id, current != std::end(choices) ? nameOf(*current) : shown.c_str())) return nullptr;
     for (Choice const& choice : choices)
     {
-        if (ImGui::Selectable(choice.value, shown == choice.value) && shown != choice.value) chosen = choice.value;
+        if (ImGui::Selectable(nameOf(choice), shown == choice.value) && shown != choice.value) chosen = choice.value;
         ItemTooltip(choice.help);
     }
     ImGui::EndCombo();
@@ -266,7 +280,7 @@ bool BlockSettings::DrawName(editor::EditorNode const& node)
 
 void BlockSettings::DrawOutput(editor::EditorNode const& node)
 {
-    std::string const shape = ShapeText(edits_.LastValidation(), edits_.ShownNetwork(), node.name);
+    std::string const shape = OutputText(edits_.LastValidation(), edits_.ShownNetwork(), node);
     PanelValue("Output", shape.empty() ? "not known yet" : shape,
         shape.empty() ? "Known once the network has no problem." : nullptr);
     std::string const layout = LayoutText(edits_.LastValidation(), edits_.ShownNetwork(), node.name);
@@ -442,6 +456,7 @@ void BlockSettings::DrawExtraParameters(editor::EditorNode const& node, schema::
             "at every step.");
     }
     if (type == schema::BlockType::Pool2d) DrawGridPool(node);
+    if (type == schema::BlockType::DynamicRange) DrawDynamicRange(node);
 }
 
 void BlockSettings::DrawEpsilon(editor::EditorNode const& node)
@@ -476,6 +491,44 @@ void BlockSettings::DrawGridPool(editor::EditorNode const& node)
     DrawCount(node, "Kernel", "kernel", 0, "Side of the square window an output reads: 2 is usual.");
     DrawCount(node, "Stride", "stride", CountParameter(node, "kernel", 1),
         "Rows and columns between two windows. As large as Kernel, they are side by side; smaller, they overlap.");
+}
+
+void BlockSettings::DrawDynamicRange(editor::EditorNode const& node)
+{
+    std::string const shown = RangeModeOf(node);
+    PanelName("Mode", editor::FindBlock(node.type)->help);
+    if (char const* const mode = ChoiceField("##Mode", shown, RangeChoices))
+    {
+        // The margins need a scale, 1 changes nothing; the other modes refuse one.
+        bool const margins = std::string_view(mode) == "margins";
+        SetTogether(node.name, {{"mode", mode}, {"scale", margins ? nlohmann::ordered_json(1) : nlohmann::ordered_json()}});
+        return;
+    }
+    if (shown == "margins") DrawRangeScale(node);
+}
+
+void BlockSettings::DrawRangeScale(editor::EditorNode const& node)
+{
+    auto const written = node.parameters.find("scale");
+    bool const known = written != node.parameters.end() && written->is_number();
+    // A scale that is missing or not a number is shown as 0, which is refused too: it is to be typed.
+    double const shown = known ? written->get<double>() : 0.0;
+    nlohmann::ordered_json const stored = written != node.parameters.end() ? *written : nlohmann::ordered_json();
+    nlohmann::ordered_json const* const held = HeldNumber(node, "scale");
+    double scale = held != nullptr && held->is_number() ? held->get<double>() : shown;
+    PanelName("Scale", "Both margins are divided by it: 1 leaves them as they are. A positive number, in the unit of the input.");
+    float const gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    ImGui::SetNextItemWidth(-(ImGui::CalcTextSize(ScaleUnit).x + gap));
+    BeginNumberField(node);
+    if (ImGui::InputDouble("##Scale", &scale, 0.0, 0.0, RangeScaleFormat))
+    {
+        // A scale of zero or below is kept: the block says what is wrong with it until it is corrected.
+        HoldNumber(node, "scale", stored, ShowsTheSame(RangeScaleFormat, scale, shown) ? stored : nlohmann::ordered_json(scale),
+            std::isfinite(scale) ? std::string() : std::string("Scale: a positive finite number, e.g. 100"));
+    }
+    EndNumberField();
+    ImGui::SameLine(0.F, gap);
+    ImGui::TextDisabled("%s", ScaleUnit);
 }
 
 void BlockSettings::DrawWholeNumber(editor::EditorNode const& node, char const* label, char const* key, int fallback,

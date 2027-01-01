@@ -54,6 +54,34 @@ bool HasOutputPin(Network network, editor::BlockInfo const* info) noexcept
     return info == nullptr || !IsHead(info->type);
 }
 
+bool IsDynamicRange(editor::EditorNode const& node)
+{
+    return node.type == schema::BlockTypeName(schema::BlockType::DynamicRange);
+}
+
+std::string RangeModeOf(editor::EditorNode const& node)
+{
+    auto const found = node.parameters.find("mode");
+    if (found == node.parameters.end()) return "relative";
+    return found->is_string() ? found->get<std::string>() : found->dump();
+}
+
+std::string RangeModeLabel(editor::EditorNode const& node)
+{
+    std::string const mode = RangeModeOf(node);
+    if (mode == "relative") return RelativeRangeLabel;
+    if (mode == "centered") return CenteredRangeLabel;
+    return mode == "margins" ? MarginsRangeLabel : mode;
+}
+
+std::string PortLabel(editor::EditorNode const& node, std::string const& port)
+{
+    if (!IsDynamicRange(node)) return port;
+    if (port == "value") return "Value";
+    if (port == "minimum") return "Minimum";
+    return port == "maximum" ? "Maximum" : port;
+}
+
 std::string StoredPort(std::string const& port)
 {
     return port == "in" ? std::string() : port;
@@ -110,6 +138,15 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
     auto const& shapes = network == Network::Actor ? validation.actorShapes : validation.criticShapes;
     auto const shape = shapes.find(node);
     return shape == shapes.end() ? std::string() : graph::Describe(shape->second);
+}
+
+std::string OutputText(editor::Validation const& validation, Network network, editor::EditorNode const& node)
+{
+    std::string const shape = ShapeText(validation, network, node.name);
+    if (!shape.empty() || !IsDynamicRange(node)) return shape;
+    std::string const mode = RangeModeOf(node);
+    if (mode == "margins") return graph::Describe(graph::Shape::Vector(2));
+    return mode == "relative" || mode == "centered" ? graph::Describe(graph::Shape::Vector(1)) : std::string();
 }
 
 std::string LayoutText(editor::Validation const& validation, Network network, std::string const& node)

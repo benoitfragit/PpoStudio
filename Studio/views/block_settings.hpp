@@ -123,6 +123,9 @@ private:
     void DrawExtraParameters(editor::EditorNode const& node, schema::BlockType type);
     void DrawEpsilon(editor::EditorNode const& node);
     void DrawGridPool(editor::EditorNode const& node);
+    /** @brief Mode of a dynamic range and, for the margins only, their scale. */
+    void DrawDynamicRange(editor::EditorNode const& node);
+    void DrawRangeScale(editor::EditorNode const& node);
     /** @brief How encoders, pools and attention treat absent entities (their mask fill). */
     void DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type);
     void DrawMaskFill(editor::EditorNode const& node);
