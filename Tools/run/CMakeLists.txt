@@ -4,22 +4,42 @@
 # Everything but its main() is a library, which the tests link too.
 add_library(ppokit_run_core STATIC
     actors.cpp
+    bench_command.cpp
+    bench_project.cpp
     campaign.cpp
     campaign_player.cpp
+    campaign_report.cpp
     collection.cpp
     collection_training.cpp
+    demonstrate_command.cpp
     demonstration_tools.cpp
+    eval_command.cpp
+    evaluation_recording.cpp
+    improve_command.cpp
     improve_tools.cpp
     json_files.cpp
     measured_training.cpp
     opponents.cpp
+    play_command.cpp
+    policy_choice.cpp
     ppokit_run_tools.cpp
     process_control.cpp
     project_copy.cpp
+    project_setup.cpp
     reward_probe.cpp
+    reward_weights.cpp
     run_options.cpp
+    timeline_command.cpp
+    train_command.cpp
     trainee.cpp
+    training_checks.cpp
+    training_curriculum.cpp
+    training_messages.cpp
+    training_publication.cpp
+    training_run.cpp
+    training_start.cpp
     training_state.cpp
+    transfer_command.cpp
     trial_sharing.cpp
     trials.cpp)
 add_library(PPOKit::RunCore ALIAS ppokit_run_core)
@@ -39,6 +59,7 @@ if (PPOSTUDIO_BUILD_DISTRIBUTED)
         computers_command.cpp
         computers_measure.cpp
         computers_session.cpp
+        estimate_command.cpp
         shared_campaigns.cpp
         trial_computers.cpp
         trial_messages.cpp
@@ -49,8 +70,7 @@ endif()
 
 add_executable(ppokit-run main.cpp)
 target_link_libraries(ppokit-run PRIVATE PPOKit::RunCore)
-target_compile_definitions(ppokit-run PRIVATE PPOKIT_PROGRAM_REGISTRY="${PPOSTUDIO_PROGRAM_REGISTRY}"
-    PPOSTUDIO_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(ppokit-run PRIVATE PPOSTUDIO_VERSION="${PROJECT_VERSION}")
 ppostudio_program(ppokit-run)
 ppokit_register_program(ppokit-run)
 # Loaded when a project starts, never linked.
