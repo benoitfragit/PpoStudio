@@ -298,6 +298,21 @@ void CodesTriedInALoop(std::uint16_t port)
     Check(!hub.Next(0ms), "nobody came in");
 }
 
+/** @brief Whether the other end still holds `stream`, which has nothing to read. */
+bool IsOpen(std::unique_ptr<transport::ByteStream> const& stream)
+{
+    std::uint8_t byte = 0;
+    try
+    {
+        stream->Read(&byte, 1, 0ms);
+        return true;
+    }
+    catch (transport::StreamClosed const&)
+    {
+        return false;
+    }
+}
+
 /** @brief Someone who connects many times and says nothing: the places are left for the others. */
 void SilentConnections(std::uint16_t port)
 {
@@ -309,22 +324,98 @@ void SilentConnections(std::uint16_t port)
     coordinator::Hub hub(std::move(settings));
     std::vector<std::unique_ptr<transport::ByteStream>> silent;
     for (std::size_t count = 0; count < coordinator::Hub::MaximumPending; ++count) silent.push_back(transport::Connect({0x7F000001U, hub.Port()}, 2s));
-    auto const isOpen = [](std::unique_ptr<transport::ByteStream> const& stream) {
-        std::uint8_t byte = 0;
-        try
-        {
-            stream->Read(&byte, 1, 0ms);
-            return true;
-        }
-        catch (transport::StreamClosed const&)
-        {
-            return false;
-        }
-    };
     // They are taken in order: once the last one is closed, the fate of each is known.
-    Await([&] { return !isOpen(silent.back()); });
-    auto const open = static_cast<std::size_t>(std::count_if(silent.begin(), silent.end(), isOpen));
+    Await([&] { return !IsOpen(silent.back()); });
+    auto const open = static_cast<std::size_t>(std::count_if(silent.begin(), silent.end(), IsOpen));
     Check(open == coordinator::Hub::MaximumPendingFromOne, "an address does not take every place (" + std::to_string(open) + ")");
+}
+
+/** @brief What a hub that is going away must not wait for. */
+constexpr std::chrono::seconds LongHandshake{30};
+/** @brief Far above what a loaded computer needs to end a few threads, far below LongHandshake. */
+constexpr std::chrono::seconds ShortStop{3};
+
+coordinator::HubSettings PatientHub(std::uint16_t port)
+{
+    coordinator::HubSettings settings;
+    settings.network = {port, true};
+    settings.codeFor = [](protocol::Announcement const&) { return protection::PairingCode::Parse("K7QM4TXB9RWD2HPC"); };
+    settings.offers = settings.takes = [](protocol::Announcement const&) { return true; };
+    settings.channel.handshake = LongHandshake;
+    return settings;
+}
+
+/** @brief The hub goes away at once, whoever is being greeted and however far the greeting went. */
+void HubStopsDuringGreetings(std::uint16_t port)
+{
+    Bytes const greeting = protocol::Encode(protocol::WorkerGreeting{});
+    Bytes framed = protocol::WireWriter().Number(static_cast<std::uint32_t>(greeting.size())).Take();
+    framed.insert(framed.end(), greeting.begin(), greeting.end());
+    struct Peer final
+    {
+        char const* name;
+        /** @brief The bytes it says before it stops. */
+        std::size_t said;
+    };
+    for (Peer const& peer : {Peer{"says nothing", 0}, Peer{"stops in the middle of a word", framed.size() / 2}, Peer{"stops halfway", framed.size()}})
+    {
+        auto hub = std::make_unique<coordinator::Hub>(PatientHub(port));
+        std::vector<std::unique_ptr<transport::ByteStream>> streams;
+        for (std::size_t count = 0; count < coordinator::Hub::MaximumPendingFromOne; ++count)
+        {
+            streams.push_back(transport::Connect({0x7F000001U, hub->Port()}, 2s));
+            if (peer.said > 0) streams.back()->Write(framed.data(), peer.said, 2s);
+        }
+        // They are taken in order: once one too many is closed, those before it are being greeted.
+        auto const last = transport::Connect({0x7F000001U, hub->Port()}, 2s);
+        Check(Await([&] { return !IsOpen(last); }), "one connection too many is closed");
+        if (peer.said == framed.size())
+            for (auto const& stream : streams)
+            {
+                std::uint8_t byte = 0;
+                Check(stream->Read(&byte, 1, 20s) == 1, "the hub answers, and waits for a proof");
+            }
+        auto const waited = Timed([&] { hub.reset(); });
+        Check(waited < ShortStop, std::string("a computer that ") + peer.name + " does not hold the hub ("
+            + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(waited).count()) + " ms)");
+    }
+}
+
+/** @brief The hub goes away at any moment of its greetings; a channel it gave before stays open. */
+void HubStopsAtAnyMoment(std::uint16_t port)
+{
+    transport::Caller const caller{{}, protection::PairingCode::Parse("K7QM4TXB9RWD2HPC")};
+    for (int turn = 0; turn < 8; ++turn)
+    {
+        auto hub = std::make_unique<coordinator::Hub>(PatientHub(port));
+        std::uint16_t const offered = hub->Port();
+        auto const call = [&] { return transport::Call(transport::Connect({0x7F000001U, offered}, 2s), caller, protection::SodiumProtection(), {}).channel; };
+        auto const mine = call();
+        auto arrival = hub->Next(20s);
+        Check(arrival.has_value(), "a worker comes in");
+        if (!arrival) return;
+        std::atomic<bool> stop{false};
+        std::vector<std::thread> callers;
+        for (int count = 0; count < 3; ++count)
+            callers.emplace_back([&] {
+                while (!stop)
+                {
+                    try
+                    {
+                        call();
+                    }
+                    catch (std::exception const&) {}
+                }
+            });
+        std::this_thread::sleep_for(std::chrono::milliseconds(2 * turn));
+        auto const waited = Timed([&] { hub.reset(); });
+        stop = true;
+        for (std::thread& thread : callers) thread.join();
+        Check(waited < ShortStop, "the hub goes away at once");
+        mine->Send({1, 2, 3});
+        auto const received = arrival->channel->Receive(20s);
+        Check(received && *received == Bytes({1, 2, 3}), "the channel it gave stays open");
+    }
 }
 
 /**
@@ -550,6 +641,8 @@ int main(int argc, char** argv)
             FormerCommand(port);
             CodesTriedInALoop(port);
             SilentConnections(port);
+            HubStopsDuringGreetings(port);
+            HubStopsAtAnyMoment(port);
             OffersOfAStranger(port, worker, folder.Path());
             ComputersOfANetwork(fs::absolute(fs::u8path(argv[0])), worker, folder.Path());
         }

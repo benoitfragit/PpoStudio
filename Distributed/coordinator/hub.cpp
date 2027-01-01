@@ -7,11 +7,30 @@
 #include "coordinator/hub.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
+#include <utility>
 
 namespace ppokit::distributed::coordinator {
 
 using namespace std::chrono_literals;
+
+namespace {
+
+/** @brief The stream of a greeting, and then of its channel: its only owner, that lets the hub close it meanwhile. */
+class GreetedStream final : public transport::ByteStream
+{
+public:
+    explicit GreetedStream(std::shared_ptr<transport::ByteStream> stream) noexcept : stream_(std::move(stream)) {}
+    std::size_t Read(std::uint8_t* bytes, std::size_t size, std::chrono::milliseconds patience) override { return stream_->Read(bytes, size, patience); }
+    void Write(std::uint8_t const* bytes, std::size_t size, std::chrono::milliseconds patience) override { stream_->Write(bytes, size, patience); }
+    void Close() noexcept override { stream_->Close(); }
+
+private:
+    std::shared_ptr<transport::ByteStream> stream_;
+};
+
+} // namespace
 
 Hub::Hub(HubSettings settings) : settings_(std::move(settings)), program_(protection::SodiumProtection().Random<8>())
 {
@@ -51,9 +70,29 @@ void Hub::Stop() noexcept
     stopping_ = true;
     for (std::thread& thread : threads_) thread.join();
     threads_.clear();
-    // The greetings end by themselves, in time: they use this object.
-    std::unique_lock<std::mutex> lock(mutex_);
-    changed_.wait(lock, [this] { return pending_.empty(); });
+    // Nobody is accepted any more: the list does not change. All are closed before one is waited for.
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        for (Greeting const& greeting : greetings_)
+            if (auto const stream = greeting.stream.lock()) stream->Close();
+    }
+    for (Greeting& greeting : greetings_) greeting.thread.join();
+    greetings_.clear();
+}
+
+void Hub::Reclaim()
+{
+    std::list<Greeting> finished;
+    {
+        std::lock_guard<std::mutex> const lock(mutex_);
+        for (auto greeting = greetings_.begin(); greeting != greetings_.end();)
+        {
+            auto const next = std::next(greeting);
+            if (greeting->finished) finished.splice(finished.end(), greetings_, greeting);
+            greeting = next;
+        }
+    }
+    for (Greeting& greeting : finished) greeting.thread.join();
 }
 
 void Hub::Hear()
@@ -105,28 +144,39 @@ void Hub::Accept()
 
 void Hub::AcceptOne()
 {
+    Reclaim();
     auto accepted = listener_->Accept(100ms);
     // An address that fails again and again is not even answered.
     if (!accepted || !failures_.Allows(accepted->from.address)) return;
     std::uint32_t const address = accepted->from.address;
+    std::shared_ptr<transport::ByteStream> shared = std::move(accepted->stream);
+    Greeting* greeting = nullptr;
     {
         std::lock_guard<std::mutex> const lock(mutex_);
-        if (pending_.size() >= MaximumPending || pending_.count(address) >= MaximumPendingFromOne) return;
-        pending_.insert(address);
+        auto const pending = std::count_if(greetings_.begin(), greetings_.end(), [](Greeting const& other) { return !other.finished; });
+        auto const fromOne = std::count_if(greetings_.begin(), greetings_.end(),
+            [address](Greeting const& other) { return !other.finished && other.address == address; });
+        if (static_cast<std::size_t>(pending) >= MaximumPending || static_cast<std::size_t>(fromOne) >= MaximumPendingFromOne) return;
+        greeting = &greetings_.emplace_back();
+        greeting->address = address;
+        greeting->stream = shared;
     }
     try
     {
-        std::thread([this, stream = std::move(accepted->stream), address]() mutable { Greet(std::move(stream), address); }).detach();
+        greeting->thread = std::thread([this, greeting, stream = std::make_unique<GreetedStream>(std::move(shared))]() mutable {
+            Greet(*greeting, std::move(stream));
+        });
     }
     catch (std::exception const&)
     {
         std::lock_guard<std::mutex> const lock(mutex_);
-        pending_.erase(pending_.find(address));
+        greetings_.pop_back();
     }
 }
 
-void Hub::Greet(std::unique_ptr<transport::ByteStream> stream, std::uint32_t address)
+void Hub::Greet(Greeting& greeting, std::unique_ptr<transport::ByteStream> stream)
 {
+    std::uint32_t const address = greeting.address;
     std::optional<protocol::Identity> worker;
     bool known = false;
     std::string problem;
@@ -158,7 +208,6 @@ void Hub::Greet(std::unique_ptr<transport::ByteStream> stream, std::uint32_t add
     {
         problem = failure.what();
     }
-    // Last: once nothing is pending, this object may go away.
     std::lock_guard<std::mutex> const lock(mutex_);
     if (worker)
     {
@@ -166,7 +215,8 @@ void Hub::Greet(std::unique_ptr<transport::ByteStream> stream, std::uint32_t add
         if (found != seen_.end()) found->second.problem = problem;
     }
     if (arrival) arrivals_.push_back(std::move(*arrival));
-    pending_.erase(pending_.find(address));
+    greeting.stream.reset();
+    greeting.finished = true;
     changed_.notify_all();
 }
 
