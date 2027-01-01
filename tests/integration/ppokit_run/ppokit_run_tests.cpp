@@ -267,6 +267,7 @@ int main()
         CampaignThreadsChangeNothing(root);
         UpdateThreadsChangeNothing(root);
         LibrariesSeeTheirCallOrder(root);
+        DynamicRange(root);
 
         fs::remove(project / "project.json");
         Outcome const missing = Run("play" + at);

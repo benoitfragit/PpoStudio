@@ -189,6 +189,9 @@ void TeamCurriculumChangesTheTeam(fs::path const& root);
 void PlayAndEvalAtAStage(fs::path const& root);
 void CompletionDuringARehearsal(fs::path const& root);
 
+// dynamic_range.cpp
+void DynamicRange(fs::path const& root);
+
 // run_state.cpp
 void BestOfTheProjectForASuiteWithoutOne(fs::path const& root);
 void BestOfAFormerSuiteIsSaidAtTheStart(fs::path const& root);

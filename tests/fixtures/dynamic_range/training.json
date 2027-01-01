@@ -1,0 +1,5 @@
+{
+  "schema": "ppokit.train/1",
+  "ppo": { "rollout_steps": 512, "environments": 2, "minibatch": 64, "epochs": 6, "gamma": 0.9, "actor_learning_rate": 0.003,
+           "critic_learning_rate": 0.003, "seed": 17 }
+}

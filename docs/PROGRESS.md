@@ -25,7 +25,7 @@ The user documentation is on [the website](https://benoitfragit.github.io/ppostu
   sorts parts from a video.
 - **Process control.** `examples/tanks` holds the levels of four tanks with two pumps, beside a tuned PID controller.
 - **Networks as graphs.** Dense, entity encoder, masked attention, set attention, pooling,
-  conv1d, conv2d, pool2d, embedding, GRU, LSTM and native components, described in
+  conv1d, conv2d, pool2d, embedding, [dynamic range](reference/dynamic-range.md), GRU, LSTM and native components, described in
   `network.json` and edited in the Studio. See [Network blocks](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/blocks).
 - **Templates.** `ppokit-new --template reach|pong|team|memory` writes a project that
   already trains; see [Templates](https://benoitfragit.github.io/ppostudio-production/manual.html?page=reference/templates).

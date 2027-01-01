@@ -36,7 +36,15 @@ namespace {
 constexpr std::size_t Capacity = 3;
 /** @brief Agents present at the start of an episode, without a curriculum stage. */
 constexpr std::size_t DefaultTeamSize = 2;
+/**
+ * @brief The offset and the elapsed share. The variant built with PPOKIT_TEST_TEAM_LIMITS adds two limits of the
+ *        offset, which move (dynamic_range/team_task.json); an absent agent has none, its row holds zeros.
+ */
+#if defined(PPOKIT_TEST_TEAM_LIMITS)
+constexpr std::size_t ObservationSize = 4;
+#else
 constexpr std::size_t ObservationSize = 2;
+#endif
 constexpr std::size_t ActionSize = 1;
 constexpr std::size_t Channels = 2;
 /**
@@ -229,6 +237,10 @@ private:
             available[agent] = present_[agent] ? 1 : 0;
             row[0] = present_[agent] ? static_cast<float>(-position_[agent]) : 0.F;
             row[1] = present_[agent] ? static_cast<float>(elapsed) : 0.F;
+#if defined(PPOKIT_TEST_TEAM_LIMITS)
+            row[2] = present_[agent] ? static_cast<float>(-1.5 + elapsed) : 0.F;
+            row[3] = present_[agent] ? static_cast<float>(1.5 + 0.5 * elapsed) : 0.F;
+#endif
         }
     }
 
