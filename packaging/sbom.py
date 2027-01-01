@@ -56,9 +56,9 @@ def fetched():
     found = {}
     for block in re.findall(r"FetchContent_Declare\((.*?)\)\s*$", text, re.S | re.M):
         name = block.split()[0]
-        archive = re.search(r"\sURL\s+(\S+/[a-z]+-([0-9.]+)\.tar\.gz)", block)
+        archive = re.search(r"#\s*(v?[0-9]\S*)\s+URL\s+(\S+)", block)
         if archive:
-            found[name] = (archive.group(1), archive.group(2))
+            found[name] = (archive.group(2), archive.group(1))
         else:
             address, tag = (re.search(rf"{key}\s+(\S+)", block).group(1) for key in ("GIT_REPOSITORY", "GIT_TAG"))
             found[name] = (f"git+{address}@{tag}", tag)
