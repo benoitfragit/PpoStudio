@@ -11,6 +11,11 @@ add_subdirectory(fuzz)
 ppokit_add_command_test(PPOKitLicenseHeaders
     COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckLicenseHeaders.cmake")
+if (Python3_FOUND)
+    # And every CMakeLists.txt keeps the rules of AGENTS.md.
+    ppokit_add_command_test(PPOKitCMakeRules
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake_rules.py")
+endif()
 
 ppokit_add_command_test(PPOKitEnvironmentCheck
     COMMAND "${CMAKE_COMMAND}" "-DRUNNER=$<TARGET_FILE:ppokit-run>" "-DGAME=$<TARGET_FILE:check_game_environment>"
