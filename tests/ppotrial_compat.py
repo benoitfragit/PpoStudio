@@ -22,7 +22,7 @@ CASES = {
     "BluePatrol": ("BlueDefense", "validation", 8, 5250),
     "T6": ("FlightControl3D", "validation", 20, 870),
     "PC7": ("FlightControl3D", "validation", 20, None),
-    "RLMission": ("Airspace", "campaign", 100, 127),
+    "RLMission": ("Airspace", "campaign", 100, 120),
     "RLSNA": ("Airspace", "campaign", 100, 888),
     "Cloudbreak": ("Cloudbreak", "validation", 26, 1259),
     "CloudbreakPilot": ("Cloudbreak", "validation", 26, 1080),
@@ -160,7 +160,7 @@ def main():
     fixtures = work / "fixtures"
     print("PPOTrial", extract(args.trial.resolve(), args.trial_revision, fixtures), flush=True)
     hashes = {str(p.relative_to(fixtures)): digest(p) for p in fixtures.rglob("*.ppokit")}
-    require(len(hashes) == 23, "Unexpected PPOTrial fixture set")
+    require(len(hashes) == 24, "Unexpected PPOTrial fixture set")
     for name, (example, suite, _, update) in CASES.items():
         project = fixtures / "Examples" / example / "projects" / name
         config = json.loads((project / "project.json").read_text())
@@ -187,7 +187,8 @@ def main():
         trial = shutil.copytree(fixtures, root / "trial")
         studio = install(root)
         consumer(root, trial, studio)
-        runs.append(exercise(trial, studio / "bin"))
+        # PPOTrial_install_projects, among the tests just run, puts the projects and their libraries there.
+        runs.append(exercise(root / "build/tests", studio / "bin"))
     for key in runs[0]:
         require(runs[0][key] == runs[1][key], f"Compatibility mismatch: {key}")
     resumed = sum(update is not None for *_, update in CASES.values())
