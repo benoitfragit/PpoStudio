@@ -1402,6 +1402,10 @@ void NextValuesAreComputedOnce()
     Check(models.evaluated == expected, "every critic input of the rollout is evaluated once");
     Check(std::abs(trainer.LastUpdate().advantageAbsMean - advantages / static_cast<double>(members)) < 1e-3,
         "every advantage reads the value of the state its step leads to");
+    std::array<Row, 2> const inputs{{{3.F}, {4.F}}};
+    std::array<float, 2> values{};
+    trainer.PeekCriticValues(RowsOf(inputs).data(), values.data());
+    Check(values[0] == 3.F && values[1] == 4.F, "a stateless critic peek needs no sequence interface");
 }
 
 /**

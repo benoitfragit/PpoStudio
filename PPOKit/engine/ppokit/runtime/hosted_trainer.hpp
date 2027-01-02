@@ -389,20 +389,23 @@ public:
     /** @brief A diagnostic query replays only the observed prefix, never the pending decision. */
     void PeekCriticValues(float const* const* inputs, float* values)
     {
-        if (criticStateSize_ == 0)
+        if constexpr (HasSequenceCritic<Models>::value)
         {
-            models_.CriticValues(inputs, Agents(), values);
-            return;
+            if (criticStateSize_ != 0)
+            {
+                // Keep this occasional diagnostic independent even of the update's staging buffers.
+                std::copy(criticStart_.begin(), criticStart_.end(), criticPeek_.begin());
+                for (std::size_t step = 0; step < CollectedTeamSteps(); ++step)
+                {
+                    AdvanceCritic(step * Agents(), criticPeek_.data(), criticPeekNext_.data(), false);
+                    criticPeek_.swap(criticPeekNext_);
+                }
+                BindCriticStates(criticPeek_.data());
+                models_.CriticValuesFromStates(inputs, criticStepStates_.data(), Agents(), values, nullptr);
+                return;
+            }
         }
-        // Keep this occasional diagnostic independent even of the update's staging buffers.
-        std::copy(criticStart_.begin(), criticStart_.end(), criticPeek_.begin());
-        for (std::size_t step = 0; step < CollectedTeamSteps(); ++step)
-        {
-            AdvanceCritic(step * Agents(), criticPeek_.data(), criticPeekNext_.data(), false);
-            criticPeek_.swap(criticPeekNext_);
-        }
-        BindCriticStates(criticPeek_.data());
-        models_.CriticValuesFromStates(inputs, criticStepStates_.data(), Agents(), values, nullptr);
+        models_.CriticValues(inputs, Agents(), values);
     }
 
     /**
