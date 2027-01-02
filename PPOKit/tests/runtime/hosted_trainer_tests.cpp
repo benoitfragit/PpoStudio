@@ -975,6 +975,75 @@ void NormalizationShiftFitsTheReport()
     }
 }
 
+/** @brief A scalar critic h' = h + x, V = h'. No graph code is used for this temporal oracle. */
+void RecurrentBootstrapsAndReturns()
+{
+    struct Sum final : RecordingModels
+    {
+        std::size_t passes = 0;
+        void CriticValuesFromStates(float const* const* inputs, float const* const* states, std::size_t rows,
+            float* values, float* next)
+        {
+            for (std::size_t i = 0; i < rows; ++i)
+            {
+                if (!inputs[i]) continue;
+                ++passes;
+                values[i] = *states[i] + *inputs[i];
+                if (next) next[i] = values[i];
+            }
+        }
+        void CriticForwardSequences(float const* const* inputs, float const* const* states, std::size_t rows,
+            float* values)
+        {
+            for (std::size_t i = 0; i < rows; ++i)
+                if (inputs[i]) values[i] = (states[i] ? *states[i] : values[i - 1]) + *inputs[i];
+        }
+    } models;
+    ppokit::graph::StandardTeamRandom random(27);
+    TeamPpoSettings settings;
+    settings.gamma = settings.lambda = 0.5F;
+    settings.epochs = 1;
+    settings.minibatch = 8;
+    HostedTrainer<Sum, ppokit::graph::StandardTeamRandom> trainer(models, random, 1, 5, settings);
+    trainer.UseCriticSequences(3, 1);
+    auto& rows = trainer.RolloutToFill();
+    // At the time limit the following episode has the *same* input. Its history differs.
+    // The value after step 3 is a distinct lookahead. Neither lookahead moves the state.
+    float const x[] = {1, 2, 2, 4, 5};
+    float const following[] = {2, 2, 0, 7, 6};
+    StepEnd const ends[] = {StepEnd::Running, StepEnd::Truncated, StepEnd::Terminated, StepEnd::Running, StepEnd::Running};
+    for (std::size_t step = 0; step < 5; ++step)
+    {
+        auto& row = rows.Current(0);
+        row.critic[0] = x[step];
+        row.nextCritic[0] = following[step];
+        row.end = ends[step];
+        row.reward = 1.F;
+        row.learnable = step != 1 && step != 3;
+        rows.EndTeamStep();
+    }
+    trainer.UpdateFull();
+    float const values[] = {1, 3, 2, 4, 9};
+    float const next[] = {3, 5, 0, 11, 15};
+    // delta = 1 + .5 V' - V, A = delta + .25 A' inside an episode.
+    float const advantages[] = {1.625F, 0.5F, -1.F, 2.375F, -0.5F};
+    for (std::size_t i = 0; i < 5; ++i)
+    {
+        Check(rows[i].value == values[i] && rows[i].nextValue == next[i]
+                && rows[i].valueTarget - values[i] == advantages[i],
+            "recurrent value, bootstrap and unscaled advantage of step " + std::to_string(i));
+    }
+    Check(models.passes == 8 && trainer.LastUpdate().criticRows == 5 && trainer.LastUpdate().learnableRows == 3,
+        "reuse only within a trajectory, keep destroyed members and skip terminal bootstrap");
+    float const* input = x;
+    float value = 0.F;
+    trainer.PeekCriticValues(&input, &value);
+    Check(value == 10.F, "the running stream keeps 9 across updates, not the bootstrap state 15");
+    trainer.ClearCriticMemory();
+    trainer.PeekCriticValues(&input, &value);
+    Check(value == 1.F, "an explicit restart clears the critic");
+}
+
 /** @brief A KL violation skips the actor step while the critic still learns. */
 void TargetKlGuard()
 {
@@ -1392,6 +1461,7 @@ int main()
         Mechanics();
         NextValuesAreComputedOnce();
         DestroyedAgentsDoNotAct();
+        RecurrentBootstrapsAndReturns();
         TargetKlGuard();
         NormalizationShiftFitsTheReport();
         NonFiniteUpdateIsRefused();

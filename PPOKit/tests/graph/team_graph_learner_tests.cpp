@@ -428,19 +428,28 @@ bool SameRecordedStep(runtime::TeamTransition<float> const& left, runtime::TeamT
  *        that environment alone records: its own team, its own episodes, its own critic
  *        inputs. Only the sampled actions differ (one generator draws for both).
  */
-void SeveralEnvironmentsKeepTheirOwnTeams()
+void SeveralEnvironmentsKeepTheirOwnTeams(std::string const& actor, std::string const& critic,
+    std::string const& normalization, std::size_t length)
 {
-    auto const task = schema::LoadTaskSchema(Fixture / "task.json");
-    auto const graphs = schema::LoadBlockGraph(Fixture / "network.json", task);
+    using Json = nlohmann::ordered_json;
+    auto taskText = Json::parse(TextOf(Fixture / "task.json"));
+    if (normalization == "fixed")
+        taskText["observation"]["line"]["normalize"] = {{"mode", "fixed"}, {"center", 0.1}, {"scale", 2.0}};
+    if (normalization == "running") taskText["observation"]["line"]["normalize"] = "running";
+    auto network = Json::parse(TextOf(Fixture / "network.json"));
+    if (!actor.empty()) network["actor"]["nodes"]["embed"] = {{"type", actor}, {"width", 4}};
+    if (!critic.empty()) network["critic"]["nodes"]["trunk"] = {{"type", critic}, {"width", 7}};
+    auto const task = schema::ParseTaskSchema(taskText.dump(), "task.json");
+    auto const graphs = schema::ParseBlockGraph(network.dump(), "network.json", task);
     core::PpoSettings settings;
     settings.seed = 5;
     settings.minibatch = 8;
     settings.epochs = 1;
     constexpr std::size_t Environments = 2;
     constexpr std::size_t StepsEach = 10;
-    graph::TeamGraphLearner together(task, graphs, settings, Environments * StepsEach, Environments);
-    graph::TeamGraphLearner first(task, graphs, settings, StepsEach);
-    graph::TeamGraphLearner second(task, graphs, settings, StepsEach);
+    graph::TeamGraphLearner together(task, graphs, settings, Environments * StepsEach, Environments, length);
+    graph::TeamGraphLearner first(task, graphs, settings, StepsEach, 1, length);
+    graph::TeamGraphLearner second(task, graphs, settings, StepsEach, 1, length);
     graph::TeamGraphLearner* const alone[Environments] = {&first, &second};
     Check(together.Environments() == Environments && first.Environments() == 1
             && together.Rollout().Agents() == Environments * Capacity && together.Rollout().TeamSteps() == StepsEach,
@@ -522,6 +531,13 @@ void SeveralEnvironmentsKeepTheirOwnTeams()
     // episode, 3 for the 6 steps after it.
     Check(updated && together.Updates() == 1 && together.LastUpdate().criticRows == 20 + 8 + 18,
         "several environments: one update trains on the rows of every environment");
+
+    auto const& stats = together.LastUpdate();
+    Check(std::isfinite(stats.valueLoss) && std::isfinite(stats.policyLoss) && std::isfinite(stats.normalizationKl)
+            && stats.criticRows > stats.learnableRows && (normalization == "running"
+                ? together.ObservationStatistics().Moments().at(0).count == static_cast<double>(stats.learnableRows)
+                : stats.normalizationKl == 0.F),
+        "two environments: only active observations enter running statistics, every member trains the critic");
 
     bool singleRefused = false;
     try
@@ -1098,7 +1114,20 @@ int main()
         CriticInputOfEachMember();
         TeamCriticSchemaErrors();
         PaddedTeamCritic();
-        SeveralEnvironmentsKeepTheirOwnTeams();
+        for (std::string const actor : {"", "gru", "lstm"})
+            for (std::string const critic : {"", "gru", "lstm"})
+                for (std::string const mode : {"off", "fixed", "running"})
+                    for (std::size_t length : {1U, 3U, 8U})
+                    {
+                        try
+                        {
+                            SeveralEnvironmentsKeepTheirOwnTeams(actor, critic, mode, length);
+                        }
+                        catch (std::exception const& error)
+                        {
+                            Check(false, actor + "/" + critic + "/" + mode + "/" + std::to_string(length) + ": " + error.what());
+                        }
+                    }
         APlayerReservesNoMinibatch();
         OnePassServesObserveAndAct();
         RowOfADestroyedAgentIsIgnored();
