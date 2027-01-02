@@ -175,6 +175,7 @@ int main()
         CopiesResolveLinks(root);
         CopiesStayInside(root);
         ExportHeader(root);
+        ExportPackagedBest(root);
         Tune(root);
         CopiesLeaveOutRunsAndBuildTrees(root);
         CompletedCurriculaAreScored(root);

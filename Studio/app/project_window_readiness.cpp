@@ -116,6 +116,7 @@ void ProjectWindow::RefreshTrainStart()
     }
     // A training of this window or of a terminal may have saved its first agent: Evaluate and Play come back.
     agents_ = ReadAgents();
+    agentsReadAt_ = trainStartReadAt_;
     trainStartMode_ = editor::TrainStart::Default;
     std::optional<std::vector<std::string>> const arguments =
         schema::CommandArguments(project_, schema::ProjectCommand::Train);
@@ -316,6 +317,8 @@ editor::TrainedAgents ProjectWindow::ReadAgents() const
     {
         for (editor::EditableSuite const& suite : evaluation_->Document().Suites()) suites.push_back(suite.name);
     }
+    // One suite refused closes the page: the BEST of the others is still there.
+    else suites = editor::SuiteNames(project_, true);
     return editor::ReadTrainedAgents(project_, suites, references_);
 }
 

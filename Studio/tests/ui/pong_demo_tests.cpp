@@ -243,8 +243,9 @@ void NothingToExport(fs::path const& folder)
 {
     auto const project = schema::LoadProject(folder);
     bool const had = fs::exists(folder / "export");
-    auto const shown = [&](editor::TrainedAgents agents, bool chooseBest) {
-        studio::ExportPanel panel(project, {PPOKIT_RUN_PROGRAM}, editor::ExportAction::ExportC99, std::move(agents));
+    auto const shown = [&](editor::TrainedAgents const& agents, bool chooseBest) {
+        studio::ExportPanel panel(project, {PPOKIT_RUN_PROGRAM}, editor::ExportAction::ExportC99, agents, editor::AgentToExport(agents));
+        Check(!panel.TakeChoice(), "the dialog opens on the agent of the button, and chooses nothing by itself");
         fs::path lastOnnx;
         std::string text;
         auto const frame = [&] {
@@ -267,7 +268,7 @@ void NothingToExport(fs::path const& folder)
             press(FieldsOf(dialog)->GetID("##source"));
             // Dear ImGui knows a choice by its rank, then by its name.
             ImGuiWindow* const list = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
-            press(ImHashStr("BEST", 0, list->GetID(1)));
+            press(ImHashStr("BEST", 0, list->GetID(0)));
         }
         std::string const before = text;
         // With the mouse: a dimmed button does not answer it.
@@ -286,6 +287,8 @@ void NothingToExport(fs::path const& folder)
         }
         io.AddMousePosEvent(-1.F, -1.F);
         frame();
+        Check(panel.TakeChoice() == (chooseBest ? std::optional(editor::ExportSource::Best) : std::nullopt) && !panel.TakeChoice(),
+            "a choice of the dialog is told once");
         return before + "\n--- " + text;
     };
     editor::TrainedAgents agents;
@@ -300,6 +303,10 @@ void NothingToExport(fs::path const& folder)
     std::string const best = shown(agents, true);
     Check(best.find("No BEST agent yet.") != std::string::npos && best.find("Checking") == std::string::npos,
         "BEST waits for a passing evaluation: " + best);
+    agents.best = {"validation"};
+    std::string const both = shown(agents, false);
+    Check(both.find("BEST of the first suite that has one") != std::string::npos && both.find("Checking") != std::string::npos,
+        "an export starts on BEST when there is one: " + both);
     std::error_code error;
     if (!had) fs::remove(folder / "export", error);
 }
@@ -576,6 +583,44 @@ void OnnxDialogs(studio::StudioApp& app, fs::path const& project)
     auto const first = project / "export/agent.onnx";
     Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, first),
         "Export ONNX saves the default model");
+    // The model exported is the one the button names: an ONNX file holds its policy byte for byte.
+    auto const best = eval::ReadBest(app.Project()->Project().Checkpoints(), "pong_validation");
+    std::string const bestPolicy = best ? ReadText(best->policy) : std::string();
+    Check(!bestPolicy.empty() && ReadText(first).find(bestPolicy) != std::string::npos,
+        "the default model is the BEST");
+    auto const shown = [&app] {
+        std::string text;
+        Frame(app, &text);
+        return text;
+    };
+    auto const choose = [&](bool latest) {
+        Click(app, app.Project()->Evaluation()->LastHotspots().exportArrow);
+        Frame(app);
+        auto const spots = app.Project()->Evaluation()->LastHotspots();
+        Click(app, latest ? spots.exportLatest : spots.exportBest);
+        Frame(app);
+    };
+    Check(shown().find("[ Export BEST ]") != std::string::npos, "the button says so: " + shown());
+    // The demo ends on its BEST: LATEST becomes another policy, with one weight changed, as if saved without a generation.
+    fs::path const latest = app.Project()->Project().TrainingPolicy();
+    fs::path const generation = project / "checkpoints" / "generation.json";
+    fs::path const aside = project / "checkpoints" / "generation.aside";
+    std::string const latestBefore = ReadText(latest);
+    std::string latestPolicy = latestBefore;
+    std::size_t const digit = latestPolicy.find_last_of("0123456789");
+    latestPolicy[digit] = latestPolicy[digit] == '1' ? '2' : '1';
+    fs::rename(generation, aside);
+    std::ofstream(latest, std::ios::binary) << latestPolicy;
+    choose(true);
+    Check(shown().find("[ Export LATEST ]") != std::string::npos, "the button follows the choice of its arrow: " + shown());
+    auto const chosen = project / "export/chosen";
+    Check(convert(ExportFormats(app).exportOnnx, "Export ONNX", nullptr, chosen / "agent_2.onnx", "export/chosen")
+            && ReadText(chosen / "agent_2.onnx").find(latestPolicy) != std::string::npos,
+        "and LATEST is what the file holds");
+    std::ofstream(latest, std::ios::binary) << latestBefore;
+    fs::rename(aside, generation);
+    choose(false);
+    Check(shown().find("[ Export BEST ]") != std::string::npos, "back to BEST: " + shown());
     auto const policy = project / "import/agent.ppokit";
     Check(convert(ImportItem(app), "Import ONNX", "missing.onnx", policy),
         "Use last export replaces the typed path with the saved model and imports it");

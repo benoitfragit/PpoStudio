@@ -43,6 +43,14 @@ struct TrainedAgents final
 };
 
 /**
+ * @brief The names of the suites of eval/, in file-name order (the order ppokit-run reads them in), whatever else is
+ *        wrong in their files.
+ * @param skipUnreadable True passes over a file that is not JSON.
+ * @throws std::runtime_error naming such a file otherwise.
+ */
+std::vector<std::string> SuiteNames(schema::Project const& project, bool skipUnreadable = false);
+
+/**
  * @brief Looks for the agents of a project.
  * @param project The project.
  * @param suites Names of its evaluation suites.

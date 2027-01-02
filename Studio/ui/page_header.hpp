@@ -44,12 +44,14 @@ struct ViewAction final
     Place place = Place::Header;
     /** @brief Icon before the text; none for most. */
     std::optional<StudioIcon> icon;
+    /** @brief Ends an action that has an icon with a small arrow, which opens a choice for it: the tooltip of the arrow, or nullptr. */
+    char const* choice = nullptr;
 };
 
 /** @brief Draws one action as a button, wherever it is. @return True when clicked while it is enabled. */
 bool DrawViewAction(ViewAction const& action);
 
-/** @brief Width of that button, in pixels. */
+/** @brief Width of that button, in pixels, without the arrow of its choice. */
 float ViewActionWidth(ViewAction const& action);
 
 /** @brief The dot beside the name of a page, in the menu and in a tab. */
@@ -107,5 +109,11 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
  * @return The middle of its button, or of the "..." button for one of the menu; (0, 0) for an action it did not draw.
  */
 ImVec2 ViewActionCenter(std::size_t index);
+
+/** @brief Position of the action whose arrow (ViewAction::choice) was clicked in the header drawn last, if any. */
+std::optional<std::size_t> ViewActionChoice() noexcept;
+
+/** @brief The middle of that arrow; (0, 0) for an action without one, or that is in the menu. */
+ImVec2 ViewActionChoiceCenter(std::size_t index);
 
 } // namespace ppokit::studio

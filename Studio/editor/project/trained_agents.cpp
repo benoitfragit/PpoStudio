@@ -8,10 +8,14 @@
 
 #include "ppokit/eval/best_store.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <stdexcept>
 #include <system_error>
 
 namespace ppokit::editor {
@@ -87,6 +91,34 @@ std::optional<AgentSelection> SelectionOf(schema::Project const& project, schema
 }
 
 } // namespace
+
+std::vector<std::string> SuiteNames(schema::Project const& project, bool skipUnreadable)
+{
+    namespace fs = std::filesystem;
+    std::vector<fs::path> files;
+    std::error_code absent;
+    for (fs::directory_entry const& entry : fs::directory_iterator(project.Evaluations(), absent))
+    {
+        if (entry.path().extension() == ".json") files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+    std::vector<std::string> names;
+    for (fs::path const& file : files)
+    {
+        try
+        {
+            std::ifstream in(file, std::ios::binary);
+            nlohmann::json const suite = nlohmann::json::parse(in);
+            if (suite.is_object() && suite.contains("suite") && suite.at("suite").is_string())
+                names.push_back(suite.at("suite").get<std::string>());
+        }
+        catch (nlohmann::json::parse_error const& error)
+        {
+            if (!skipUnreadable) throw std::runtime_error(file.string() + ": " + error.what());
+        }
+    }
+    return names;
+}
 
 TrainedAgents ReadTrainedAgents(schema::Project const& project, std::vector<std::string> const& suites,
     std::vector<schema::PolicyReference> const& references)

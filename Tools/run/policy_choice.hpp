@@ -31,6 +31,18 @@ namespace ppokit::tools {
  */
 std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup, Options const& options);
 
+/**
+ * @brief The HISTORICAL_BEST of models.json: the BEST of its suite until a campaign promotes one.
+ * @return Null when the project declares none.
+ */
+schema::PolicyReference const* PackagedBest(std::vector<schema::PolicyReference> const& references) noexcept;
+
+/**
+ * @brief Requires the file of a model of models.json to be the one declared there.
+ * @throws std::runtime_error when it is missing, or when its SHA-256 or its update is another.
+ */
+void RequireReference(schema::PolicyReference const& reference);
+
 /** @brief Policy generation and evaluation context resolved together. */
 struct SelectedPolicy final
 {

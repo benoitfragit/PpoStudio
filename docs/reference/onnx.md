@@ -4,8 +4,10 @@
 
 ## From Studio
 
-1. Save your project. Open **Evaluation → Export → ONNX** and choose **LATEST**, **BEST** or **Policy file**.
-   BEST uses the first suite with a best agent in file name order. Select a policy snapshot to pick a specific update.
+1. Save your project. In **Evaluation**, the button names the agent it exports: **Export BEST**, or **Export LATEST**
+   while there is no BEST. Its small arrow chooses the other one. Press the button, then **ONNX**. The window that
+   opens also takes a **Policy file**, to pick a specific update.
+   BEST uses the first suite with a best agent in file name order, then the HISTORICAL_BEST of `models.json`.
 2. Select **Check compatibility**. Studio runs the same command as the terminal on the saved files.
    **Cancel** or Escape discards the temporary result. **Save file** publishes the checked model.
    **Copy file path** and **Open folder** help you find it. The default is `export/agent.onnx`.
@@ -40,7 +42,9 @@ ppokit-run play --project . --policy import/agent.ppokit --episodes 1
 - `--input` and `--output` are relative to the current directory unless absolute. The output extension
   is added when omitted. Each input and output file is limited to 128 MiB.
 - Export accepts `--model BEST`, `--model LATEST` or `--policy FILE`, relative to the project. Without any
-  of these the CLI tries BEST first, then LATEST. The Studio selector starts on LATEST.
+  of these the CLI tries BEST first, then LATEST, as Studio does. BEST includes the
+  HISTORICAL_BEST of `models.json`, which must be the file declared there: a script that wants the last save
+  asks for it with `--model LATEST`.
 - Use `policy.ppokit` for inference. Keep the training checkpoint for resuming. The critic, optimizer and
   training random state stay in the project. The existing [C99 export](export-c99.md) remains available.
 

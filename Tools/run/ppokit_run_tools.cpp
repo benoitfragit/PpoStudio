@@ -19,9 +19,11 @@
 #include "demonstration_tools.hpp"
 
 #include "ppokit/editor/imitation_progress.hpp"
+#include "policy_choice.hpp"
 #include "reward_probe.hpp"
 #include "run_options.hpp"
 #include "stop_request.hpp"
+#include "temporary_folder.hpp"
 #include "trial_sharing.hpp"
 #include "trials.hpp"
 #if PPOSTUDIO_DISTRIBUTED
@@ -44,6 +46,7 @@
 #include "ppokit/editor/seed_comparison.hpp"
 #include "ppokit/editor/settings_layout.hpp"
 #include "ppokit/editor/train_start.hpp"
+#include "ppokit/editor/trained_agents.hpp"
 #include "ppokit/editor/training_lock.hpp"
 #include "ppokit/editor/tune_document.hpp"
 #include "ppokit/environment/python_game.hpp"
@@ -54,6 +57,7 @@
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
+#include "ppokit/schema/policy_reference.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
 #include "ppokit/schema/train_schema.hpp"
@@ -1921,46 +1925,34 @@ int Tune(int argc, char** argv)
 constexpr char const* BestRole = "BEST";
 constexpr char const* LatestRole = "LATEST";
 
-/** @brief The names of the suites of eval/, in file-name order (the order ppokit-run reads them in). */
-std::vector<std::string> SuiteNames(schema::Project const& project)
-{
-    std::vector<fs::path> files;
-    if (fs::is_directory(project.Evaluations()))
-    {
-        for (fs::directory_entry const& entry : fs::directory_iterator(project.Evaluations()))
-        {
-            if (entry.path().extension() == ".json") files.push_back(entry.path());
-        }
-    }
-    std::sort(files.begin(), files.end());
-    std::vector<std::string> names;
-    for (fs::path const& file : files)
-    {
-        Json const suite = ReadJson(file);
-        if (suite.is_object() && suite.contains("suite") && suite.at("suite").is_string())
-        {
-            names.push_back(suite.at("suite").get<std::string>());
-        }
-    }
-    return names;
-}
-
-struct SelectedPolicy final
+/** @brief The policy to export. */
+struct ExportChoice final
 {
     fs::path file;
     std::string digest; // empty for an explicit snapshot or legacy LATEST with no manifest
 };
 
-/** @brief Both exports use the first suite with a BEST in file-name order, then LATEST. */
-SelectedPolicy ExportedPolicy(schema::Project const& project, std::string const& model, fs::path const& policy)
+/**
+ * @brief Both exports use the first suite with a BEST in file-name order, then the one models.json declares for a
+ *        suite, then LATEST: the order of play, and of the Studio (editor::ReadTrainedAgents).
+ */
+ExportChoice ExportedPolicy(schema::Project const& project, std::string const& model, fs::path const& policy)
 {
     if (!policy.empty()) return {project.root / policy, {}};
     if (model != LatestRole)
     {
-        for (auto const& suite : SuiteNames(project))
+        auto const suites = editor::SuiteNames(project);
+        for (auto const& suite : suites)
         {
             if (auto const best = eval::ReadBest(project.Checkpoints(), suite))
                 return {best->policy, best->sha256};
+        }
+        auto const references = schema::LoadPolicyReferences(project.root);
+        auto const* const packaged = PackagedBest(references);
+        if (packaged && std::find(suites.begin(), suites.end(), packaged->suite) != suites.end())
+        {
+            RequireReference(*packaged);
+            return {packaged->file, packaged->sha256};
         }
         if (model == BestRole)
             throw std::runtime_error("no BEST policy yet in " + (project.Checkpoints() / "best").string()
@@ -1970,7 +1962,7 @@ SelectedPolicy ExportedPolicy(schema::Project const& project, std::string const&
 }
 
 /** @brief Refuse an unpublished LATEST and retain its digest for the snapshot actually exported. */
-void RequirePublishedPolicy(schema::Project const& project, SelectedPolicy& policy)
+void RequirePublishedPolicy(schema::Project const& project, ExportChoice& policy)
 {
     fs::path const latest = project.TrainingPolicy();
     if (!fs::is_regular_file(latest) || !fs::equivalent(policy.file, latest)) return;
@@ -1981,6 +1973,23 @@ void RequirePublishedPolicy(schema::Project const& project, SelectedPolicy& poli
             throw std::runtime_error("generation digest mismatch for " + latest.string());
         policy.digest = generation->policyDigest;
     });
+}
+
+/**
+ * @brief ExportPolicy on a private copy: it reads the file of `setup` twice, for its weights and for its digest, and a
+ *        training may publish another one in between.
+ * @param digest What the copy must hold; empty when nothing says it.
+ */
+PolicyExportFiles ExportSnapshot(PolicyExportSetup setup, std::string const& digest, std::string const& headerName)
+{
+    TemporaryFolder const folder("export");
+    fs::path const selected = setup.policyFile;
+    // Under its name: the messages about a file that cannot be loaded give it.
+    setup.policyFile = folder.Path() / selected.filename();
+    fs::copy_file(selected, setup.policyFile);
+    if (!digest.empty() && artifacts::Sha256OfFile(setup.policyFile) != digest)
+        throw std::runtime_error(selected.string() + " changed while it was read: export it again");
+    return ExportPolicy(setup, headerName);
 }
 
 char UpperLetter(char letter) noexcept
@@ -2111,7 +2120,7 @@ int ExchangePolicy(int argc, char** argv)
     fs::path report = stem;
     report += "_report.md";
     for (fs::path const& file : {output, test, report}) RequireOwnExport(file);
-    PolicyExportFiles const files = ExportPolicy(setup, output.filename().string());
+    PolicyExportFiles const files = ExportSnapshot(setup, selected.digest, output.filename().string());
     WriteText(output, files.header, "exported policy");
     WriteText(test, files.test, "test of the exported policy");
     WriteText(report, files.report, "report of the exported policy");

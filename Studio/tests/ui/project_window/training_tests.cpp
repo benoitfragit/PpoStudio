@@ -786,6 +786,10 @@ void NothingToPlayBeforeTraining(std::filesystem::path const& folder, std::vecto
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, down);
         Frame(window);
     }
+    window.Show(studio::ProjectWindow::Section::Evaluation);
+    Frame(window);
+    Frame(window, &panel);
+    Check(panel.find("[ Export LATEST ]") != std::string::npos, "and without a BEST the button exports LATEST: " + panel);
     Check(window.NothingToRun(Command::Evaluate).empty() && window.NothingToRun(Command::Inference).empty(),
         "once a training saved an agent the two buttons are back by themselves: " + window.NothingToRun(Command::Evaluate));
     Check(HoverTopBarFor(window, "Train first.") < 0.F, "and no button says to train first");

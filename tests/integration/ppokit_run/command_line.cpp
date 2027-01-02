@@ -7,6 +7,7 @@
 #include "integration/ppokit_run/support.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -567,6 +568,130 @@ void ExportHeader(fs::path const& root)
     fs::copy_file(policy, copy);
     Check(Run("export --policy \"" + copy.string() + "\"" + at + to).code == 0,
         "export: a file that no training published has nothing to be compared with");
+}
+
+namespace {
+
+/** @brief Declares `file` in models.json as the HISTORICAL_BEST of `suite`, with this digest. */
+void DeclareHistoricalBest(fs::path const& project, fs::path const& file, std::string const& suite, std::string const& sha256)
+{
+    nlohmann::json const source{{"path", "runs/kept.ppokit"}, {"sha256", sha256}, {"commit", std::string(40, 'a')}, {"update", 1}};
+    nlohmann::json const entry{{"suite", suite}, {"path", file.generic_string()}, {"sha256", sha256}, {"source", source}};
+    nlohmann::json const models{{"schema", "ppokit.models/1"}, {"policies", {{"HISTORICAL_BEST", entry}}}};
+    std::ofstream(project / "models.json", std::ios::binary) << models.dump(2);
+}
+
+} // namespace
+
+/**
+ * @brief The BEST a project comes with (HISTORICAL_BEST of models.json) is the one both exports write until a
+ *        campaign promotes another: the rule of play and of the Studio.
+ */
+void ExportPackagedBest(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "export-packaged", 100.0);
+    WriteSuite(project, "validation", ">= 0", 1000, {}, false);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Check(Run("train --updates 1 --fresh" + at).code == 0, "export: the packaged project trains");
+    fs::create_directories(project / "models");
+    fs::path const kept = fs::path("models") / "kept.ppokit";
+    fs::copy_file(project / "checkpoints" / "policy.ppokit", project / kept);
+    Check(Run("train --updates 1 --resume" + at).code == 0, "export: LATEST moves on from the packaged BEST");
+    std::string const best = ppokit::artifacts::Sha256OfFile(project / kept);
+    std::string const latest = ppokit::artifacts::Sha256OfFile(project / "checkpoints" / "policy.ppokit");
+    Check(best != latest, "export: the packaged BEST and LATEST are two policies");
+    fs::path const out = root / "export-packaged-out";
+    fs::create_directories(out);
+
+    int count = 0;
+    // The C header names the digest of its policy; an ONNX model gives its policy back byte for byte.
+    auto const exported = [&](bool onnx, std::string const& selection) {
+        fs::path const file = out / ("agent" + std::to_string(count++) + (onnx ? ".onnx" : ".h"));
+        Outcome const outcome =
+            Run((onnx ? "export-onnx" : "export") + selection + at + " --output \"" + file.string() + "\"");
+        if (outcome.code != 0) return outcome.output;
+        if (!onnx)
+        {
+            std::string const text = Snapshot(out).at(file.filename().string());
+            return Contains(text, best) ? best : Contains(text, latest) ? latest : text;
+        }
+        fs::path back = file;
+        back.replace_extension(".ppokit");
+        Outcome const imported =
+            Run("import-onnx" + at + " --input \"" + file.string() + "\" --output \"" + back.string() + "\"");
+        return imported.code == 0 ? ppokit::artifacts::Sha256OfFile(back) : imported.output;
+    };
+    DeclareHistoricalBest(project, kept, "validation", best);
+    for (bool const onnx : {false, true})
+    {
+        std::string const format = onnx ? "ONNX" : "C99";
+        std::string const asked = exported(onnx, " --model BEST");
+        Check(asked == best, format + ": --model BEST writes the BEST of models.json: " + asked);
+        std::string const byDefault = exported(onnx, "");
+        Check(byDefault == best, format + ": without a choice, that BEST comes before LATEST: " + byDefault);
+        std::string const last = exported(onnx, " --model LATEST");
+        Check(last == latest, format + ": --model LATEST still writes the last save: " + last);
+    }
+    DeclareHistoricalBest(project, kept, "validation", latest);
+    for (bool const onnx : {false, true})
+        for (std::string const selection : {"", " --model BEST"})
+        {
+            std::string const refused = exported(onnx, selection);
+            Check(Contains(refused, "HISTORICAL_BEST policy missing or SHA-256 mismatch"),
+                "a BEST of models.json that is not the one declared is refused, never replaced by LATEST: " + refused);
+        }
+    DeclareHistoricalBest(project, kept, "another", best);
+    Check(exported(false, "") == latest, "the BEST of a suite the project does not have is not its BEST");
+    std::ofstream(project / "models.json", std::ios::binary) << "{";
+    Check(exported(false, " --model LATEST") == latest, "LATEST does not depend on models.json");
+    std::string const unread = exported(false, "");
+    Check(Contains(unread, "models.json"), "without a choice, a models.json that cannot be read is said: " + unread);
+    fs::remove(project / "models.json");
+    std::ofstream(project / "models" / "cut_012.ppokit", std::ios::binary) << "cut";
+    std::string const cut = exported(false, " --policy models/cut_012.ppokit");
+    Check(Contains(cut, "cut_012.ppokit"), "a policy that cannot be loaded is named as the user did: " + cut);
+
+    // A file replaced while it is exported: the header is the one of a single policy, weights and digest.
+    auto const header = [&](fs::path const& policy) {
+        fs::path const file = out / "raced.h";
+        Outcome const outcome = Run("export --policy " + policy.generic_string() + at + " --output \"" + file.string() + "\"");
+        return outcome.code == 0 ? Snapshot(out).at("raced.h") : std::string();
+    };
+    fs::path const last = fs::path("checkpoints") / "policy.ppokit";
+    std::string const whole[] = {header(kept), header(last)};
+    Check(!whole[0].empty() && !whole[1].empty() && whole[0] != whole[1], "export: the two policies give two headers");
+    fs::path const moving = fs::path("models") / "moving.ppokit";
+    fs::copy_file(project / kept, project / moving);
+    std::atomic<bool> finished{false};
+    std::future<void> const writer = std::async(std::launch::async, [&] {
+        fs::path const next = project / "models" / "next.ppokit";
+        for (bool second = true; !finished; second = !second)
+        {
+            // Windows refuses to replace a file while it is read: the next turn will.
+            std::error_code refused;
+            fs::copy_file(project / (second ? last : kept), next, fs::copy_options::overwrite_existing, refused);
+            if (!refused) fs::rename(next, project / moving, refused);
+        }
+    });
+    // Whatever happens below, the writer ends.
+    struct Ending final
+    {
+        std::atomic<bool>& flag;
+        ~Ending() { flag = true; }
+    } const ending{finished};
+    int mixed = 0;
+    int written = 0;
+    for (int attempt = 0; attempt < 12; ++attempt)
+    {
+        std::string const text = header(moving);
+        if (text.empty()) continue;
+        ++written;
+        if (text != whole[0] && text != whole[1]) ++mixed;
+    }
+    finished = true;
+    writer.wait();
+    Check(written > 0 && mixed == 0, "export: " + std::to_string(mixed) + " of " + std::to_string(written)
+        + " headers mix the weights of a policy and the digest of another");
 }
 
 } // namespace run_tests

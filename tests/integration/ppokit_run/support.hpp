@@ -172,6 +172,7 @@ void SeparateManifestRuns(fs::path const& root);
 void ModelRoles(fs::path const& project, std::string const& at);
 void ArtifactCheckLoadsTheFile(fs::path const& root);
 void ExportHeader(fs::path const& root);
+void ExportPackagedBest(fs::path const& root);
 
 // curriculum.cpp
 void DecisionBootstrap(fs::path const& root);
