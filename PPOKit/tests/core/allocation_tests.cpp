@@ -23,6 +23,7 @@
 #include "ppokit/graph/team_graph_models.hpp"
 #include "ppokit/runtime/hosted_trainer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdlib>
@@ -32,6 +33,7 @@
 #include <iterator>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -419,12 +421,15 @@ void TeamPathsDoNotAllocate()
         "a MAPPO rollout and its update (absent and destroyed agents) do not allocate");
 }
 
+std::vector<float> TeamState(ppokit::graph::TeamGraphModels& models);
+bool SameMoments(ppokit::core::RunningMoments const& left, ppokit::core::RunningMoments const& right) noexcept;
+
 /**
  * @brief A team whose actor remembers, driven as the team learner drives it: the actor runs
  *        from the state of each agent, the states a step started from are recorded, and the
  *        update trains on sequences of 4 steps cut by episodes of 6.
  */
-void TeamMemoryPathsDoNotAllocate()
+void TeamMemoryPathsDoNotAllocate(bool normalize)
 {
     constexpr std::size_t Agents = 3;
     constexpr std::size_t TeamSteps = 16;
@@ -435,6 +440,7 @@ void TeamMemoryPathsDoNotAllocate()
     ppokit::graph::TeamGraphModels models(MemoryNetwork(HeadKind::Gaussian, 2), Critic(5),
         {{0, Shape::Vector(ObservationSize), std::nullopt}}, {{0, Shape::Vector(5), std::nullopt}}, settings,
         ObservationSize, 5, 2);
+    if (normalize) models.NormalizeObservations(RunningNormalization(4, ObservationSize));
     models.ReserveSequences(SequenceLength);
     ppokit::graph::StandardTeamRandom random(11);
     ppokit::runtime::TeamPpoSettings teamSettings;
@@ -487,6 +493,32 @@ void TeamMemoryPathsDoNotAllocate()
     runUntilUpdate();
     Check(allocations == before && trainer.CompletedUpdates() == 2,
         "a MAPPO rollout and its update through the sequences of an actor with memory do not allocate");
+    if (normalize)
+    {
+        auto const parameters = TeamState(models);
+        auto const moments = models.ObservationStatistics().Moments();
+        ppokit::runtime::HostedUpdateHooks hooks;
+        hooks.epochDone = [&](std::size_t) {
+            Check(SameMoments(moments[0], models.ObservationStatistics().Moments()[0]),
+                "statistics are frozen in every epoch");
+        };
+        bool published = false;
+        hooks.finished = [&](auto const&) {
+            published = models.ObservationStatistics().Moments()[0].count == 3.0 * TeamSteps;
+            throw std::runtime_error("stop after publication");
+        };
+        trainer.SetHooks(hooks);
+        try
+        {
+            runUntilUpdate();
+        }
+        catch (std::runtime_error const&)
+        {
+        }
+        Check(published && trainer.UpdateFailed() && trainer.CompletedUpdates() == 2 && parameters == TeamState(models)
+                && std::equal(moments.begin(), moments.end(), models.ObservationStatistics().Moments().begin(), SameMoments),
+            "an interruption after publication restores actor, critic, both optimizers and running moments");
+    }
 }
 
 /** @brief A training checkpoint of `learner` without its header line, which holds the date. */
@@ -701,7 +733,8 @@ int main()
     ConvolutionPathsDoNotAllocate();
     MemoryPathsDoNotAllocate();
     TeamPathsDoNotAllocate();
-    TeamMemoryPathsDoNotAllocate();
+    TeamMemoryPathsDoNotAllocate(false);
+    TeamMemoryPathsDoNotAllocate(true);
     CollectorsDoNotAllocate();
     if (AllocationsMayFail)
     {

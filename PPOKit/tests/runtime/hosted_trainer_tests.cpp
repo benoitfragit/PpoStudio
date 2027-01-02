@@ -860,7 +860,7 @@ void FailureAtEveryPhaseIsUndone()
 }
 
 /** @brief Models that record what the trainer sends, for the mechanics. */
-struct RecordingModels final
+struct RecordingModels
 {
     std::size_t paddingRows = 0;
     std::vector<float> evaluated;
@@ -921,6 +921,59 @@ struct RecordingModels final
     }
     void CriticBackwardAndStep(float const*) { ++criticSteps; }
 };
+
+/** @brief A finite double shift either side of the largest KL the float report can hold. */
+void NormalizationShiftFitsTheReport()
+{
+    struct ShiftModels final : RecordingModels
+    {
+        float mean = 0.F;
+        bool published = false;
+        void BeginUpdate() {}
+        void RollbackUpdate() noexcept { published = false; }
+        ShiftModels const& ObservationStatistics() const { return *this; }
+        bool Running() const { return true; }
+        void PublishObservationStatistics(float const* const*, std::size_t) { published = true; }
+        float LogStd(std::size_t) const { return 0.F; }
+        void ActorMeans(float const* const*, std::size_t count, float* means)
+        {
+            std::fill_n(means, count, published ? 0.F : mean);
+        }
+    };
+    for (float const change : {88.F, 89.F})
+    {
+        ShiftModels models;
+        // For action 0 and unit variance, log p(0 | 0) - log p(0 | mean) = mean^2 / 2.
+        models.mean = std::sqrt(2.F * change);
+        ppokit::graph::StandardTeamRandom random(5);
+        TeamPpoSettings settings;
+        settings.epochs = settings.minibatch = 1;
+        HostedTrainer<ShiftModels, ppokit::graph::StandardTeamRandom> trainer(models, random, 1, 1, settings);
+        auto& rollout = trainer.RolloutToFill();
+        rollout.Current(0).end = StepEnd::Terminated;
+        rollout.EndTeamStep();
+        bool refused = false;
+        try
+        {
+            trainer.UpdateFull();
+        }
+        catch (std::runtime_error const& error)
+        {
+            refused = std::string(error.what()).find("non-finite policy shift") != std::string::npos;
+        }
+        if (change == 88.F)
+        {
+            Check(!refused && models.published && trainer.LastUpdate().normalizationKl > 1e38F
+                    && std::isfinite(trainer.LastUpdate().normalizationKl),
+                "a representable shift passes without clipping");
+        }
+        else
+        {
+            Check(refused && !models.published && trainer.UpdateFailed() && trainer.CompletedUpdates() == 0,
+                "a finite shift that would overflow the report rolls back the update");
+        }
+    }
+}
 
 /** @brief A KL violation skips the actor step while the critic still learns. */
 void TargetKlGuard()
@@ -1340,6 +1393,7 @@ int main()
         NextValuesAreComputedOnce();
         DestroyedAgentsDoNotAct();
         TargetKlGuard();
+        NormalizationShiftFitsTheReport();
         NonFiniteUpdateIsRefused();
         OverflowingValueGradientIsRefused();
         NonFiniteGradientIsRefused();

@@ -349,10 +349,10 @@ std::vector<Variant> Variants(bool team)
     variants.push_back({"plain", "", true, false, "", false, false});
     variants.push_back({"normalized", "", true, true, stabilized, false, false});
     variants.push_back({"gru", "gru", true, false, "", false, false});
-    // The actor of a team cannot have both a memory and running statistics.
-    variants.push_back({"lstm stabilized", "lstm", true, !team, stabilized, false, false});
+    variants.push_back({"lstm stabilized", "lstm", true, true, stabilized, false, false});
     if (team)
     {
+        variants.push_back({"lstm without normalization", "lstm", true, false, stabilized, false, false});
         variants.push_back({"critic of observations", "", true, false, "", false, true});
     }
     else
