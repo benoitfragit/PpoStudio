@@ -78,10 +78,10 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "2 (default); -1 keeps the actions well inside [-1, 1].",
             "Lower it when the actions saturate at their bounds."},
         {"sequence_length", "Sequence length",
-            "Only for a network with a memory (a GRU block); ignored otherwise. Consecutive steps of an episode "
+            "Applies to a GRU or LSTM in the actor, the critic or both. Consecutive steps of an episode "
             "the memory learns through: the rollout is cut into sequences of this length, a minibatch is made of "
             "whole sequences, and the gradient goes back in time inside a sequence (truncated backpropagation "
-            "through time). Each sequence starts from the memory recorded during collection.",
+            "through time). The team critic reconstructs its own starting states in time order before training.",
             "8 to 32 (default 16): about the number of steps the policy must remember.",
             "Longer sequences learn longer memories, but there are fewer of them per minibatch (minibatch / "
             "sequence_length, at least one), so each step is noisier; 1 trains the memory one step at a time, "
@@ -492,7 +492,8 @@ std::vector<HelpEntry> const& PpoMetricHelp()
             "Tiny with large losses: the targets barely vary; check the rewards."},
         {"normalization_kl", "Normalization KL",
             "Approximate KL between the policy reading the observation statistics it collected with and the "
-            "same policy reading the statistics published after the update (0 without running normalization).",
+            "same policy reading the statistics published after the update (0 without running normalization). "
+            "Both passes use the same weights and the same recorded memory for each action.",
             "Small next to target_kl after the first updates.",
             "Comparable to target_kl: the statistics still move a lot; the kl_adaptive schedule counts it."},
         {"decide_seconds", "Decision time",

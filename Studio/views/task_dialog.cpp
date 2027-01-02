@@ -193,6 +193,8 @@ std::string TaskDialog::Title() const
 
 void TaskDialog::Open(schema::TaskSchema const& task)
 {
+    if (!entry_.remove && entry_.section == TaskSection::Observation && task.maximumAgents > 1)
+        entry_.runningNormalization = editor::TeamRunningNormalization(task, before_, entry_.original);
     if (entry_.isSet && !entry_.names.empty() && !entry_.original.empty())
     {
         for (auto const& group : task.observation.groups)
@@ -338,6 +340,12 @@ std::string TaskDialog::DrawObservation()
         FieldLabel("Items at most");
         Note(problem, NumberInput("##capacity", capacity_, entry_.capacity, 1));
     }
+    if (entry_.runningNormalization.has_value())
+    {
+        FieldLabel("Normalize", "Learn the mean and spread of each value during training. "
+            "The policy uses the saved statistics when it plays. Presence flags stay unchanged.");
+        ImGui::Checkbox("Automatic", &*entry_.runningNormalization);
+    }
     if (!entry_.names.empty()) return problem;
     bool const newSet = entry_.isSet && entry_.original.empty();
     FieldLabel(entry_.isSet ? "Values per item" : "Values", fixedFields_ ? "Each value has its own normalization: keep this number."
@@ -367,6 +375,12 @@ std::string TaskDialog::DrawFields(schema::TaskSchema const& task)
 
 void TaskDialog::DrawConfirmation(schema::Project const& project) const
 {
+    if (normalizationOnly_)
+    {
+        ImGui::TextWrapped("This changes how the policy reads this observation. The game can stay as it is.");
+        DrawTaskModelImpact(project);
+        return;
+    }
     std::string text;
     if (entry_.remove)
         text = entry_.section == TaskSection::Observation ? "The agent no longer sees it. "
@@ -391,6 +405,12 @@ TaskDialog::Result TaskDialog::Apply(schema::Project const& project, editor::Fil
                 return Result::Cancelled;
             if (editor::ChangesTaskContract(entry_))
             {
+                if (entry_.runningNormalization.has_value())
+                {
+                    auto layout = entry_;
+                    layout.runningNormalization.reset();
+                    normalizationOnly_ = editor::WithTaskEdit(before_, layout, editor::TaskUsesCppLayout(project)) == before_;
+                }
                 confirming_ = true;
                 error_.clear();
                 return Result::Editing;

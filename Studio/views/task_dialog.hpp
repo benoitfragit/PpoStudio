@@ -61,6 +61,7 @@ private:
     bool originallyUnmasked_ = false;
     bool opening_ = true;
     bool confirming_ = false;
+    bool normalizationOnly_ = false;
     /** @brief Whether something was typed: what is missing is said from then on. */
     bool touched_ = false;
     bool focusFirst_ = true;
