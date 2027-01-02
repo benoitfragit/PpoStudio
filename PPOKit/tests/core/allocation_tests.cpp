@@ -23,6 +23,7 @@
 #include "ppokit/graph/team_graph_models.hpp"
 #include "ppokit/runtime/hosted_trainer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdlib>
@@ -32,6 +33,7 @@
 #include <iterator>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -285,13 +287,13 @@ void ConvolutionPathsDoNotAllocate()
 }
 
 /** @brief The observation through a layer, then a memory of 12 values, then the given head. */
-Graph MemoryNetwork(HeadKind head, std::size_t outputs)
+Graph MemoryNetwork(HeadKind head, std::size_t outputs, std::size_t inputs = ObservationSize)
 {
     constexpr std::size_t Memory = 12;
     Graph network;
-    auto const input = network.AddInput("state", Shape::Vector(ObservationSize));
+    auto const input = network.AddInput("state", Shape::Vector(inputs));
     auto const seen =
-        network.AddNode("seen", std::make_unique<MlpNode>(ObservationSize, 1, 8, Activation::Tanh), {input});
+        network.AddNode("seen", std::make_unique<MlpNode>(inputs, 1, 8, Activation::Tanh), {input});
     auto const memory = network.AddNode("memory", std::make_unique<GruNode>(8, Memory), {seen});
     network.AddOutput(network.AddNode("head", std::make_unique<HeadNode>(head, Memory, outputs), {memory}));
     return network;
@@ -419,12 +421,15 @@ void TeamPathsDoNotAllocate()
         "a MAPPO rollout and its update (absent and destroyed agents) do not allocate");
 }
 
+std::vector<float> TeamState(ppokit::graph::TeamGraphModels& models);
+bool SameMoments(ppokit::core::RunningMoments const& left, ppokit::core::RunningMoments const& right) noexcept;
+
 /**
  * @brief A team whose actor remembers, driven as the team learner drives it: the actor runs
  *        from the state of each agent, the states a step started from are recorded, and the
  *        update trains on sequences of 4 steps cut by episodes of 6.
  */
-void TeamMemoryPathsDoNotAllocate()
+void TeamMemoryPathsDoNotAllocate(bool normalize, bool criticMemory = false)
 {
     constexpr std::size_t Agents = 3;
     constexpr std::size_t TeamSteps = 16;
@@ -432,9 +437,11 @@ void TeamMemoryPathsDoNotAllocate()
     ppokit::core::PpoSettings settings;
     settings.minibatch = 16;
     settings.epochs = 2;
-    ppokit::graph::TeamGraphModels models(MemoryNetwork(HeadKind::Gaussian, 2), Critic(5),
+    ppokit::graph::TeamGraphModels models(MemoryNetwork(HeadKind::Gaussian, 2),
+        criticMemory ? MemoryNetwork(HeadKind::Value, 1, 5) : Critic(5),
         {{0, Shape::Vector(ObservationSize), std::nullopt}}, {{0, Shape::Vector(5), std::nullopt}}, settings,
         ObservationSize, 5, 2);
+    if (normalize) models.NormalizeObservations(RunningNormalization(4, ObservationSize));
     models.ReserveSequences(SequenceLength);
     ppokit::graph::StandardTeamRandom random(11);
     ppokit::runtime::TeamPpoSettings teamSettings;
@@ -447,6 +454,7 @@ void TeamMemoryPathsDoNotAllocate()
     std::vector<float> nextStates(Agents * stateSize, 0.F);
     std::vector<float> recorded(TeamSteps * Agents * stateSize, 0.F);
     trainer.UseActorSequences(SequenceLength, recorded.data(), stateSize);
+    if (criticMemory) trainer.UseCriticSequences(SequenceLength, models.CriticStateSize());
     std::array<float const*, Agents> const stateRows{states.data(), states.data() + stateSize,
         states.data() + 2 * stateSize};
     std::array<float, 18> observations{};
@@ -459,12 +467,19 @@ void TeamMemoryPathsDoNotAllocate()
     std::array<ppokit::runtime::StepEnd, Agents> ends{};
     std::array<float, 6> actions{};
     std::array<float, Agents> rewards{};
+    std::array<float, Agents> peek{};
     auto const runUntilUpdate = [&] {
         bool updated = false;
         for (std::size_t step = 0; !updated; ++step)
         {
             observations[0] = 0.01F * static_cast<float>(step);
             critics[0] = observations[0];
+            if (criticMemory && step == 1)
+            {
+                peek.back() = 1.F;
+                trainer.PeekCriticValues(criticRows.data(), peek.data());
+                Check(peek.back() == 0.F, "the diagnostic clears the absent agent's value on every call");
+            }
             models.ActorMeansFromStates(observationRows.data(), stateRows.data(), Agents, means.data(),
                 nextStates.data());
             std::copy(states.begin(), states.end(),
@@ -487,6 +502,32 @@ void TeamMemoryPathsDoNotAllocate()
     runUntilUpdate();
     Check(allocations == before && trainer.CompletedUpdates() == 2,
         "a MAPPO rollout and its update through the sequences of an actor with memory do not allocate");
+    if (normalize)
+    {
+        auto const parameters = TeamState(models);
+        auto const moments = models.ObservationStatistics().Moments();
+        ppokit::runtime::HostedUpdateHooks hooks;
+        hooks.epochDone = [&](std::size_t) {
+            Check(SameMoments(moments[0], models.ObservationStatistics().Moments()[0]),
+                "statistics are frozen in every epoch");
+        };
+        bool published = false;
+        hooks.finished = [&](auto const&) {
+            published = models.ObservationStatistics().Moments()[0].count == 3.0 * TeamSteps;
+            throw std::runtime_error("stop after publication");
+        };
+        trainer.SetHooks(hooks);
+        try
+        {
+            runUntilUpdate();
+        }
+        catch (std::runtime_error const&)
+        {
+        }
+        Check(published && trainer.UpdateFailed() && trainer.CompletedUpdates() == 2 && parameters == TeamState(models)
+                && std::equal(moments.begin(), moments.end(), models.ObservationStatistics().Moments().begin(), SameMoments),
+            "an interruption after publication restores actor, critic, both optimizers and running moments");
+    }
 }
 
 /** @brief A training checkpoint of `learner` without its header line, which holds the date. */
@@ -701,7 +742,9 @@ int main()
     ConvolutionPathsDoNotAllocate();
     MemoryPathsDoNotAllocate();
     TeamPathsDoNotAllocate();
-    TeamMemoryPathsDoNotAllocate();
+    TeamMemoryPathsDoNotAllocate(false);
+    TeamMemoryPathsDoNotAllocate(true);
+    TeamMemoryPathsDoNotAllocate(true, true);
     CollectorsDoNotAllocate();
     if (AllocationsMayFail)
     {

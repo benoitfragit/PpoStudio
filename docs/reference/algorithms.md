@@ -39,6 +39,52 @@ it, as `training.sac.json` for SAC: choose SAC again, and its settings are back.
 
 An agent goes on only with the algorithm that trained it. Another algorithm starts a new agent, and the former one is archived.
 
+## MAPPO memory and observation statistics
+
+For a team, choose **Network → Critic** and insert **Memory → GRU** or **LSTM** between the critic's features and its
+value block. The actor can independently have either kind of memory or none. Keep `team_critic.features` on the
+actor block you want the team summary to use. Each agent still plays from its own observation and actor memory.
+The critic runs only on the training side.
+
+In **Task → Observations**, edit a team observation group, check **Normalize → Automatic**, save and confirm.
+The switch leaves fixed scales, custom options and action masks alone. Feed the original values to the policy,
+including when you export it. Remove any equivalent scaling in the host before enabling this option.
+Changing the graph or the normalization changes the model identity. Keep the matching project files with each
+checkpoint. Existing projects need no edits.
+
+The same choices work in JSON. For the [team example](../../tests/fixtures/team_line_graph/network.json),
+replace `critic.nodes.trunk` with `{"type":"lstm","width":16}`. Optionally replace `actor.nodes.embed` with
+`{"type":"gru","width":4}`. Set `"normalize":"running"` inside `observation.line` in `task.json`.
+To keep elapsed time raw, use `"normalize":{"mode":"running","exclude":["elapsed"]}` instead.
+In `training.json`, `ppo.sequence_length` applies to both networks. Choose 1 through `ppo.minibatch`.
+A length of 1 keeps the state but stops gradients at each step. Without memory this setting is ignored.
+
+### What changes during an update
+
+- Collection and the PPO epochs use the last published statistics. At the end of the epochs only learnable
+  rows contribute to new moments. Missing items, presence flags and excluded fields stay out of the estimates.
+  Action masks and activity conditions always use raw observations. Evaluation reads frozen moments.
+- For each sampled action, evaluate the updated actor twice from the same collected state, including the LSTM
+  cell. With `d = log p(new statistics) − log p(old statistics)` for that action, `normalization_kl` is the
+  mean of `expm1(d) − d`. This is a sampled diagnostic of the statistics change, separate from the PPO ratio.
+  Neither pass advances the live actor. A failed update restores the previous statistics.
+- Before optimization, the central critic reads the stored inputs in time order, with one state per environment
+  and team slot. A destroyed member still trains the critic. Absent slots and padding contribute no gradient.
+  A terminal step has zero bootstrap. A time limit uses the final observation before resetting. A continuing
+  rollout carries the state across updates. Looking ahead for a value never commits that extra step.
+- The trainer shuffles chunks and detaches each initial state. Each network uses its own state at the cut.
+  A new episode resets both memories. Within an episode a returning member restarts the actor and retains
+  the critic's history. A checkpoint restores training parameters and statistics. The host starts new episodes
+  after loading, as before. A policy export contains no critic.
+
+This follows [Yu et al., recurrent MAPPO, Algorithm 1](https://arxiv.org/abs/2103.01955) and the separate
+[actor and critic](https://github.com/marlbenchmark/on-policy/blob/de66d7a4b23fac2513f56f96f73b3f5cb96695ac/onpolicy/algorithms/r_mappo/algorithm/r_actor_critic.py)
+and [sequence sampler](https://github.com/marlbenchmark/on-policy/blob/de66d7a4b23fac2513f56f96f73b3f5cb96695ac/onpolicy/utils/shared_buffer.py)
+in on-policy at `de66d7a`. PPOStudio reconstructs the critic states on the learner, keeps partial chunks and
+uses the existing member and learnable masks. With the [GAE convention of Schulman et al., Eq. 16](https://arxiv.org/abs/1506.02438),
+`δ = r + γ V(next) − V(current)` and `A = δ + γ λ A(next)` within the same trajectory. The trace stops at
+episode and rollout ends. Observation statistics and the sampled KL follow PPOStudio's single-agent PPO convention.
+
 ## DQN
 
 One agent, one choice in a list (one `categorical` head), no memory block (`gru`, `lstm`) and no running normalisation of the

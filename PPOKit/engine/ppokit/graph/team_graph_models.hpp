@@ -26,12 +26,13 @@
  * It is held as long as the weights are the same (ForgetPasses) and serves only for the same
  * rows, compared bit for bit. Not thread-safe.
  *
- * An actor with a memory (a gru block, ActorStateSize() above zero) is run from states the
+ * An actor with a memory (GRU or LSTM, ActorStateSize() above zero) is run from states the
  * caller holds, one per row: ActorMeansFromStates and ActorMeansAndFeaturesFromStates for the
  * steps of a collection or of a policy (every row starts from its state and the states after
  * the step are returned), ActorForwardSequences for training (the rows of a sequence continue
  * one another and the gradient goes back in time inside it; a batch then holds whole
- * sequences, see ReserveSequences). An actor without memory takes none of these paths.
+ * sequences, see ReserveSequences). The critic uses the same convention independently,
+ * starting from its own states for each member, including those that no longer act.
  */
 #pragma once
 
@@ -142,14 +143,19 @@ public:
 
     void CriticValues(float const* const* inputs, std::size_t rows, float* values);
 
+    /** @brief Values and optional next states of independent critic steps, one state per non-null input. */
+    void CriticValuesFromStates(float const* const* inputs, float const* const* states, std::size_t rows,
+        float* values, float* nextStates);
+
     void ActorForward(float const* const* observations, std::size_t rows, float* means);
 
     /** @brief Values of the state an actor with memory carries from a step to the next (0: no memory). */
     std::size_t ActorStateSize() const noexcept { return actor_.StateSize(); }
+    std::size_t CriticStateSize() const noexcept { return critic_.StateSize(); }
 
     /**
-     * @brief Actors with memory: storage for training batches of whole sequences of up to
-     *        `length` rows (ActorForwardSequences). Call it once, before the first pass.
+     * @brief Storage for either network to train on whole sequences of up to
+     *        `length` rows. Call it once, before the first pass.
      * @throws std::invalid_argument for an empty sequence.
      */
     void ReserveSequences(std::size_t length);
@@ -207,6 +213,10 @@ private:
 public:
     void CriticForward(float const* const* inputs, std::size_t rows, float* values);
 
+    /** @brief As ActorForwardSequences for the centralized critic. Only padding rows have null inputs. */
+    void CriticForwardSequences(float const* const* inputs, float const* const* states, std::size_t rows,
+        float* values);
+
     void CriticBackwardAndStep(float const* valueGradients);
 
     /**
@@ -245,8 +255,7 @@ public:
     /**
      * @brief The actor reads its observations through `spec` (task.json "normalize", see
      *        ppokit/core/observation_normalizer.hpp); call before any pass.
-     * @throws std::invalid_argument for a spec of another observation size, or running
-     *         statistics with an actor with memory (their policy shift is not measured).
+     * @throws std::invalid_argument for a spec of another observation size.
      */
     void NormalizeObservations(core::ObservationNormalizationSpec spec);
 
@@ -296,15 +305,20 @@ private:
     /**
      * @brief Runs `network` on the `batch` rows gathered in batchRows_, unless it holds that very pass and `reuse`
      *        allows to keep it: then its outputs and all that its backward needs are already there.
-     * @param states Actor with memory: what each row starts from (batchStates_). Null for a network without.
+     * @param states What each row starts from (batchStates_). Null for a network without memory.
      */
     void Run(Graph& network, InputBinder& inputs, std::size_t batch, float const* const* states, Reuse reuse);
 
-    /** @brief Copies what each row of batchStates_ starts from: a state, or (null) the row before it. */
-    void KeepStates(std::size_t batch) noexcept;
+    /** @brief Copy the initial states and sequence boundaries independently for each graph's held pass. */
+    struct HeldStates final
+    {
+        void Reserve(std::size_t rows, std::size_t width);
+        void Keep(float const* const* states, std::size_t batch, std::size_t width) noexcept;
+        bool Matches(float const* const* states, std::size_t batch, std::size_t width) const noexcept;
 
-    /** @brief Whether each row of batchStates_ starts from what KeepStates copied, bit for bit. */
-    bool HoldsStates(std::size_t batch) const noexcept;
+        std::vector<float> values;
+        std::vector<std::uint8_t> starts;
+    };
 
     /**
      * @brief Forward pass of the next batch of `rows`: its non-null rows from `next` on, as
@@ -314,7 +328,7 @@ private:
      *         which of `rows` each one is.
      */
     std::size_t ForwardBatch(Graph& network, InputBinder& inputs, float const* const* rows, std::size_t count,
-        std::size_t& next, Reuse reuse = Reuse::No);
+        std::size_t& next, Reuse reuse = Reuse::No, float const* const* states = nullptr);
 
     /**
      * @brief Applies max_gradient_norm to one optimizer's tensors, if set.
@@ -338,8 +352,9 @@ private:
     void RunActorFromStates(float const* const* observations, float const* const* states, std::size_t rows,
         float* means, float* nextStates, NodeId const* node, std::size_t width, float* features);
 
-    /** @brief Checks the rows of ActorForwardSequences: sequences that fit a batch, then only padding. */
-    void RequireSequences(float const* const* observations, float const* const* states, std::size_t rows) const;
+    /** @brief Sequences that fit a batch, then only padding. Only the actor may skip inactive rows. */
+    void RequireSequences(float const* const* inputs, float const* const* states, std::size_t rows,
+        bool skipInactive) const;
 
     /**
      * @brief Forward pass of the next batch of the remembered sequences: whole sequences from
@@ -348,7 +363,7 @@ private:
      *        no sequence is left).
      * @return The rows of the batch; batchSlots_ tells which remembered row each one is.
      */
-    std::size_t ForwardSequenceBatch(std::size_t& next, Reuse reuse = Reuse::No);
+    std::size_t ForwardSequenceBatch(Graph& network, std::size_t& next, Reuse reuse = Reuse::No);
 
     /** @brief Backward of the remembered critic rows with their value gradients; a batch not held runs again. */
     void BackpropagateCritic(float const* gradients);
@@ -395,19 +410,19 @@ private:
     Adam::UpdateBackup criticBackup_;
     std::vector<float const*> actorRows_;
     std::vector<float const*> criticRows_;
-    /** @brief Actor with memory: the state each remembered row starts from (null: it continues the row before). */
+    /** @brief The state each remembered row starts from (null: it continues the row before). */
     std::vector<float const*> actorStates_;
-    /** @brief Actor with memory: the state of each row of the batch in the graph. */
+    std::vector<float const*> criticStates_;
+    /** @brief Scratch space for the states of the batch being gathered. */
     std::vector<float const*> batchStates_;
     /** @brief Rows of the pass each graph holds, 0 for none (ForgetPasses). Its InputBinder still has what it read. */
     std::size_t actorHolds_ = 0;
     std::size_t criticHolds_ = 0;
-    /** @brief Actor with memory: what the rows of its pass started from (KeepStates). */
-    std::vector<float> heldStates_;
-    std::vector<std::uint8_t> heldStarts_;
+    HeldStates heldActor_;
+    HeldStates heldCritic_;
     std::uint64_t passes_ = 0;
-    /** @brief Rows of a batch of sequences (ReserveSequences); 0 without sequences. */
-    std::size_t sequenceRows_ = 0;
+    /** @brief Maximum steps of a single training sequence (ReserveSequences). */
+    std::size_t sequenceLength_ = 0;
     GraphProbes* actorProbes_ = nullptr;
     GraphProbes* criticProbes_ = nullptr;
     /** @brief What the actor reads instead of the raw observation, and the statistics of the last collection. */

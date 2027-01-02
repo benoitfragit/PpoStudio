@@ -88,14 +88,25 @@ void TeamGraphModels::ActorMeansAndFeatures(float const* const* observations, st
 
 void TeamGraphModels::CriticValues(float const* const* inputs, std::size_t rows, float* values)
 {
+    CriticValuesFromStates(inputs, nullptr, rows, values, nullptr);
+}
+
+void TeamGraphModels::CriticValuesFromStates(float const* const* inputs, float const* const* states,
+    std::size_t rows, float* values, float* nextStates)
+{
     std::size_t next = 0;
     while (next < rows)
     {
-        std::size_t const batch = ForwardBatch(critic_, criticInputs_, inputs, rows, next);
+        std::size_t const batch = ForwardBatch(critic_, criticInputs_, inputs, rows, next, Reuse::No, states);
         float const* const result = critic_.Output(0).values;
         for (std::size_t row = 0; row < batch; ++row)
         {
-            values[batchSlots_[row]] = result[row];
+            std::size_t const slot = batchSlots_[row];
+            values[slot] = result[row];
+            if (nextStates != nullptr)
+            {
+                critic_.ReadStates(row, nextStates + slot * CriticStateSize());
+            }
         }
     }
     ZeroNullRows(inputs, rows, values, 1);
@@ -103,6 +114,7 @@ void TeamGraphModels::CriticValues(float const* const* inputs, std::size_t rows,
 
 void TeamGraphModels::ActorForward(float const* const* observations, std::size_t rows, float* means)
 {
+    actorStates_.clear();
     Remember(actorRows_, observations, rows);
     ActorMeans(observations, rows, means);
 }
@@ -113,8 +125,14 @@ void TeamGraphModels::ReserveSequences(std::size_t length)
     {
         throw std::invalid_argument("PPOKit team models: a sequence holds at least one step");
     }
-    sequenceRows_ = std::max(HeldRows(actor_), length);
-    ReserveActor(sequenceRows_);
+    sequenceLength_ = length;
+    if (CriticStateSize() != 0 && length > critic_.ReservedRows())
+    {
+        critic_.Reserve(length);
+        criticInputs_.Reserve(length);
+        batchValueGradients_.resize(length);
+    }
+    ReserveActor(std::max(HeldRows(actor_), ActorStateSize() == 0 ? std::size_t{0} : length));
 }
 
 void TeamGraphModels::ActorMeansFromStates(float const* const* observations, float const* const* states,
@@ -133,13 +151,13 @@ void TeamGraphModels::ActorMeansAndFeaturesFromStates(float const* const* observ
 void TeamGraphModels::ActorForwardSequences(float const* const* observations, float const* const* states,
     std::size_t rows, float* means)
 {
-    RequireSequences(observations, states, rows);
+    RequireSequences(observations, states, rows, skipsInactiveRows_);
     Remember(actorRows_, observations, rows);
     Remember(actorStates_, states, rows);
     std::size_t next = 0;
     while (next < rows)
     {
-        std::size_t const batch = ForwardSequenceBatch(next);
+        std::size_t const batch = ForwardSequenceBatch(actor_, next);
         for (std::size_t row = 0; row < batch; ++row)
         {
             CopyActorOutputs(row, means + batchSlots_[row] * outputSize_);
@@ -187,8 +205,28 @@ void TeamGraphModels::ActorGradient(float const* meanGradients, float const* log
 
 void TeamGraphModels::CriticForward(float const* const* inputs, std::size_t rows, float* values)
 {
+    criticStates_.clear();
     Remember(criticRows_, inputs, rows);
     CriticValues(inputs, rows, values);
+}
+
+void TeamGraphModels::CriticForwardSequences(float const* const* inputs, float const* const* states,
+    std::size_t rows, float* values)
+{
+    RequireSequences(inputs, states, rows, false);
+    Remember(criticRows_, inputs, rows);
+    Remember(criticStates_, states, rows);
+    std::size_t next = 0;
+    while (next < rows)
+    {
+        std::size_t const batch = ForwardSequenceBatch(critic_, next);
+        float const* const result = critic_.Output(0).values;
+        for (std::size_t row = 0; row < batch; ++row)
+        {
+            values[batchSlots_[row]] = result[row];
+        }
+    }
+    ZeroNullRows(inputs, rows, values, 1);
 }
 
 void TeamGraphModels::CriticBackwardAndStep(float const* valueGradients)
@@ -260,11 +298,6 @@ void TeamGraphModels::NormalizeObservations(core::ObservationNormalizationSpec s
     if (normalizer.Enabled() && normalizer.Size() != observationSize_)
     {
         throw std::invalid_argument("PPOKit team models: the observation normalization does not fit the observation");
-    }
-    if (normalizer.Running() && actor_.StateSize() != 0)
-    {
-        throw std::invalid_argument("PPOKit team models: running observation statistics are not supported with an "
-                                    "actor with memory; use \"fixed\"");
     }
     observationNormalizer_ = std::move(normalizer);
     collectionNormalizer_ = observationNormalizer_;
@@ -370,9 +403,9 @@ void TeamGraphModels::ReserveActor(std::size_t rows)
     batchRows_.assign(gathered, nullptr);
     ReserveNormalizedRows();
     batchSlots_.assign(gathered, 0);
-    batchStates_.assign(rows, nullptr);
-    heldStates_.assign(rows * actor_.StateSize(), 0.F);
-    heldStarts_.assign(rows, 0);
+    batchStates_.assign(gathered, nullptr);
+    heldActor_.Reserve(rows, ActorStateSize());
+    heldCritic_.Reserve(critic_.ReservedRows(), CriticStateSize());
     for (std::size_t head = 0; head < headWidths_.size(); ++head)
     {
         batchHeadGradients_[head].assign(rows * headWidths_[head], 0.F);
@@ -392,18 +425,19 @@ void TeamGraphModels::Run(Graph& network, InputBinder& inputs, std::size_t batch
 {
     bool const actor = &network == &actor_;
     std::size_t& holds = actor ? actorHolds_ : criticHolds_;
+    HeldStates& held = actor ? heldActor_ : heldCritic_;
     float const* const* const rows = actor ? ActorBatch(batch) : batchRows_.data();
     if (reuse == Reuse::SamePass && holds == batch && inputs.Holds(rows, batch)
-        && (states == nullptr || HoldsStates(batch)))
+        && (network.StateSize() == 0 || (states != nullptr && held.Matches(states, batch, network.StateSize()))))
     {
         return;
     }
     // A pass that throws leaves nothing to hold.
     holds = 0;
-    if (states != nullptr)
+    if (network.StateSize() != 0)
     {
         network.BindStates(states);
-        KeepStates(batch);
+        if (states != nullptr) held.Keep(states, batch, network.StateSize());
     }
     try
     {
@@ -416,31 +450,36 @@ void TeamGraphModels::Run(Graph& network, InputBinder& inputs, std::size_t batch
         throw refused.At(slot, "row " + std::to_string(slot));
     }
     ++passes_;
-    // An actor with memory given no states started from those of an earlier call: nothing to compare them with.
+    // A pass with implicit zero states has no explicit sequence boundaries to compare.
     holds = states != nullptr || network.StateSize() == 0 ? batch : 0;
 }
 
-void TeamGraphModels::KeepStates(std::size_t batch) noexcept
+void TeamGraphModels::HeldStates::Reserve(std::size_t rows, std::size_t width)
 {
-    std::size_t const size = actor_.StateSize();
+    values.assign(detail::CheckedProduct(rows, width), 0.F);
+    starts.assign(width == 0 ? 0 : rows, 0);
+}
+
+void TeamGraphModels::HeldStates::Keep(float const* const* states, std::size_t batch, std::size_t width) noexcept
+{
     for (std::size_t row = 0; row < batch; ++row)
     {
-        heldStarts_[row] = batchStates_[row] != nullptr ? 1 : 0;
-        if (batchStates_[row] != nullptr)
+        starts[row] = states[row] != nullptr ? 1 : 0;
+        if (states[row] != nullptr)
         {
-            std::copy_n(batchStates_[row], size, &heldStates_[row * size]);
+            std::copy_n(states[row], width, &values[row * width]);
         }
     }
 }
 
-bool TeamGraphModels::HoldsStates(std::size_t batch) const noexcept
+bool TeamGraphModels::HeldStates::Matches(float const* const* states, std::size_t batch,
+    std::size_t width) const noexcept
 {
-    std::size_t const size = actor_.StateSize();
     for (std::size_t row = 0; row < batch; ++row)
     {
-        bool const starts = batchStates_[row] != nullptr;
-        if (starts != (heldStarts_[row] != 0)
-            || (starts && std::memcmp(batchStates_[row], &heldStates_[row * size], size * sizeof(float)) != 0))
+        bool const begins = states[row] != nullptr;
+        if (begins != (starts[row] != 0)
+            || (begins && std::memcmp(states[row], &values[row * width], width * sizeof(float)) != 0))
         {
             return false;
         }
@@ -449,13 +488,21 @@ bool TeamGraphModels::HoldsStates(std::size_t batch) const noexcept
 }
 
 std::size_t TeamGraphModels::ForwardBatch(Graph& network, InputBinder& inputs, float const* const* rows,
-    std::size_t count, std::size_t& next, Reuse reuse)
+    std::size_t count, std::size_t& next, Reuse reuse, float const* const* states)
 {
     std::size_t batch = 0;
     for (; next < count && batch < network.ReservedRows(); ++next)
     {
         if (rows[next] != nullptr)
         {
+            if (states != nullptr)
+            {
+                if (states[next] == nullptr)
+                {
+                    throw std::invalid_argument("PPOKit team models: an independent step needs its own state");
+                }
+                batchStates_[batch] = states[next];
+            }
             batchRows_[batch] = rows[next];
             batchSlots_[batch] = next;
             ++batch;
@@ -463,7 +510,7 @@ std::size_t TeamGraphModels::ForwardBatch(Graph& network, InputBinder& inputs, f
     }
     if (batch != 0)
     {
-        Run(network, inputs, batch, nullptr, reuse);
+        Run(network, inputs, batch, states == nullptr ? nullptr : batchStates_.data(), reuse);
     }
     return batch;
 }
@@ -506,7 +553,7 @@ void TeamGraphModels::BackpropagateActor(float const* gradients, GraphProbes* pr
     while (next < actorRows_.size())
     {
         std::size_t const batch = sequences
-            ? ForwardSequenceBatch(next, Reuse::SamePass)
+            ? ForwardSequenceBatch(actor_, next, Reuse::SamePass)
             : ForwardBatch(actor_, actorInputs_, actorRows_.data(), actorRows_.size(), next, Reuse::SamePass);
         if (batch == 0)
         {
@@ -565,60 +612,63 @@ void TeamGraphModels::RunActorFromStates(float const* const* observations, float
     ZeroNullRows(observations, rows, means, outputSize_);
 }
 
-void TeamGraphModels::RequireSequences(float const* const* observations, float const* const* states,
-    std::size_t rows) const
+void TeamGraphModels::RequireSequences(float const* const* inputs, float const* const* states,
+    std::size_t rows, bool skipInactive) const
 {
-    if (sequenceRows_ == 0)
+    if (sequenceLength_ == 0 || states == nullptr)
     {
-        throw std::invalid_argument("PPOKit team models: sequences need ReserveSequences first");
+        throw std::invalid_argument("PPOKit team models: sequences need initial states and ReserveSequences first");
     }
     std::size_t length = 0;
     bool padding = false;
     for (std::size_t row = 0; row < rows; ++row)
     {
-        if (observations[row] == nullptr)
+        if (inputs[row] == nullptr)
         {
             // With a state, a step that SkipsInactiveRows() leaves out: the next row cannot continue it.
-            padding = padding || states[row] == nullptr || !skipsInactiveRows_;
+            padding = padding || states[row] == nullptr || !skipInactive;
             length = 0;
             continue;
         }
         bool const continuesNothing = states[row] == nullptr && length == 0;
         length = states[row] != nullptr ? 1 : length + 1;
-        if (padding || continuesNothing || length > sequenceRows_)
+        if (padding || continuesNothing || length > sequenceLength_)
         {
-            throw std::invalid_argument("PPOKit team models: the rows of an actor with memory are whole "
-                                        "sequences of at most " + std::to_string(sequenceRows_)
+            throw std::invalid_argument("PPOKit team models: rows with memory are whole "
+                                        "sequences of at most " + std::to_string(sequenceLength_)
                 + " steps, each starting from a state, followed by the padding");
         }
     }
 }
 
-std::size_t TeamGraphModels::ForwardSequenceBatch(std::size_t& next, Reuse reuse)
+std::size_t TeamGraphModels::ForwardSequenceBatch(Graph& network, std::size_t& next, Reuse reuse)
 {
-    std::size_t const count = actorRows_.size();
+    bool const actor = &network == &actor_;
+    auto const& rows = actor ? actorRows_ : criticRows_;
+    auto const& states = actor ? actorStates_ : criticStates_;
+    std::size_t const count = rows.size();
     std::size_t batch = 0;
-    while (next < count && (actorRows_[next] != nullptr || actorStates_[next] != nullptr))
+    while (next < count && (rows[next] != nullptr || states[next] != nullptr))
     {
-        if (actorRows_[next] == nullptr)
+        if (rows[next] == nullptr)
         {
             // A step where the agent did not act (RequireSequences).
             ++next;
             continue;
         }
         std::size_t last = next + 1;
-        while (last < count && actorRows_[last] != nullptr && actorStates_[last] == nullptr)
+        while (last < count && rows[last] != nullptr && states[last] == nullptr)
         {
             ++last;
         }
-        if (batch + (last - next) > sequenceRows_)
+        if (last - next > network.ReservedRows() - batch)
         {
             break;
         }
         for (; next < last; ++next)
         {
-            batchRows_[batch] = actorRows_[next];
-            batchStates_[batch] = actorStates_[next];
+            batchRows_[batch] = rows[next];
+            batchStates_[batch] = states[next];
             batchSlots_[batch] = next;
             ++batch;
         }
@@ -629,7 +679,7 @@ std::size_t TeamGraphModels::ForwardSequenceBatch(std::size_t& next, Reuse reuse
         next = count;
         return 0;
     }
-    Run(actor_, actorInputs_, batch, batchStates_.data(), reuse);
+    Run(network, actor ? actorInputs_ : criticInputs_, batch, batchStates_.data(), reuse);
     return batch;
 }
 
@@ -638,8 +688,9 @@ void TeamGraphModels::BackpropagateCritic(float const* gradients)
     std::size_t next = 0;
     while (next < criticRows_.size())
     {
-        std::size_t const batch =
-            ForwardBatch(critic_, criticInputs_, criticRows_.data(), criticRows_.size(), next, Reuse::SamePass);
+        std::size_t const batch = criticStates_.empty()
+            ? ForwardBatch(critic_, criticInputs_, criticRows_.data(), criticRows_.size(), next, Reuse::SamePass)
+            : ForwardSequenceBatch(critic_, next, Reuse::SamePass);
         if (batch == 0)
         {
             continue;

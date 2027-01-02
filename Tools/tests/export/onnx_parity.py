@@ -110,7 +110,7 @@ def check_guide(root):
 if __name__ == "__main__":
     root = Path(tempfile.gettempdir()) / "ppokit_policy_export_tests"
     cases = ("reach", "pong", "gru", "squash", "blocks", "grids", "sets", "set_columns", "team",
-             "blue_attention", "far", "range", "ranges", "team_range")
+             "blue_attention", "far", "range", "ranges", "team_range", "team_memory")
     print(f"{sum(check(root / name) for name in cases)} decisions checked with ONNX Runtime {ort.__version__}")
 
     check_guide(root)

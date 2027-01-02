@@ -53,6 +53,10 @@ as a dash. The journal also records member terminations and truncations separate
 A low reward with little activity suggests checking the environment's availability flags before tuning an optimizer.
 Compare similar activity levels and several samples, especially when a role has few rows.
 
+With a [recurrent team critic](algorithms.md#mappo-memory-and-observation-statistics), the logged values use
+each member's history. A critic query replays the collected prefix without advancing training. X-ray reports
+the actor decision and marks the value unavailable when the critic needs history that the replay lacks.
+
 ## Shared gradients
 
 When roles are supplied and the actor uses only built-in blocks, the first actor minibatch to pass the KL guard

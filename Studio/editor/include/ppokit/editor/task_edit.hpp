@@ -31,6 +31,8 @@ struct TaskEdit final
     bool isSet = false;
     /** Explicit selection for a named set. Otherwise keep its mask, or use the last field for a new set. */
     std::optional<std::size_t> presenceField;
+    /** Absent keeps the original settings, including any per-feature configuration. */
+    std::optional<bool> runningNormalization;
     std::size_t capacity = 1;
     std::size_t features = 1;
     ActionKind kind;
@@ -49,6 +51,10 @@ std::string UnusedTaskField(schema::TaskSchema const& task, TaskEdit const& edit
 
 /** @brief Per-field arrays bind normalization to positions, unlike shared scalar settings. */
 bool HasPerFieldNormalization(std::string const& text, std::string const& group);
+
+/** @brief State of the team observation switch. Absent for action masks and custom settings. */
+std::optional<bool> TeamRunningNormalization(schema::TaskSchema const& task, std::string const& text,
+    std::string const& group);
 
 /** @brief A different manifest can redirect the task, runner or pending weight file. */
 void CheckTaskProject(schema::Project const& project, FileTexts const& expected);

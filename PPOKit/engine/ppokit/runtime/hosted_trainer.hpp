@@ -63,7 +63,9 @@
  * may be trained on sequences (UseActorSequences): an update then cuts the steps of each agent
  * into sequences of consecutive steps, shuffles the sequences and makes each minibatch of whole
  * sequences, so that the gradient of the actor goes back in time inside a sequence. Without
- * that call nothing changes: rows are shuffled one by one.
+ * a memory on either side, rows are shuffled one by one. A recurrent critic also provides
+ * CriticValuesFromStates(inputs, states, rows, values, nextStates) for independent streams
+ * and CriticForwardSequences(inputs, states, rows, values) for truncated backpropagation.
  *
  * Random must provide `void Shuffle(std::vector<std::size_t>&)` and
  * `float Normal(float mean, float deviation)`, so that a client keeps its own generator
@@ -92,6 +94,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -159,6 +162,18 @@ struct HasSequenceActor<Models,
     std::void_t<decltype(std::declval<Models&>().ActorForwardSequences(std::declval<float const* const*>(),
         std::declval<float const* const*>(), std::size_t{}, std::declval<float*>()))>>
     : std::true_type
+{
+};
+
+/** @brief A critic can evaluate one step per stream and train on whole sequences. */
+template<typename Models, typename = void>
+struct HasSequenceCritic : std::false_type
+{
+};
+
+template<typename Models>
+struct HasSequenceCritic<Models, std::void_t<decltype(&Models::CriticValuesFromStates),
+    decltype(&Models::CriticForwardSequences)>> : std::true_type
 {
 };
 
@@ -273,6 +288,7 @@ public:
 
     std::size_t Agents() const noexcept { return rollout_.Agents(); }
     std::size_t TeamSteps() const noexcept { return rollout_.TeamSteps(); }
+    bool HasPendingAction() const noexcept { return pending_; }
     std::size_t CollectedTeamSteps() const noexcept { return rollout_.Collected(); }
     /** @brief True between updates: no team step collected, none pending (safe to save or evaluate). */
     bool AtUpdateBoundary() const noexcept { return !pending_ && rollout_.Collected() == 0; }
@@ -321,22 +337,75 @@ public:
         {
             throw std::logic_error("PPOKit hosted trainer: these models cannot run sequences of an actor with memory");
         }
-        if (length == 0 || length > settings_.minibatch)
-        {
-            throw std::invalid_argument("PPOKit hosted trainer: a sequence of " + std::to_string(length)
-                + " steps does not fit a minibatch of " + std::to_string(settings_.minibatch)
-                + " rows (sequence_length must be from 1 to minibatch)");
-        }
         if (states == nullptr || stateSize == 0)
         {
             throw std::invalid_argument("PPOKit hosted trainer: sequences need the recorded actor states");
         }
-        sequenceLength_ = length;
+        ReserveSequences(length);
         actorStates_ = states;
         actorStateSize_ = stateSize;
         batchStates_.assign(settings_.minibatch, nullptr);
-        sequences_.clear();
-        sequences_.reserve(Agents() * ((TeamSteps() + length - 1) / length));
+        if constexpr (HasObservationStatistics<Models>::value && HasUpdateRollback<Models>::value)
+        {
+            if (models_.ObservationStatistics().Running()) ReserveNormalization();
+        }
+    }
+
+    /** @brief The critic keeps one state per environment and team slot, independently of the actor. */
+    void UseCriticSequences(std::size_t length, std::size_t stateSize)
+    {
+        if (!HasSequenceCritic<Models>::value || stateSize == 0)
+        {
+            throw std::invalid_argument("PPOKit hosted trainer: sequences need a recurrent critic");
+        }
+        ReserveSequences(length);
+        if (stateSize > criticStates_.max_size() / rollout_.Size())
+        {
+            throw std::length_error("PPOKit hosted trainer: too many critic state values");
+        }
+        criticStateSize_ = stateSize;
+        criticStates_.resize(rollout_.Size() * stateSize);
+        criticStart_.assign(Agents() * stateSize, 0.F);
+        criticEnd_.resize(criticStart_.size());
+        criticPeek_.resize(criticStart_.size());
+        criticPeekNext_.resize(criticStart_.size());
+        criticStepInputs_.resize(Agents());
+        criticStepStates_.resize(Agents());
+        criticStepValues_.resize(Agents());
+        batchCriticStates_.resize(settings_.minibatch);
+    }
+
+    void ClearCriticMemory() noexcept { ClearCriticMemory(0, Agents()); }
+
+    /** @brief A collector may start fresh for just its share of the environments. */
+    void ClearCriticMemory(std::size_t first, std::size_t count) noexcept
+    {
+        if (criticStateSize_ != 0)
+        {
+            std::fill_n(criticStart_.data() + first * criticStateSize_, count * criticStateSize_, 0.F);
+        }
+    }
+
+    /** @brief A diagnostic query replays only the observed prefix, never the pending decision. */
+    void PeekCriticValues(float const* const* inputs, float* values)
+    {
+        if constexpr (HasSequenceCritic<Models>::value)
+        {
+            if (criticStateSize_ != 0)
+            {
+                // Keep this occasional diagnostic independent even of the update's staging buffers.
+                std::copy(criticStart_.begin(), criticStart_.end(), criticPeek_.begin());
+                for (std::size_t step = 0; step < CollectedTeamSteps(); ++step)
+                {
+                    AdvanceCritic(step * Agents(), criticPeek_.data(), criticPeekNext_.data(), false);
+                    criticPeek_.swap(criticPeekNext_);
+                }
+                BindCriticStates(criticPeek_.data());
+                models_.CriticValuesFromStates(inputs, criticStepStates_.data(), Agents(), values, nullptr);
+                return;
+            }
+        }
+        models_.CriticValues(inputs, Agents(), values);
     }
 
     /**
@@ -564,6 +633,22 @@ private:
     /** @brief The snapshot of UpdatedValues an update is undone with (shared with the PPO learner). */
     using UpdatedState = UpdateSnapshot<core::ValueNormalizer, float, std::uint64_t>;
 
+    void ReserveSequences(std::size_t length)
+    {
+        if (length == 0 || length > settings_.minibatch)
+        {
+            throw std::invalid_argument("PPOKit hosted trainer: a sequence of " + std::to_string(length)
+                + " steps does not fit a minibatch of " + std::to_string(settings_.minibatch)
+                + " rows (sequence_length must be from 1 to minibatch)");
+        }
+        if (sequenceLength_ != 0 && sequenceLength_ != length)
+        {
+            throw std::invalid_argument("PPOKit hosted trainer: both networks use the same sequence_length");
+        }
+        sequenceLength_ = length;
+        sequences_.reserve(Agents() * (1 + (TeamSteps() - 1) / length));
+    }
+
     static TeamPpoSettings Checked(TeamPpoSettings const& settings)
     {
         // Comparisons are written so that a NaN fails them.
@@ -601,6 +686,8 @@ private:
             RollbackUpdate();
             throw;
         }
+        // The last collection state becomes live only after all steps and hooks succeeded.
+        if (criticStateSize_ != 0) criticStart_.swap(criticEnd_);
         beforeUpdate_.Release();
         updateFailed_ = false;
     }
@@ -694,6 +781,22 @@ private:
         Notify(hooks_.finished, statistics_);
     }
 
+    /** @brief Recurrent passes reuse the minibatch buffers. Only a stateless actor scores all rows at once. */
+    void ReserveNormalization()
+    {
+        std::size_t const rows = rollout_.Size();
+        if (actorStates_ == nullptr)
+        {
+            if (rows > normalizationOutputs_.max_size() / outputSize_)
+            {
+                throw std::length_error("PPOKit hosted trainer: too many actor outputs for normalization");
+            }
+            normalizationOutputs_.resize(rows * outputSize_);
+        }
+        normalizationLogProbabilities_.resize(rows);
+        normalizationRows_.resize(rows);
+    }
+
     /**
      * @brief After the epochs: adds the observations of the learnable rows to the models'
      *        running statistics and publishes them (HasObservationStatistics).
@@ -704,53 +807,82 @@ private:
     double PublishObservationStatistics()
     {
         std::size_t const rows = rollout_.Size();
-        if (normalizationRows_.size() != rows)
-        {
-            // Once, at the first update that normalizes.
-            normalizationRows_.assign(rows, nullptr);
-            normalizationOutputs_.assign(rows * outputSize_, 0.F);
-            normalizationLogProbabilities_.assign(rows, 0.0);
-        }
+        if (normalizationRows_.size() != rows) ReserveNormalization();
         for (std::size_t row = 0; row < rows; ++row)
         {
             normalizationRows_[row] = rollout_[row].learnable ? rollout_[row].observation.data() : nullptr;
         }
         ReadLogStd();
-        models_.ActorMeans(normalizationRows_.data(), rows, normalizationOutputs_.data());
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            if (normalizationRows_[row] != nullptr)
-            {
-                normalizationLogProbabilities_[row] = RowLogProbability(row);
-            }
-        }
+        ScoreNormalizationRows([this](std::size_t row, double logProbability) {
+            normalizationLogProbabilities_[row] = logProbability;
+        });
         models_.PublishObservationStatistics(normalizationRows_.data(), rows);
-        models_.ActorMeans(normalizationRows_.data(), rows, normalizationOutputs_.data());
         double shift = 0.0;
         std::size_t samples = 0;
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            if (normalizationRows_[row] != nullptr)
-            {
-                double const change = RowLogProbability(row) - normalizationLogProbabilities_[row];
-                shift += std::expm1(change) - change;
-                ++samples;
-            }
-        }
+        ScoreNormalizationRows([&](std::size_t row, double logProbability) {
+            double const change = logProbability - normalizationLogProbabilities_[row];
+            shift += std::expm1(change) - change;
+            ++samples;
+        });
         double const kl = samples == 0 ? 0.0 : shift / static_cast<double>(samples);
-        if (!std::isfinite(kl))
+        if (!std::isfinite(kl) || kl > std::numeric_limits<float>::max())
         {
             throw std::runtime_error("PPOKit hosted trainer: non-finite policy shift of the observation statistics");
         }
         return kl;
     }
 
-    /** @brief Log-probability of the action of rollout row `row` from normalizationOutputs_. */
-    double RowLogProbability(std::size_t row)
+    /**
+     * @brief Score each collected action at the current weights and published moments.
+     * @details Each memory row is a sequence of one, starting from its own collection state
+     * (including the cell for LSTM). Neither pass advances a live state or replays history
+     * with the updated weights. Compact missing rows out of the batch, preserving order.
+     */
+    template<typename Score>
+    void ScoreNormalizationRows(Score score)
+    {
+        if (actorStates_ == nullptr)
+        {
+            models_.ActorMeans(normalizationRows_.data(), rollout_.Size(), normalizationOutputs_.data());
+            for (std::size_t row = 0; row < rollout_.Size(); ++row)
+            {
+                if (normalizationRows_[row] != nullptr)
+                {
+                    score(row, RowLogProbability(row, normalizationOutputs_.data() + row * outputSize_));
+                }
+            }
+            return;
+        }
+        if constexpr (HasSequenceActor<Models>::value)
+        {
+            for (std::size_t next = 0; next < rollout_.Size();)
+            {
+                std::size_t batch = 0;
+                for (; next < rollout_.Size() && batch < settings_.minibatch; ++next)
+                {
+                    if (normalizationRows_[next] == nullptr) continue;
+                    batchRows_[batch] = &rollout_[next];
+                    batchInputs_[batch] = normalizationRows_[next];
+                    batchStates_[batch] = actorStates_ + next * actorStateSize_;
+                    ++batch;
+                }
+                if (batch == 0) break;
+                models_.ActorForwardSequences(batchInputs_.data(), batchStates_.data(), batch, batchOutputs_.data());
+                for (std::size_t index = 0; index < batch; ++index)
+                {
+                    auto const row = static_cast<std::size_t>(batchRows_[index] - &rollout_[0]);
+                    score(row, RowLogProbability(row, batchOutputs_.data() + index * outputSize_));
+                }
+            }
+        }
+    }
+
+    /** @brief The mask and activity conditions always read the raw observation. */
+    double RowLogProbability(std::size_t row, float const* outputs)
     {
         auto const& transition = rollout_[row];
-        distribution_.Bind(distribution_.RowOutputs(&normalizationOutputs_[row * outputSize_], logStd_.data()),
-            transition.observation.data());
+        RequireValidOutputs(outputs, row % Agents());
+        distribution_.Bind(distribution_.RowOutputs(outputs, logStd_.data()), transition.observation.data());
         return static_cast<double>(distribution_.LogProbability(transition.action.data()));
     }
 
@@ -847,7 +979,7 @@ private:
     }
 
     /**
-     * @brief The epochs of an actor with memory: shuffled sequences instead of shuffled rows,
+     * @brief The epochs of a team with memory: shuffled sequences instead of shuffled rows,
      *        minibatches of whole sequences (UseActorSequences).
      */
     PpoSampleCounts RunSequenceEpochs()
@@ -900,7 +1032,8 @@ private:
         std::size_t const learnable = CountLearnable();
         if (learnable != 0)
         {
-            TrainActorSequences(learnable);
+            if (actorStates_) TrainActorSequences(learnable);
+            else TrainActor(learnable);
         }
         TrainCritic(rows);
         sequenceRowsTrained_ += rows;
@@ -934,13 +1067,19 @@ private:
                     continue;
                 }
                 // `continues` holds only after an earlier step of the sequence: `index - Agents()` exists.
-                bool const starts = !continues || EndsEpisode(rollout_[index - Agents()].end)
-                    || (transition->learnable && !rollout_[index - Agents()].learnable);
+                bool const starts = !continues || EndsEpisode(rollout_[index - Agents()].end);
                 batchRows_[rows] = transition;
                 batchInputs_[rows] = ActorInput(*transition);
                 batchCritics_[rows] = transition->critic.data();
-                // A step left out of the pass keeps its state: without one it would be padding.
-                batchStates_[rows] = starts || batchInputs_[rows] == nullptr ? actorStates_ + index * actorStateSize_ : nullptr;
+                if (actorStates_)
+                {
+                    bool const reset = starts || batchInputs_[rows] == nullptr
+                        || (transition->learnable && !rollout_[index - Agents()].learnable);
+                    batchStates_[rows] = reset ? actorStates_ + index * actorStateSize_ : nullptr;
+                }
+                // A destroyed member still receives the team return, even if it later acts again.
+                if (criticStateSize_ != 0)
+                    batchCriticStates_[rows] = starts ? criticStates_.data() + index * criticStateSize_ : nullptr;
                 continues = true;
                 ++rows;
             }
@@ -950,7 +1089,8 @@ private:
             batchRows_[row] = nullptr;
             batchInputs_[row] = nullptr;
             batchCritics_[row] = nullptr;
-            batchStates_[row] = nullptr;
+            if (actorStates_) batchStates_[row] = nullptr;
+            if (criticStateSize_ != 0) batchCriticStates_[row] = nullptr;
         }
         return rows;
     }
@@ -973,6 +1113,21 @@ private:
      */
     void EvaluateBaselines()
     {
+        if constexpr (HasSequenceCritic<Models>::value)
+        {
+            if (criticStateSize_ != 0)
+            {
+                std::copy(criticStart_.begin(), criticStart_.end(), criticStates_.begin());
+                for (std::size_t first = 0; first < rollout_.Size(); first += Agents())
+                {
+                    float* const state = criticStates_.data() + first * criticStateSize_;
+                    float* const next = first + Agents() == rollout_.Size()
+                        ? criticEnd_.data() : state + criticStart_.size();
+                    AdvanceCritic(first, state, next, true);
+                }
+                return;
+            }
+        }
         updateEngine_.ResetOrder(rollout_.MemberCount());
         for (std::size_t offset = 0; offset < updateEngine_.Size(); offset += settings_.minibatch)
         {
@@ -1006,6 +1161,78 @@ private:
             std::fill(batchCritics_.begin() + static_cast<std::ptrdiff_t>(rows), batchCritics_.end(), nullptr);
             EvaluateBatch(true);
         }
+    }
+
+    void BindCriticStates(float const* state) noexcept
+    {
+        for (std::size_t slot = 0; slot < Agents(); ++slot)
+            criticStepStates_[slot] = state + slot * criticStateSize_;
+    }
+
+    /** @brief Reuse requires the same history as well as bit-identical input. */
+    bool ReuseNext(std::size_t index) const noexcept
+    {
+        auto const& row = rollout_[index];
+        std::size_t const following = index + Agents();
+        return !EndsEpisode(row.end) && following < rollout_.Size() && rollout_[following].member
+            && std::memcmp(row.nextCritic.data(), rollout_[following].critic.data(),
+                   row.nextCritic.size() * sizeof(float)) == 0;
+    }
+
+    /** @brief Advance once, peek at a distinct bootstrap from the output state, then reset ended streams. */
+    void AdvanceCritic(std::size_t first, float const* state, float* next, bool record)
+    {
+        BindCriticStates(state);
+        for (std::size_t slot = 0; slot < Agents(); ++slot)
+        {
+            auto const& row = rollout_[first + slot];
+            criticStepInputs_[slot] = row.member ? row.critic.data() : nullptr;
+        }
+        models_.CriticValuesFromStates(criticStepInputs_.data(), criticStepStates_.data(), Agents(),
+            criticStepValues_.data(), next);
+        bool bootstrap = false;
+        for (std::size_t slot = 0; slot < Agents(); ++slot)
+        {
+            std::size_t const index = first + slot;
+            auto& row = rollout_[index];
+            criticStepInputs_[slot] = nullptr;
+            if (!row.member) continue;
+            float const* const output = next + slot * criticStateSize_;
+            if (!std::all_of(output, output + criticStateSize_, [](float v) { return std::isfinite(v); }))
+                throw std::runtime_error("PPOKit hosted trainer: non-finite critic state");
+            if (!record) continue;
+            row.value = CriticValue(slot);
+            if (first != 0 && rollout_[index - Agents()].member && ReuseNext(index - Agents()))
+                rollout_[index - Agents()].nextValue = row.value;
+            row.nextValue = 0.F;
+            if (row.end != StepEnd::Terminated && !ReuseNext(index))
+            {
+                criticStepInputs_[slot] = row.nextCritic.data();
+                bootstrap = true;
+            }
+        }
+        if (bootstrap)
+        {
+            BindCriticStates(next);
+            models_.CriticValuesFromStates(criticStepInputs_.data(), criticStepStates_.data(), Agents(),
+                criticStepValues_.data(), nullptr);
+            for (std::size_t slot = 0; slot < Agents(); ++slot)
+                if (criticStepInputs_[slot]) rollout_[first + slot].nextValue = CriticValue(slot);
+        }
+        for (std::size_t slot = 0; slot < Agents(); ++slot)
+        {
+            auto const& row = rollout_[first + slot];
+            if (!row.member || EndsEpisode(row.end))
+                std::fill_n(next + slot * criticStateSize_, criticStateSize_, 0.F);
+        }
+    }
+
+    float CriticValue(std::size_t slot) const
+    {
+        double const value = valueNormalizer_.Denormalize(criticStepValues_[slot]);
+        if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+            throw std::runtime_error("PPOKit hosted trainer: non-finite critic value");
+        return static_cast<float>(value);
     }
 
     /** @brief Values of the critic inputs in batchCritics_, for the rows in batchRows_: `next` or their own. */
@@ -1164,10 +1391,24 @@ private:
         }
     }
 
+    void ForwardCritic()
+    {
+        if constexpr (HasSequenceCritic<Models>::value)
+        {
+            if (criticStateSize_ != 0)
+            {
+                models_.CriticForwardSequences(batchCritics_.data(), batchCriticStates_.data(),
+                    settings_.minibatch, batchValues_.data());
+                return;
+            }
+        }
+        models_.CriticForward(batchCritics_.data(), settings_.minibatch, batchValues_.data());
+    }
+
     /** @brief Squared error to the value target on every row, mean over them, one critic step. */
     void TrainCritic(std::size_t criticRows)
     {
-        models_.CriticForward(batchCritics_.data(), settings_.minibatch, batchValues_.data());
+        ForwardCritic();
         std::fill(valueGradients_.begin(), valueGradients_.end(), 0.F);
         for (std::size_t row = 0; row < settings_.minibatch; ++row)
         {
@@ -1289,13 +1530,19 @@ private:
     bool updateFailed_ = false;
     /** @brief UpdatedValues before the update in progress (BeginUpdate), restorable until it completes. */
     UpdatedState beforeUpdate_;
-    /** @brief Steps of a sequence of an actor with memory; 0: rows are shuffled one by one. */
+    /** @brief Steps of a sequence of a team with memory; 0: rows are shuffled one by one. */
     std::size_t sequenceLength_ = 0;
     /** @brief The client's recorded actor states, `actorStateSize_` values per row of the rollout. */
     float const* actorStates_ = nullptr;
     std::size_t actorStateSize_ = 0;
     /** @brief Per row of the minibatch: the state it starts from, or null when it continues the row before. */
     std::vector<float const*> batchStates_;
+    /** @brief Critic state at the last committed boundary, the next boundary and every row in between. */
+    std::size_t criticStateSize_ = 0;
+    std::vector<float> criticStart_, criticEnd_, criticStates_;
+    std::vector<float> criticPeek_, criticPeekNext_;
+    std::vector<float const*> criticStepInputs_, criticStepStates_, batchCriticStates_;
+    std::vector<float> criticStepValues_;
     /** @brief The sequences of the rollout that hold a member row (ListSequences). */
     std::vector<std::size_t> sequences_;
     /** @brief Rows of the sequence minibatches trained by the update in progress. */

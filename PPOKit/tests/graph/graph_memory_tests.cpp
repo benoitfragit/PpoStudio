@@ -866,14 +866,13 @@ constexpr std::size_t TeamCapacity = 3;
 constexpr std::size_t TeamObservationSize = 2;
 
 /**
- * @brief The team_line fixture whose actor block "embed", the one the centralized critic is
- *        built from, is a memory; with `criticMemory`, the trunk of the critic is one too.
+ * @brief The team_line fixture with optional memories in the actor features and the critic trunk.
  */
 struct TeamNetworks final
 {
-    explicit TeamNetworks(bool criticMemory = false)
+    explicit TeamNetworks(bool criticMemory = false, bool actorMemory = true)
         : task(schema::LoadTaskSchema(std::string(PPOKIT_TEAM_LINE_GRAPH_PROJECT) + "/task.json")),
-          graphs(schema::ParseBlockGraph(Text(criticMemory), "network.json", task))
+          graphs(schema::ParseBlockGraph(Text(criticMemory, actorMemory), "network.json", task))
     {
     }
 
@@ -887,12 +886,15 @@ struct TeamNetworks final
         text.replace(at, from.size(), to);
     }
 
-    static std::string Text(bool criticMemory)
+    static std::string Text(bool criticMemory, bool actorMemory)
     {
         std::ifstream file(std::string(PPOKIT_TEAM_LINE_GRAPH_PROJECT) + "/network.json");
         std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        Replace(text, R"("embed": { "type": "dense", "width": 4, "activation": "tanh" })",
-            R"("embed": { "type": ")" + MemoryBlock + R"(", "width": 4 })");
+        if (actorMemory)
+        {
+            Replace(text, R"("embed": { "type": "dense", "width": 4, "activation": "tanh" })",
+                R"("embed": { "type": ")" + MemoryBlock + R"(", "width": 4 })");
+        }
         if (criticMemory)
         {
             Replace(text, R"("trunk": { "type": "mlp", "layers": 1, "width": 16, "activation": "relu" })",
@@ -1322,12 +1324,130 @@ void TeamMembersMayReturn()
         "a team with memory trains the same, bit for bit, whatever the rows of its absent agents hold");
 }
 
+/** @brief Only the critic sees the other agent. With a dense actor, only the critic sees the past. */
+void TeamCriticRemembers(bool actorMemory)
+{
+    TeamNetworks const networks(true, actorMemory);
+    auto settings = ReplaySettings();
+    settings.minibatch = 16;
+    graph::TeamGraphLearner learner(networks.task, networks.graphs, settings, 5, 1, 3);
+    std::array<float, TeamCapacity * TeamObservationSize> observations{0.3F, -0.5F, 0.7F, 0.1F};
+    std::array<std::uint8_t, TeamCapacity> const present{1, 1, 0};
+    std::array<double, TeamCapacity> const rewards{1.0, -0.5, 0.0};
+    std::array<float, TeamCapacity> actions{}, initial{}, value{};
+    auto const peek = [&](auto& output) {
+        learner.PeekCritic(observations.data(), present.data(), nullptr, output.data(), nullptr);
+    };
+    peek(initial);
+    float const own = learner.Means()[0];
+    observations[2] = -0.7F;
+    peek(value);
+    Check(value[0] != initial[0] && learner.Means()[0] == own && value[2] == 0.F,
+        "the other agent changes the centralized value but not the local decision");
+    observations[2] = 0.7F;
+    auto const before = learner.Models().Critic().Parameters().at(1)->value;
+    for (int step = 0; step < 5; ++step)
+    {
+        std::array<float, TeamCapacity> decision{};
+        peek(decision);
+        learner.Act(observations.data(), present.data(), actions.data(), false);
+        float const sampledMean = learner.Means()[0];
+        peek(value);
+        Check(value == decision && sampledMean == learner.Means()[0],
+            "a peek during a pending action sees the same memories as the decision");
+        learner.Observe(observations.data(), present.data(), rewards.data(),
+            step == 1 ? StepEnd::Truncated : StepEnd::Running);
+        if (step == 0 || step == 1)
+        {
+            peek(value);
+            Check((value == initial) == (step == 1),
+                "identical critic inputs remember the previous decision up to the episode end");
+            auto const once = value;
+            peek(value);
+            Check(value == once, "peeking advances no state");
+        }
+    }
+    auto const& stats = learner.LastUpdate();
+    Check(stats.criticRows == 10 && stats.approximateKl == 0.F && std::isfinite(stats.valueLoss)
+            && before != learner.Models().Critic().Parameters().at(1)->value,
+        "a recurrent critic learns on complete and partial sequences");
+    peek(value);
+    learner.RestartEpisode();
+    peek(initial);
+    Check(value != initial, "a running episode carries the critic state across an update until a restart");
+}
+
+/**
+ * @brief A scalar recurrence with all gates at 1/2, a single candidate and V = h.
+ * The first three steps and the last two are separate sequences. Finite differences
+ * perturb their shared weight, keeping the state at the cut fixed at its collected value.
+ */
+void TeamCriticGradient()
+{
+    TeamNetworks const networks(true);
+    auto settings = ReplaySettings();
+    settings.minibatch = 8;
+    settings.gamma = 0.0;
+    constexpr std::size_t Steps = 5, Cut = 3, Width = 16;
+    constexpr double Bias = 0.4, Weight = 0.55;
+    graph::TeamGraphLearner learner(networks.task, networks.graphs, settings, Steps, 1, Cut);
+    auto const parameters = learner.Models().Critic().Parameters();
+    for (auto* tensor : parameters)
+    {
+        std::fill(tensor->value.begin(), tensor->value.end(), 0.F);
+    }
+    // Both cells put their candidate in gate 2. Only unit 0 contributes to the value.
+    parameters.at(1)->value.at(2 * Width * Width) = static_cast<float>(Weight);
+    parameters.at(2)->value.at(2 * Width) = static_cast<float>(Bias);
+    parameters.at(4)->value.at(0) = 1.F;
+    std::array<float, TeamCapacity * TeamObservationSize> observations{};
+    std::array<std::uint8_t, TeamCapacity> const present{1, 0, 0};
+    std::array<double, TeamCapacity> const rewards{1.0, 0.0, 0.0};
+    std::array<float, TeamCapacity> actions{};
+    for (std::size_t step = 0; step < Steps; ++step)
+    {
+        learner.Act(observations.data(), present.data(), actions.data(), false);
+        learner.Observe(observations.data(), present.data(), rewards.data(),
+            step + 1 == Steps ? StepEnd::Terminated : StepEnd::Running);
+    }
+
+    struct State { double h = 0.0, c = 0.0; };
+    auto const advance = [=](State& state, double weight) {
+        if (MemoryBlock == "gru")
+        {
+            state.h = 0.5 * (state.h + std::tanh(Bias + 0.5 * weight * state.h));
+        }
+        else
+        {
+            state.c = 0.5 * (state.c + std::tanh(Bias + weight * state.h));
+            state.h = 0.5 * std::tanh(state.c);
+        }
+    };
+    State collected;
+    for (std::size_t step = 0; step < Cut; ++step) advance(collected, Weight);
+    auto const loss = [&](double weight) {
+        State state;
+        double sum = 0.0;
+        for (std::size_t step = 0; step < Steps; ++step)
+        {
+            if (step == Cut) state = collected;
+            advance(state, weight);
+            sum += (state.h - 1.0) * (state.h - 1.0);
+        }
+        return sum / Steps;
+    };
+    constexpr double Epsilon = 1e-5;
+    double const expected = (loss(Weight + Epsilon) - loss(Weight - Epsilon)) / (2 * Epsilon);
+    double const gradient = parameters.at(1)->gradient.at(2 * Width * Width);
+    Check(std::abs(learner.LastUpdate().valueLoss - loss(Weight)) < 1e-6,
+        "the team critic replays the hidden and cell states at the cut");
+    Check(std::abs(expected) > 1e-3 && std::abs(gradient - expected) < 1e-6,
+        "the recurrent critic gradient matches finite differences with a detached sequence start");
+}
+
 /** @brief What a team cannot do with a memory is refused with its reason. */
 void TeamRefusals()
 {
-    Check(Throws<schema::SchemaError>([]() { TeamNetworks const criticMemory(true); },
-              "critic.nodes.trunk: the critic of a team keeps no memory"),
-        "network.json of a team refuses a gru block in its critic, names it and says where to put the memory");
     TeamNetworks const networks;
     PpoSettings settings = Settings();
     settings.minibatch = 8;
@@ -1462,6 +1582,9 @@ int main()
         TeamPolicyRemembersAndForgets();
         TeamMembersMayReturn();
         TeamRefusals();
+        TeamCriticRemembers(false);
+        TeamCriticRemembers(true);
+        TeamCriticGradient();
     }
     catch (std::exception const& error)
     {

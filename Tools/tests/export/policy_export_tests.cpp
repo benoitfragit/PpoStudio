@@ -1486,6 +1486,65 @@ void ActorOfATeam(bool compiler)
         "team: the header is the actor of one agent; the centralized critic is not exported");
 }
 
+/** @brief Export a trained LSTM with running statistics. Its GRU critic stays on the training side. */
+void RecurrentTeamActor(bool compiler)
+{
+    auto const fixture = fs::path(PPOKIT_TEAM_GRAPH_PROJECT);
+    auto task = nlohmann::ordered_json::parse(TextOf(fixture / "task.json"));
+    auto networks = nlohmann::ordered_json::parse(TextOf(fixture / "network.json"));
+    task["observation"]["line"]["normalize"] = "running";
+    networks["actor"]["nodes"]["embed"] = {{"type", "lstm"}, {"width", 4}};
+    networks["critic"]["nodes"]["trunk"] = {{"type", "gru"}, {"width", 5}};
+    TestProject const project(WriteProject("team_memory_project", task.dump(), networks.dump()));
+    graph::TeamGraphLearner learner(project.task, project.graphs, project.settings, RolloutSteps);
+    std::size_t const capacity = project.task.maximumAgents;
+    std::size_t const width = project.task.observation.size;
+    std::vector<std::uint8_t> const available(capacity, 1);
+    auto const actionSize = project.task.actionSize;
+    std::vector<float> actions(capacity * actionSize);
+    std::vector<double> const rewards(capacity, 0.1);
+    ObservationStream training(TrainingStreamSeed, capacity * width, AsDrawn);
+    auto current = training.Next();
+    for (std::size_t step = 0; step < RolloutSteps; ++step)
+    {
+        learner.Act(current.data(), available.data(), actions.data(), false);
+        current = training.Next();
+        learner.Observe(current.data(), available.data(), rewards.data(), runtime::StepEnd::Running);
+    }
+    std::string const name = "team_memory";
+    auto const folder = Folder(name);
+    auto const file = folder / "policy.ppokit";
+    learner.SavePolicy(file, project.Identity());
+    std::string const prefix = "squad";
+    auto const files = tools::ExportPolicy(project.Setup(file, prefix), "policy.h");
+    Check(learner.ObservationStatistics().Known(0) && Contains(files.header, "SQUAD_MEMORY_SIZE 8")
+            && Contains(files.header, "squad_priv_normalize(") && !Contains(files.header, "squad_priv_gru("),
+        "only the trained actor memory and its frozen statistics travel");
+    ProveCompanions(name, folder, prefix, files, compiler);
+
+    // Keep the first agent's stream to replay with one state, while the library plays the entire team.
+    auto const library = network::NetworkLibrary::Open(PPOKIT_SHARED_GRAPH_NETWORK, {}, &project.task);
+    network::TeamPolicy policy(library, project.root, file);
+    ObservationStream comparison(ComparedStreamSeed, capacity * width, AsDrawn);
+    std::vector<float> observations, expected;
+    for (std::size_t step = 0; step < ComparedSteps; ++step)
+    {
+        if (step % EpisodeSteps == 0) policy.StartEpisode();
+        auto const& team = comparison.Next();
+        policy.Act(team.data(), available.data(), actions.data());
+        observations.insert(observations.end(), team.data(), team.data() + width);
+        expected.insert(expected.end(), actions.data(), actions.data() + actionSize);
+    }
+    ClipAsTheEnvironment(project.task, expected);
+    Check(Varies(expected, project.task.actionSize), "the recurrent team actor changes its command");
+    ProveOnnx(name, project, file, observations, expected);
+    if (compiler)
+    {
+        Check(SameBits(PlayCompiled(name, folder, prefix, observations, EpisodeSteps), expected),
+            "the compiled recurrent team actor matches the library bit for bit through resets");
+    }
+}
+
 /** @brief The same team, whose actor reads the margins of a speed between limits: each agent has its own. */
 void DynamicRangeOfATeam(bool compiler)
 {
@@ -1586,6 +1645,7 @@ int main()
         SetsAndAttention(compiler);
         ColumnsOfSets(compiler);
         ActorOfATeam(compiler);
+        RecurrentTeamActor(compiler);
         DynamicRangeOfATeam(compiler);
         TeamAttention(compiler);
         WrongObservationsAreRefused(compiler);

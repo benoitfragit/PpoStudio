@@ -860,7 +860,7 @@ void FailureAtEveryPhaseIsUndone()
 }
 
 /** @brief Models that record what the trainer sends, for the mechanics. */
-struct RecordingModels final
+struct RecordingModels
 {
     std::size_t paddingRows = 0;
     std::vector<float> evaluated;
@@ -921,6 +921,128 @@ struct RecordingModels final
     }
     void CriticBackwardAndStep(float const*) { ++criticSteps; }
 };
+
+/** @brief A finite double shift either side of the largest KL the float report can hold. */
+void NormalizationShiftFitsTheReport()
+{
+    struct ShiftModels final : RecordingModels
+    {
+        float mean = 0.F;
+        bool published = false;
+        void BeginUpdate() {}
+        void RollbackUpdate() noexcept { published = false; }
+        ShiftModels const& ObservationStatistics() const { return *this; }
+        bool Running() const { return true; }
+        void PublishObservationStatistics(float const* const*, std::size_t) { published = true; }
+        float LogStd(std::size_t) const { return 0.F; }
+        void ActorMeans(float const* const*, std::size_t count, float* means)
+        {
+            std::fill_n(means, count, published ? 0.F : mean);
+        }
+    };
+    for (float const change : {88.F, 89.F})
+    {
+        ShiftModels models;
+        // For action 0 and unit variance, log p(0 | 0) - log p(0 | mean) = mean^2 / 2.
+        models.mean = std::sqrt(2.F * change);
+        ppokit::graph::StandardTeamRandom random(5);
+        TeamPpoSettings settings;
+        settings.epochs = settings.minibatch = 1;
+        HostedTrainer<ShiftModels, ppokit::graph::StandardTeamRandom> trainer(models, random, 1, 1, settings);
+        auto& rollout = trainer.RolloutToFill();
+        rollout.Current(0).end = StepEnd::Terminated;
+        rollout.EndTeamStep();
+        bool refused = false;
+        try
+        {
+            trainer.UpdateFull();
+        }
+        catch (std::runtime_error const& error)
+        {
+            refused = std::string(error.what()).find("non-finite policy shift") != std::string::npos;
+        }
+        if (change == 88.F)
+        {
+            Check(!refused && models.published && trainer.LastUpdate().normalizationKl > 1e38F
+                    && std::isfinite(trainer.LastUpdate().normalizationKl),
+                "a representable shift passes without clipping");
+        }
+        else
+        {
+            Check(refused && !models.published && trainer.UpdateFailed() && trainer.CompletedUpdates() == 0,
+                "a finite shift that would overflow the report rolls back the update");
+        }
+    }
+}
+
+/** @brief A scalar critic h' = h + x, V = h'. No graph code is used for this temporal oracle. */
+void RecurrentBootstrapsAndReturns()
+{
+    struct Sum final : RecordingModels
+    {
+        std::size_t passes = 0;
+        void CriticValuesFromStates(float const* const* inputs, float const* const* states, std::size_t rows,
+            float* values, float* next)
+        {
+            for (std::size_t i = 0; i < rows; ++i)
+            {
+                if (!inputs[i]) continue;
+                ++passes;
+                values[i] = *states[i] + *inputs[i];
+                if (next) next[i] = values[i];
+            }
+        }
+        void CriticForwardSequences(float const* const* inputs, float const* const* states, std::size_t rows,
+            float* values)
+        {
+            for (std::size_t i = 0; i < rows; ++i)
+                if (inputs[i]) values[i] = (states[i] ? *states[i] : values[i - 1]) + *inputs[i];
+        }
+    } models;
+    ppokit::graph::StandardTeamRandom random(27);
+    TeamPpoSettings settings;
+    settings.gamma = settings.lambda = 0.5F;
+    settings.epochs = 1;
+    settings.minibatch = 8;
+    HostedTrainer<Sum, ppokit::graph::StandardTeamRandom> trainer(models, random, 1, 5, settings);
+    trainer.UseCriticSequences(3, 1);
+    auto& rows = trainer.RolloutToFill();
+    // At the time limit the following episode has the *same* input. Its history differs.
+    // The value after step 3 is a distinct lookahead. Neither lookahead moves the state.
+    float const x[] = {1, 2, 2, 4, 5};
+    float const following[] = {2, 2, 0, 7, 6};
+    StepEnd const ends[] = {StepEnd::Running, StepEnd::Truncated, StepEnd::Terminated, StepEnd::Running, StepEnd::Running};
+    for (std::size_t step = 0; step < 5; ++step)
+    {
+        auto& row = rows.Current(0);
+        row.critic[0] = x[step];
+        row.nextCritic[0] = following[step];
+        row.end = ends[step];
+        row.reward = 1.F;
+        row.learnable = step != 1 && step != 3;
+        rows.EndTeamStep();
+    }
+    trainer.UpdateFull();
+    float const values[] = {1, 3, 2, 4, 9};
+    float const next[] = {3, 5, 0, 11, 15};
+    // delta = 1 + .5 V' - V, A = delta + .25 A' inside an episode.
+    float const advantages[] = {1.625F, 0.5F, -1.F, 2.375F, -0.5F};
+    for (std::size_t i = 0; i < 5; ++i)
+    {
+        Check(rows[i].value == values[i] && rows[i].nextValue == next[i]
+                && rows[i].valueTarget - values[i] == advantages[i],
+            "recurrent value, bootstrap and unscaled advantage of step " + std::to_string(i));
+    }
+    Check(models.passes == 8 && trainer.LastUpdate().criticRows == 5 && trainer.LastUpdate().learnableRows == 3,
+        "reuse only within a trajectory, keep destroyed members and skip terminal bootstrap");
+    float const* input = x;
+    float value = 0.F;
+    trainer.PeekCriticValues(&input, &value);
+    Check(value == 10.F, "the running stream keeps 9 across updates, not the bootstrap state 15");
+    trainer.ClearCriticMemory();
+    trainer.PeekCriticValues(&input, &value);
+    Check(value == 1.F, "an explicit restart clears the critic");
+}
 
 /** @brief A KL violation skips the actor step while the critic still learns. */
 void TargetKlGuard()
@@ -1280,6 +1402,10 @@ void NextValuesAreComputedOnce()
     Check(models.evaluated == expected, "every critic input of the rollout is evaluated once");
     Check(std::abs(trainer.LastUpdate().advantageAbsMean - advantages / static_cast<double>(members)) < 1e-3,
         "every advantage reads the value of the state its step leads to");
+    std::array<Row, 2> const inputs{{{3.F}, {4.F}}};
+    std::array<float, 2> values{};
+    trainer.PeekCriticValues(RowsOf(inputs).data(), values.data());
+    Check(values[0] == 3.F && values[1] == 4.F, "a stateless critic peek needs no sequence interface");
 }
 
 /**
@@ -1339,7 +1465,9 @@ int main()
         Mechanics();
         NextValuesAreComputedOnce();
         DestroyedAgentsDoNotAct();
+        RecurrentBootstrapsAndReturns();
         TargetKlGuard();
+        NormalizationShiftFitsTheReport();
         NonFiniteUpdateIsRefused();
         OverflowingValueGradientIsRefused();
         NonFiniteGradientIsRefused();

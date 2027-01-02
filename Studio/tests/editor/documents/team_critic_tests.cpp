@@ -6,6 +6,7 @@
  *        and a section made this way is the one that was written by hand, to the same identity.
  */
 #include "ppokit/editor/team_critic.hpp"
+#include "ppokit/editor/task_edit.hpp"
 
 #include "ppokit/schema/task_schema.hpp"
 
@@ -240,6 +241,56 @@ void SameIdentityAsWrittenByHand(std::string const& name, std::filesystem::path 
     std::cout << name << ": graph_hash " << std::hex << expected << std::dec << " made by choices\n";
 }
 
+/** @brief The same block editor can save and reopen independent actor and critic memories. */
+void TeamMemories()
+{
+    auto const task = schema::LoadTaskSchema(TeamGraph / "task.json");
+    for (auto const type : {schema::BlockType::Gru, schema::BlockType::Lstm})
+    {
+        auto document = GraphDocument::Open(ReadFile(TeamGraph / "network.json"));
+        auto const memory = document.AddNode(Network::Critic, type, {240, 120});
+        document.Connect(Network::Critic, "trunk", memory, "");
+        document.Connect(Network::Critic, memory, "value", "");
+        auto const saved = document.GraphJson();
+        auto const reopened = GraphDocument::Open(saved, document.LayoutJson());
+        Check(reopened.Validate(task).valid && reopened.GraphJson() == saved,
+            "a recurrent critic reopens without changing the actor or team inputs: " + reopened.Validate(task).message);
+    }
+}
+
+/** @brief An embedding needs raw category indices even when its task group has no action mask. */
+void PreserveRawCategories()
+{
+    schema::Project project;
+    project.root = std::filesystem::temp_directory_path() / "ppokit_team_raw_categories";
+    std::filesystem::create_directories(project.root);
+    auto const before = ReadFile(TeamGraph / "task.json");
+    std::ofstream(project.Task()) << before;
+    auto network = Json::parse(ReadFile(TeamGraph / "network.json"));
+    network["actor"]["nodes"]["embed"] = {{"type", "embedding"}, {"categories", 3}, {"width", 2}};
+    std::ofstream(project.Network()) << network.dump();
+    auto const task = schema::LoadTaskSchema(project.Task());
+    (void)schema::LoadBlockGraph(project.Network(), task);
+    auto edit = editor::EditTaskEntry(task, editor::TaskSection::Observation, "line");
+    edit.runningNormalization = true;
+    for (bool const rename : {false, true})
+    {
+        if (rename) edit.names.at(0) = "newOffset";
+        bool refused = false;
+        try
+        {
+            editor::SaveTaskEdit(project, before, edit);
+        }
+        catch (schema::SchemaError const& error)
+        {
+            refused = std::string(error.what()).find("category numbers") != std::string::npos;
+        }
+        Check(refused && ReadFile(project.Task()) == before,
+            rename ? "renaming a category does not make it safe to normalize" : "the editor leaves raw category indices intact");
+    }
+    std::filesystem::remove_all(project.root);
+}
+
 } // namespace
 
 int main()
@@ -247,6 +298,8 @@ int main()
     try
     {
         MadeByChoices();
+        TeamMemories();
+        PreserveRawCategories();
         OffersWhatTheParserAccepts();
         SameIdentityAsWrittenByHand("team_graph", TeamGraph);
         SameIdentityAsWrittenByHand("starteam", PPOKIT_STARTEAM_PROJECT);

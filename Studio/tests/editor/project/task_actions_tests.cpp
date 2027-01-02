@@ -263,6 +263,49 @@ std::string const Linked = R"({
     "rewards":{"Distance":{"potential":true},"Landing":{}}
 })";
 
+/** @brief The team observation checkbox changes only the normalizer, including after reopening. */
+void TeamNormalizationAndReopen(fs::path const& folder)
+{
+    using namespace ppokit::editor;
+    using namespace ppokit::schema;
+    Project project;
+    project.root = folder;
+    auto team = Json::parse(Linked);
+    team["agents"] = {{"min", 1}, {"max", 2}};
+    auto const file = project.Task();
+    Write(file, team.dump());
+    auto const original = LoadTaskSchema(file);
+    auto const checkbox = [&](std::string const& name) { return TeamRunningNormalization(LoadTaskSchema(file), Read(file), name); };
+    Check(!TeamRunningNormalization(ParseTaskSchema(Linked, "task.json"), Linked, "state")
+            && !checkbox("available") && checkbox("state") == false && checkbox("tracks") == true,
+        "only team observations that are not action masks can use automatic normalization");
+    auto edit = EditTaskEntry(original, TaskSection::Observation, "state");
+    edit.runningNormalization = checkbox("state");
+    Check(WithTaskEdit(Read(file), edit) == team.dump(), "untouched checkbox preserves an absent key byte for byte");
+    edit.runningNormalization = true;
+    SaveTaskEdit(project, Read(file), edit);
+    auto const changed = LoadTaskSchema(file);
+    Check(checkbox("state") == true && SemanticHash(changed) == SemanticHash(original)
+            && NormalizationHash(changed) != NormalizationHash(original),
+        "reopening reads running statistics, changes model identity and keeps the environment contract");
+    edit = EditTaskEntry(changed, TaskSection::Observation, "state");
+    edit.runningNormalization = false;
+    SaveTaskEdit(project, Read(file), edit);
+    Check(Json::parse(Read(file)) == team, "switching off restores the original task and keeps set masks");
+    for (auto const& settings : {Json{{"mode", "fixed"}, {"center", 0}, {"scale", 2}},
+             Json{{"mode", "running"}, {"exclude", {"airspeed"}}, {"clip", 3}}})
+    {
+        team["observation"]["state"]["normalize"] = settings;
+        Write(file, team.dump());
+        auto other = EditTaskEntry(LoadTaskSchema(file), TaskSection::Observation, "state");
+        Check(!checkbox("state") && WithTaskEdit(Read(file), other) == team.dump(),
+            "a simple switch never replaces custom settings");
+        other.runningNormalization = false;
+        Check(Throws([&] { SaveTaskEdit(project, Read(file), other); }, "normalization") && Read(file) == team.dump(),
+            "an ineligible draft cannot erase custom settings");
+    }
+}
+
 void PreservesTaskDetails()
 {
     using namespace ppokit::editor;
@@ -746,6 +789,7 @@ int main()
         RefusesAndNoOps();
         SavesInTheProject(root);
         EditTaskAndReopen(root / "edit");
+        TeamNormalizationAndReopen(root / "team");
         PreservesTaskDetails();
         SetPresenceAndFieldReferences();
         PerFieldNormalization();

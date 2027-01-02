@@ -35,6 +35,8 @@ struct Variant final
     bool shares = false;
     /** @brief A team: the critic reads the observations themselves (concat of all of them). */
     bool criticReadsObservation = false;
+    /** @brief A separate recurrent block for a team critic. */
+    std::string teamMemory;
 };
 
 /** @brief Agents at most, and environments of every training. */
@@ -111,12 +113,15 @@ inline std::string NetworkText(bool team, Variant const& variant)
           ["seen", "own"], ["own", "move"], ["own", "press"], ["own", "pick"] ] })";
     if (team)
     {
+        std::string const trunk = variant.teamMemory.empty()
+            ? R"({ "type": "mlp", "layers": 1, "width": 11, "activation": "relu" })"
+            : R"({ "type": ")" + variant.teamMemory + R"(", "width": 11 })";
         return R"({ "schema": "ppokit.graph/2", )" + (variant.criticReadsObservation ? blind : actor) + R"(,
           "critic": { "nodes": {
               "own": { "type": "input", "from": "critic.own" }, "mean": { "type": "input", "from": "critic.team_mean" },
               "max": { "type": "input", "from": "critic.team_max" }, "living": { "type": "input", "from": "critic.living_fraction" },
               "team": { "type": "input", "from": "critic.team_fraction" }, "all": { "type": "concat" },
-              "trunk": { "type": "mlp", "layers": 1, "width": 11, "activation": "relu" }, "value": { "type": "value" } },
+              "trunk": )" + trunk + R"(, "value": { "type": "value" } },
             "edges": [ ["own", "all.in1"], ["mean", "all.in2"], ["max", "all.in3"], ["living", "all.in4"], ["team", "all.in5"],
               ["all", "trunk"], ["trunk", "value"] ] },
           "team_critic": { "features": ")" + (variant.criticReadsObservation ? "seen" : "summary") + R"(", "own": "critic.own",

@@ -1403,18 +1403,20 @@ void AuditMaskedCategoricalTeam()
 }
 
 /** @brief team_line_graph with a gru block in the actor: actions verified, no value (version 1). */
-void ShadowOfATeamWithMemory()
+void ShadowOfATeamWithMemory(bool actor)
 {
     std::string text = TextOf(std::filesystem::path(PPOKIT_TEAM_LINE_GRAPH_PROJECT) / "network.json");
-    std::string const dense = R"("embed": { "type": "dense", "width": 4, "activation": "tanh" })";
+    std::string const dense = actor ? R"("embed": { "type": "dense", "width": 4, "activation": "tanh" })"
+        : R"("trunk": { "type": "mlp", "layers": 1, "width": 16, "activation": "relu" })";
     std::size_t const at = text.find(dense);
     Check(at != std::string::npos, "team with memory: the fixture has the block to replace");
     if (at == std::string::npos)
     {
         return;
     }
-    text.replace(at, dense.size(), R"("embed": { "type": "gru", "width": 4 })");
-    std::filesystem::path const root = WriteProject("team_memory",
+    text.replace(at, dense.size(), actor ? R"("embed": { "type": "gru", "width": 4 })"
+                                         : R"("trunk": { "type": "lstm", "width": 5 })");
+    std::filesystem::path const root = WriteProject(actor ? "team_memory" : "team_critic_memory",
         std::filesystem::path(PPOKIT_TEAM_LINE_GRAPH_PROJECT) / "task.json", text);
     std::filesystem::copy_file(std::filesystem::path(PPOKIT_TEAM_LINE_GRAPH_PROJECT) / "training.json",
         root / "training.json");
@@ -1429,9 +1431,9 @@ void ShadowOfATeamWithMemory()
     network::TeamPolicy policy(library, root, root / "policy.ppokit");
     tools::XrayProbe probe(project.Setup(root / "policy.ppokit", root / "training.ppokit"));
     view::XrayLayout const layout = probe.Layout();
-    Check(probe.Header().recurrent && !probe.Header().hasValue && !probe.Header().hasCriticInput
+    Check(probe.Header().recurrent == actor && !probe.Header().hasValue && probe.Header().hasCriticInput == !actor
             && Contains(probe.ValueNote(), "memory"),
-        "team with memory: the header flags the limits of version 1 (no value, no critic input)");
+        "team with memory: no value and, with actor memory, no critic input");
     bool sameAction = true;
     bool sameMean = true;
     for (std::uint32_t episode = 0; episode < 2; ++episode)
@@ -1469,7 +1471,7 @@ void ShadowOfATeamWithMemory()
     {
         refused = true;
     }
-    Check(refused, "PeekCritic: an actor with memory is refused, its memory is not moved");
+    Check(refused == actor, "PeekCritic preserves the legacy refusal for actor memory alone");
 }
 
 } // namespace
@@ -1493,7 +1495,8 @@ int main()
         ShadowOfATeam(false);
         ShadowOfATeam(true);
         AuditMaskedCategoricalTeam();
-        ShadowOfATeamWithMemory();
+        ShadowOfATeamWithMemory(true);
+        ShadowOfATeamWithMemory(false);
     }
     catch (std::exception const& failure)
     {

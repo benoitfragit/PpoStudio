@@ -8,6 +8,8 @@
 
 #include "task_update.hpp"
 
+#include "ppokit/artifacts/text_file.hpp"
+#include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_codegen.hpp"
 
 #include <nlohmann/json.hpp>
@@ -137,6 +139,20 @@ void KeepFieldReferences(Json& group, Json& actions, schema::ObservationGroup co
     }
 }
 
+std::optional<bool> RunningSwitch(schema::TaskSchema const& task, schema::ObservationGroup const* old, Json const& group)
+{
+    if (task.maximumAgents == 1) return std::nullopt;
+    if (!old) return false;
+    for (auto const& action : task.actions)
+        if (action.maskOffset == old->offset) return std::nullopt;
+    if (group.contains("normalize"))
+    {
+        auto const& settings = group.at("normalize");
+        if (settings.is_object() && settings.size() != 1) return std::nullopt;
+    }
+    return old->normalization.mode == core::ObservationNormalization::Running;
+}
+
 void UpdateObservation(Json& group, Json& actions, TaskEdit const& edit, schema::TaskSchema const& task)
 {
     auto const* old = edit.original.empty() ? nullptr : &Find(task.observation.groups, edit.original);
@@ -167,6 +183,43 @@ void UpdateObservation(Json& group, Json& actions, TaskEdit const& edit, schema:
     }
     if (replaceMask) values["mask"] = *edit.presenceField;
     else if (edit.isSet && !old) values["mask"] = "last";
+    if (edit.runningNormalization.has_value())
+    {
+        auto const current = RunningSwitch(task, old, group);
+        if (!current) throw std::runtime_error("Keep the normalization settings of this group.");
+        if (*current != *edit.runningNormalization)
+        {
+            if (*edit.runningNormalization) group["normalize"] = "running";
+            else group.erase("normalize");
+        }
+    }
+}
+
+// A working network may need raw indices or ranges. Isolate the switch from simultaneous
+// field edits, including a rename that keeps the same raw input connected.
+void CheckNormalization(schema::Project const& project, std::string const& before, TaskEdit edit,
+    std::string const& changed)
+{
+    auto const path = project.Network();
+    if (!std::filesystem::exists(path)) return;
+    edit.runningNormalization.reset();
+    auto const layout = WithTaskEdit(before, edit, TaskUsesCppLayout(project));
+    if (layout == changed) return;
+    auto const network = artifacts::ReadTextFile(path);
+    auto const validate = [&](std::string const& text) {
+        auto const task = schema::ParseTaskSchema(text, "task.json");
+        (void)schema::ParseBlockGraph(network, "network.json", task, path.parent_path());
+    };
+    try
+    {
+        validate(layout);
+    }
+    catch (schema::SchemaError const&)
+    {
+        // The layout itself needs a graph edit. Keep the usual task-first workflow.
+        return;
+    }
+    validate(changed);
 }
 
 void UpdateAction(Json& group, TaskEdit const& edit, schema::TaskSchema const& task)
@@ -305,6 +358,13 @@ bool HasPerFieldNormalization(std::string const& text, std::string const& group)
     return PerFieldNormalization(Json::parse(text).at("observation").at(group));
 }
 
+std::optional<bool> TeamRunningNormalization(schema::TaskSchema const& task, std::string const& text,
+    std::string const& group)
+{
+    if (group.empty()) return RunningSwitch(task, nullptr, Json{});
+    return RunningSwitch(task, &Find(task.observation.groups, group), Json::parse(text).at("observation").at(group));
+}
+
 void CheckTaskProject(schema::Project const& project, FileTexts const& expected)
 {
     if (TextsOnDisk({project.Manifest()}) != expected)
@@ -375,6 +435,7 @@ void SaveTaskEdit(schema::Project const& project, std::string const& before, Tas
 {
     std::string const changed = WithTaskEdit(before, edit, TaskUsesCppLayout(project));
     if (before == changed) return;
+    if (edit.runningNormalization.value_or(false)) CheckNormalization(project, before, edit, changed);
     bool const queue = !ChangesTaskContract(edit)
         && ChangesWeight(Json::parse(before).at("rewards").at(edit.name), edit);
     detail::WriteTaskChange(project, before, changed, queue ? edit.name : std::string{});

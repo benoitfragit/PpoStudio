@@ -464,6 +464,107 @@ void ValueClippingReadsTheScaleOfTheCollection()
     Check(updates == 2, "MAPPO: two updates");
 }
 
+/** @brief A separate, raw actor gives the states of the collection and, at the new weights,
+ *         the two means of each sampled action. Never play the sequence again at those weights. */
+void TeamNormalizationUsesCollectedStates(std::string const& memory)
+{
+    using Learner = ppokit::graph::TeamGraphLearner;
+    fs::path const fixture = PPOKIT_TEAM_GRAPH_PROJECT;
+    Json taskJson = Json::parse(Text(fixture / "task.json"));
+    auto const raw = schema::ParseTaskSchema(taskJson.dump(), "task.json");
+    taskJson["observation"]["line"]["normalize"] = {{"mode", "running"}, {"exclude", {"elapsed"}}};
+    auto const task = schema::ParseTaskSchema(taskJson.dump(), "task.json");
+    Json network = Json::parse(Text(fixture / "network.json"));
+    network["actor"]["nodes"]["embed"] = {{"type", memory}, {"width", 4}};
+    auto const graphs = schema::ParseBlockGraph(network.dump(), "network.json", task);
+    core::PpoSettings settings;
+    settings.seed = 11;
+    settings.minibatch = 4;
+    settings.epochs = 2;
+    settings.actorLearningRate = 0.01;
+    constexpr std::size_t Steps = 7;
+    Learner learner(task, graphs, settings, Steps, 1, 3);
+    Learner reference(raw, graphs, settings, Steps, 1, 3);
+    std::size_t const size = reference.Models().ActorStateSize();
+    std::vector<float> state(size, 0.F);
+    std::vector<float> next(size);
+    struct Sample final
+    {
+        std::array<float, 2> observation;
+        float action;
+        std::vector<float> start;
+    };
+    std::vector<Sample> samples;
+    auto const mean = [&](float const* observation, float const* start) {
+        float output = 0.F;
+        reference.Models().ActorMeansFromStates(&observation, &start, 1, &output, next.data());
+        return output;
+    };
+    // Two members, the second destroyed after one step, the third absent throughout.
+    // The learnable offsets are 2..9, population mean 5.5 and variance 5.25.
+    std::array<float, 6> observations{0.F, 0.25F, 2.F, -0.75F, 400.F, 1.F};
+    std::array<std::uint8_t, 3> available{1, 1, 0};
+    std::array<float, 3> actions{};
+    for (std::size_t step = 0; step < Steps; ++step)
+    {
+        observations[0] = 3.F + static_cast<float>(step);
+        learner.Act(observations.data(), available.data(), actions.data(), false);
+        Check(learner.ObservationStatistics().Moments().at(0).count == 0.0
+                && learner.Means()[0] == mean(observations.data(), state.data()),
+            memory + ": raw through the first collection");
+        samples.push_back({{observations[0], observations[1]}, actions[0], state});
+        if (step == 0) samples.push_back({{observations[2], observations[3]}, actions[1], state});
+        state = next;
+        available[1] = 0;
+        observations[2] = 300.F;
+        std::array<double, 3> const rewards{actions[0], 0.25, 0.0};
+        learner.Observe(observations.data(), available.data(), rewards.data(), ppokit::runtime::StepEnd::Running);
+    }
+    auto const& moments = learner.ObservationStatistics().Moments();
+    Check(moments.size() == 1 && moments[0].count == 8.0 && Near(moments[0].mean, 5.5)
+            && Near(moments[0].Variance(), 5.25), memory + ": only the active agents and the non-excluded field");
+    auto const trained = learner.Models().Actor().Parameters();
+    auto const copy = reference.Models().Actor().Parameters();
+    for (std::size_t i = 0; i < trained.size(); ++i) copy[i]->value = trained[i]->value;
+    double const variance = std::exp(2.0 * learner.Models().LogStd(0));
+    auto const scaled = [](float offset) { return static_cast<float>((offset - 5.5) / std::sqrt(5.25 + 1e-8)); };
+    double shift = 0.0;
+    for (Sample const& sample : samples)
+    {
+        auto normalized = sample.observation;
+        normalized[0] = scaled(normalized[0]);
+        double const before = static_cast<double>(sample.action) - mean(sample.observation.data(), sample.start.data());
+        double const after = static_cast<double>(sample.action) - mean(normalized.data(), sample.start.data());
+        double const change = (before * before - after * after) / (2.0 * variance);
+        shift += std::expm1(change) - change;
+    }
+    Check(shift > 0.0 && Near(learner.LastUpdate().normalizationKl, shift / 8.0, 1e-6),
+        memory + ": the shift uses the collected hidden and cell states at identical weights");
+
+    auto const identity = schema::ArtifactIdentityOf(task, graphs, "graph");
+    fs::path const folder = Scratch("team_" + memory);
+    learner.SavePolicy(folder / "policy.ppokit", identity);
+    learner.SaveTraining(folder / "training.ppokit", identity);
+    Learner policy(task, graphs, settings, Steps, 1, 3);
+    Learner resumed(task, graphs, settings, Steps, 1, 3);
+    policy.LoadPolicy(folder / "policy.ppokit", identity);
+    resumed.LoadTraining(folder / "training.ppokit", identity);
+    std::array<float, 3> played{};
+    std::array<float, 3> again{};
+    for (int step = 0; step < 3; ++step)
+    {
+        learner.Act(observations.data(), available.data(), actions.data(), true);
+        policy.Act(observations.data(), available.data(), played.data(), true);
+        resumed.Act(observations.data(), available.data(), again.data(), true);
+        Check(actions == played && actions == again && policy.ObservationStatistics().Moments()[0].count == 8.0,
+            memory + ": policy and training checkpoint keep frozen moments in play");
+    }
+    learner.Act(observations.data(), available.data(), actions.data(), false);
+    observations[0] = scaled(observations[0]);
+    Check(learner.Means()[0] == mean(observations.data(), state.data()),
+        memory + ": neither measuring the shift nor evaluation moved the live state");
+}
+
 void TeamLearnerTrainsSavesAndReloads()
 {
     fs::path const fixture = PPOKIT_TEAM_GRAPH_PROJECT;
@@ -916,6 +1017,11 @@ int main()
     PpoLearnerTrainsSavesAndReloads();
     ValueClippingReadsTheScaleOfTheCollection();
     TeamLearnerTrainsSavesAndReloads();
+    for (std::string const memory : {"gru", "lstm"})
+    {
+        auto const error = Refusal([&] { TeamNormalizationUsesCollectedStates(memory); });
+        Check(error.empty(), memory + ": running normalization with a team actor: " + error);
+    }
     TooLargeRewardsFailTheUpdate();
     OrthogonalInitializationOnlyWhereAsked();
     LedgerMeasuresEachChannel();
