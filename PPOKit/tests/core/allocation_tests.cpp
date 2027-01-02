@@ -467,6 +467,7 @@ void TeamMemoryPathsDoNotAllocate(bool normalize, bool criticMemory = false)
     std::array<ppokit::runtime::StepEnd, Agents> ends{};
     std::array<float, 6> actions{};
     std::array<float, Agents> rewards{};
+    std::array<float, Agents> peek{};
     auto const runUntilUpdate = [&] {
         bool updated = false;
         for (std::size_t step = 0; !updated; ++step)
@@ -475,8 +476,9 @@ void TeamMemoryPathsDoNotAllocate(bool normalize, bool criticMemory = false)
             critics[0] = observations[0];
             if (criticMemory && step == 1)
             {
-                std::array<float, Agents> peek{};
+                peek.back() = 1.F;
                 trainer.PeekCriticValues(criticRows.data(), peek.data());
+                Check(peek.back() == 0.F, "the diagnostic clears the absent agent's value on every call");
             }
             models.ActorMeansFromStates(observationRows.data(), stateRows.data(), Agents, means.data(),
                 nextStates.data());
