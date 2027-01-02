@@ -788,9 +788,44 @@ void NarrowPages(std::filesystem::path const& folder)
     io.DisplaySize = size;
 }
 
+/** @brief A team can change the normalizer without editing the observation layout. */
+void TeamObservationDialog(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto const file = folder / "task.json";
+    auto task = ReadOrderedJson(file);
+    task["agents"] = {{"min", 1}, {"max", 2}};
+    WriteOrderedJson(file, task);
+    for (bool const save : {true, false})
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        (void)TaskTab(window, "Observations");
+        Click(window, FindInTables(window, "edit", "target"));
+        std::string const text = Shown(window);
+        Check(text.find("Automatic") != std::string::npos, "a team can normalize the group: " + text);
+        if (text.find("Automatic") == std::string::npos) return;
+        Click(window, FindInTables(window, "Automatic"));
+        if (save)
+        {
+            Click(window, studio::FormButtonCenter(studio::FormAnswer::Accept));
+            Check(Shown(window).find("The game can stay as it is.") != std::string::npos,
+                "a change of statistics alone needs no game edit: " + Shown(window));
+            Frame(window);
+            Click(window, studio::FormButtonCenter(studio::FormAnswer::Accept));
+            task["observation"]["target"]["normalize"] = "running";
+        }
+        else
+        {
+            Press(window, ImGuiKey_Escape);
+        }
+        Check(ReadOrderedJson(file) == task, "save and reopen keep the switch, Escape cancels the next edit");
+    }
+}
+
 void Checks(std::filesystem::path const& root)
 {
     std::vector<std::filesystem::path> const programs{RunnerProgram()};
+    TeamObservationDialog(root / "team_observation");
     EnvironmentCheckOnTask();
     EstimatesMoveNothing(root / "estimates", programs);
     RewardsOfAGameThatCannotBePlayed(root / "not_played", programs);
