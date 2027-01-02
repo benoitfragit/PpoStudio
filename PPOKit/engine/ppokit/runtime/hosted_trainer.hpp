@@ -92,6 +92,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -335,6 +336,10 @@ public:
         actorStates_ = states;
         actorStateSize_ = stateSize;
         batchStates_.assign(settings_.minibatch, nullptr);
+        if constexpr (HasObservationStatistics<Models>::value && HasUpdateRollback<Models>::value)
+        {
+            if (models_.ObservationStatistics().Running()) ReserveNormalization();
+        }
         sequences_.clear();
         sequences_.reserve(Agents() * ((TeamSteps() + length - 1) / length));
     }
@@ -694,6 +699,22 @@ private:
         Notify(hooks_.finished, statistics_);
     }
 
+    /** @brief Recurrent passes reuse the minibatch buffers. Only a stateless actor scores all rows at once. */
+    void ReserveNormalization()
+    {
+        std::size_t const rows = rollout_.Size();
+        if (actorStates_ == nullptr)
+        {
+            if (rows > normalizationOutputs_.max_size() / outputSize_)
+            {
+                throw std::length_error("PPOKit hosted trainer: too many actor outputs for normalization");
+            }
+            normalizationOutputs_.resize(rows * outputSize_);
+        }
+        normalizationLogProbabilities_.resize(rows);
+        normalizationRows_.resize(rows);
+    }
+
     /**
      * @brief After the epochs: adds the observations of the learnable rows to the models'
      *        running statistics and publishes them (HasObservationStatistics).
@@ -704,53 +725,82 @@ private:
     double PublishObservationStatistics()
     {
         std::size_t const rows = rollout_.Size();
-        if (normalizationRows_.size() != rows)
-        {
-            // Once, at the first update that normalizes.
-            normalizationRows_.assign(rows, nullptr);
-            normalizationOutputs_.assign(rows * outputSize_, 0.F);
-            normalizationLogProbabilities_.assign(rows, 0.0);
-        }
+        if (normalizationRows_.size() != rows) ReserveNormalization();
         for (std::size_t row = 0; row < rows; ++row)
         {
             normalizationRows_[row] = rollout_[row].learnable ? rollout_[row].observation.data() : nullptr;
         }
         ReadLogStd();
-        models_.ActorMeans(normalizationRows_.data(), rows, normalizationOutputs_.data());
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            if (normalizationRows_[row] != nullptr)
-            {
-                normalizationLogProbabilities_[row] = RowLogProbability(row);
-            }
-        }
+        ScoreNormalizationRows([this](std::size_t row, double logProbability) {
+            normalizationLogProbabilities_[row] = logProbability;
+        });
         models_.PublishObservationStatistics(normalizationRows_.data(), rows);
-        models_.ActorMeans(normalizationRows_.data(), rows, normalizationOutputs_.data());
         double shift = 0.0;
         std::size_t samples = 0;
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-            if (normalizationRows_[row] != nullptr)
-            {
-                double const change = RowLogProbability(row) - normalizationLogProbabilities_[row];
-                shift += std::expm1(change) - change;
-                ++samples;
-            }
-        }
+        ScoreNormalizationRows([&](std::size_t row, double logProbability) {
+            double const change = logProbability - normalizationLogProbabilities_[row];
+            shift += std::expm1(change) - change;
+            ++samples;
+        });
         double const kl = samples == 0 ? 0.0 : shift / static_cast<double>(samples);
-        if (!std::isfinite(kl))
+        if (!std::isfinite(kl) || kl > std::numeric_limits<float>::max())
         {
             throw std::runtime_error("PPOKit hosted trainer: non-finite policy shift of the observation statistics");
         }
         return kl;
     }
 
-    /** @brief Log-probability of the action of rollout row `row` from normalizationOutputs_. */
-    double RowLogProbability(std::size_t row)
+    /**
+     * @brief Score each collected action at the current weights and published moments.
+     * @details Each memory row is a sequence of one, starting from its own collection state
+     * (including the cell for LSTM). Neither pass advances a live state or replays history
+     * with the updated weights. Compact missing rows out of the batch, preserving order.
+     */
+    template<typename Score>
+    void ScoreNormalizationRows(Score score)
+    {
+        if (actorStates_ == nullptr)
+        {
+            models_.ActorMeans(normalizationRows_.data(), rollout_.Size(), normalizationOutputs_.data());
+            for (std::size_t row = 0; row < rollout_.Size(); ++row)
+            {
+                if (normalizationRows_[row] != nullptr)
+                {
+                    score(row, RowLogProbability(row, normalizationOutputs_.data() + row * outputSize_));
+                }
+            }
+            return;
+        }
+        if constexpr (HasSequenceActor<Models>::value)
+        {
+            for (std::size_t next = 0; next < rollout_.Size();)
+            {
+                std::size_t batch = 0;
+                for (; next < rollout_.Size() && batch < settings_.minibatch; ++next)
+                {
+                    if (normalizationRows_[next] == nullptr) continue;
+                    batchRows_[batch] = &rollout_[next];
+                    batchInputs_[batch] = normalizationRows_[next];
+                    batchStates_[batch] = actorStates_ + next * actorStateSize_;
+                    ++batch;
+                }
+                if (batch == 0) break;
+                models_.ActorForwardSequences(batchInputs_.data(), batchStates_.data(), batch, batchOutputs_.data());
+                for (std::size_t index = 0; index < batch; ++index)
+                {
+                    auto const row = static_cast<std::size_t>(batchRows_[index] - &rollout_[0]);
+                    score(row, RowLogProbability(row, batchOutputs_.data() + index * outputSize_));
+                }
+            }
+        }
+    }
+
+    /** @brief The mask and activity conditions always read the raw observation. */
+    double RowLogProbability(std::size_t row, float const* outputs)
     {
         auto const& transition = rollout_[row];
-        distribution_.Bind(distribution_.RowOutputs(&normalizationOutputs_[row * outputSize_], logStd_.data()),
-            transition.observation.data());
+        RequireValidOutputs(outputs, row % Agents());
+        distribution_.Bind(distribution_.RowOutputs(outputs, logStd_.data()), transition.observation.data());
         return static_cast<double>(distribution_.LogProbability(transition.action.data()));
     }
 

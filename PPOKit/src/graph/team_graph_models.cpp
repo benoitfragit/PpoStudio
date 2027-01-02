@@ -261,11 +261,6 @@ void TeamGraphModels::NormalizeObservations(core::ObservationNormalizationSpec s
     {
         throw std::invalid_argument("PPOKit team models: the observation normalization does not fit the observation");
     }
-    if (normalizer.Running() && actor_.StateSize() != 0)
-    {
-        throw std::invalid_argument("PPOKit team models: running observation statistics are not supported with an "
-                                    "actor with memory; use \"fixed\"");
-    }
     observationNormalizer_ = std::move(normalizer);
     collectionNormalizer_ = observationNormalizer_;
     ReserveNormalizedRows();

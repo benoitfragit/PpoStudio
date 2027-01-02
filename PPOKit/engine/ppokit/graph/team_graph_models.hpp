@@ -245,8 +245,7 @@ public:
     /**
      * @brief The actor reads its observations through `spec` (task.json "normalize", see
      *        ppokit/core/observation_normalizer.hpp); call before any pass.
-     * @throws std::invalid_argument for a spec of another observation size, or running
-     *         statistics with an actor with memory (their policy shift is not measured).
+     * @throws std::invalid_argument for a spec of another observation size.
      */
     void NormalizeObservations(core::ObservationNormalizationSpec spec);
 

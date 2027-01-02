@@ -80,7 +80,11 @@ private:
     std::size_t Width() const noexcept { return learner_.featureWidth_; }
     /** @brief Steps of a sequence of an actor with memory; 1 without, where it has no effect. */
     std::size_t SequenceLength() const noexcept { return std::max<std::size_t>(1, learner_.sequenceLength_); }
-    bool SendsState(std::size_t step) const noexcept { return learner_.stateSize_ != 0 && step % SequenceLength() == 0; }
+    /** @brief Training needs each sequence start. The normalization KL also needs every intermediate state. */
+    bool SendsState(std::size_t step) const noexcept
+    {
+        return learner_.stateSize_ != 0 && (step % SequenceLength() == 0 || learner_.ObservationStatistics().Running());
+    }
 
     /** @brief What the learner expects of a segment, and says of itself in a snapshot. */
     Header LearnerHeader();
