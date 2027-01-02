@@ -195,29 +195,31 @@ void UpdateObservation(Json& group, Json& actions, TaskEdit const& edit, schema:
     }
 }
 
-// A working network may need raw indices or ranges. Check the same graph with both tasks
-// before committing a switch, while still allowing a task to be built before its graph.
-void CheckNormalization(schema::Project const& project, std::string const& before, std::string const& changed)
+// A working network may need raw indices or ranges. Isolate the switch from simultaneous
+// field edits, including a rename that keeps the same raw input connected.
+void CheckNormalization(schema::Project const& project, std::string const& before, TaskEdit edit,
+    std::string const& changed)
 {
     auto const path = project.Network();
     if (!std::filesystem::exists(path)) return;
-    auto const original = schema::ParseTaskSchema(before, "task.json");
-    auto const candidate = schema::ParseTaskSchema(changed, "task.json");
-    if (schema::SemanticHash(original) != schema::SemanticHash(candidate)) return;
+    edit.runningNormalization.reset();
+    auto const layout = WithTaskEdit(before, edit, TaskUsesCppLayout(project));
+    if (layout == changed) return;
     auto const network = artifacts::ReadTextFile(path);
-    auto const validate = [&](schema::TaskSchema const& task) {
+    auto const validate = [&](std::string const& text) {
+        auto const task = schema::ParseTaskSchema(text, "task.json");
         (void)schema::ParseBlockGraph(network, "network.json", task, path.parent_path());
     };
     try
     {
-        validate(original);
+        validate(layout);
     }
     catch (schema::SchemaError const&)
     {
-        // The network was already incomplete. Task edits remain possible while it is being designed.
+        // The layout itself needs a graph edit. Keep the usual task-first workflow.
         return;
     }
-    validate(candidate);
+    validate(changed);
 }
 
 void UpdateAction(Json& group, TaskEdit const& edit, schema::TaskSchema const& task)
@@ -433,7 +435,7 @@ void SaveTaskEdit(schema::Project const& project, std::string const& before, Tas
 {
     std::string const changed = WithTaskEdit(before, edit, TaskUsesCppLayout(project));
     if (before == changed) return;
-    if (edit.runningNormalization.value_or(false)) CheckNormalization(project, before, changed);
+    if (edit.runningNormalization.value_or(false)) CheckNormalization(project, before, edit, changed);
     bool const queue = !ChangesTaskContract(edit)
         && ChangesWeight(Json::parse(before).at("rewards").at(edit.name), edit);
     detail::WriteTaskChange(project, before, changed, queue ? edit.name : std::string{});

@@ -273,16 +273,21 @@ void PreserveRawCategories()
     (void)schema::LoadBlockGraph(project.Network(), task);
     auto edit = editor::EditTaskEntry(task, editor::TaskSection::Observation, "line");
     edit.runningNormalization = true;
-    bool refused = false;
-    try
+    for (bool const rename : {false, true})
     {
-        editor::SaveTaskEdit(project, before, edit);
+        if (rename) edit.names.at(0) = "newOffset";
+        bool refused = false;
+        try
+        {
+            editor::SaveTaskEdit(project, before, edit);
+        }
+        catch (schema::SchemaError const& error)
+        {
+            refused = std::string(error.what()).find("category numbers") != std::string::npos;
+        }
+        Check(refused && ReadFile(project.Task()) == before,
+            rename ? "renaming a category does not make it safe to normalize" : "the editor leaves raw category indices intact");
     }
-    catch (std::exception const& error)
-    {
-        refused = std::string(error.what()).find("category numbers") != std::string::npos;
-    }
-    Check(refused && ReadFile(project.Task()) == before, "the editor leaves raw category indices intact");
     std::filesystem::remove_all(project.root);
 }
 
