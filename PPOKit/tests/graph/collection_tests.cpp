@@ -353,6 +353,8 @@ std::vector<Variant> Variants(bool team)
     if (team)
     {
         variants.push_back({"lstm without normalization", "lstm", true, false, stabilized, false, false});
+        variants.push_back({"two memories", "gru", true, true, stabilized, false, false, "lstm"});
+        variants.push_back({"critic memory alone", "", true, false, "", false, false, "gru"});
         variants.push_back({"critic of observations", "", true, false, "", false, true});
     }
     else
@@ -437,9 +439,8 @@ void TestMixed(bool team)
 }
 
 /** @brief A checkpoint in the middle, read by a new learner: training goes on as if it had not stopped. */
-void TestResume(bool team)
+void TestResume(bool team, Variant const& variant)
 {
-    Variant const variant = Variants(team)[1];
     Project const project(team, variant);
     Trainee whole(project);
     Games const games(project);
@@ -600,9 +601,9 @@ void TestRefusals(bool team)
 }
 
 /** @brief An update that fails after a merge: what is saved is the last completed one. */
-void TestFailedUpdate(bool team)
+void TestFailedUpdate(bool team, std::size_t index)
 {
-    Variant const variant = Variants(team)[1];
+    Variant const variant = Variants(team)[index];
     std::string const name = Named(team, variant) + ": ";
     Project const project(team, variant);
     Trainee learner(project);
@@ -630,7 +631,7 @@ void TestFailedUpdate(bool team)
 /** @brief The diagnostics of a team do not depend on who played. */
 void TestDiagnostics()
 {
-    for (Variant const& variant : {Variants(true)[1], Variants(true)[3]})
+    for (Variant const& variant : {Variants(true)[1], Variants(true)[3], Variants(true)[5]})
     {
         Project const project(true, variant);
         runtime::TeamDiagnostics ofAlone(project.task, 2, "a,a,b,b", "1,2,3,4", true);
@@ -958,9 +959,11 @@ int main(int count, char const* const* arguments)
         {
             TestSameAsAlone(team);
             TestMixed(team);
-            TestResume(team);
+            TestResume(team, Variants(team)[1]);
+            if (team) TestResume(true, Variants(true)[5]);
             TestRefusals(team);
-            TestFailedUpdate(team);
+            TestFailedUpdate(team, 1);
+            if (team) TestFailedUpdate(team, 5);
         }
         TestDiagnostics();
     }

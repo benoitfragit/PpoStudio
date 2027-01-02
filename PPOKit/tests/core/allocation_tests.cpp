@@ -287,13 +287,13 @@ void ConvolutionPathsDoNotAllocate()
 }
 
 /** @brief The observation through a layer, then a memory of 12 values, then the given head. */
-Graph MemoryNetwork(HeadKind head, std::size_t outputs)
+Graph MemoryNetwork(HeadKind head, std::size_t outputs, std::size_t inputs = ObservationSize)
 {
     constexpr std::size_t Memory = 12;
     Graph network;
-    auto const input = network.AddInput("state", Shape::Vector(ObservationSize));
+    auto const input = network.AddInput("state", Shape::Vector(inputs));
     auto const seen =
-        network.AddNode("seen", std::make_unique<MlpNode>(ObservationSize, 1, 8, Activation::Tanh), {input});
+        network.AddNode("seen", std::make_unique<MlpNode>(inputs, 1, 8, Activation::Tanh), {input});
     auto const memory = network.AddNode("memory", std::make_unique<GruNode>(8, Memory), {seen});
     network.AddOutput(network.AddNode("head", std::make_unique<HeadNode>(head, Memory, outputs), {memory}));
     return network;
@@ -429,7 +429,7 @@ bool SameMoments(ppokit::core::RunningMoments const& left, ppokit::core::Running
  *        from the state of each agent, the states a step started from are recorded, and the
  *        update trains on sequences of 4 steps cut by episodes of 6.
  */
-void TeamMemoryPathsDoNotAllocate(bool normalize)
+void TeamMemoryPathsDoNotAllocate(bool normalize, bool criticMemory = false)
 {
     constexpr std::size_t Agents = 3;
     constexpr std::size_t TeamSteps = 16;
@@ -437,7 +437,8 @@ void TeamMemoryPathsDoNotAllocate(bool normalize)
     ppokit::core::PpoSettings settings;
     settings.minibatch = 16;
     settings.epochs = 2;
-    ppokit::graph::TeamGraphModels models(MemoryNetwork(HeadKind::Gaussian, 2), Critic(5),
+    ppokit::graph::TeamGraphModels models(MemoryNetwork(HeadKind::Gaussian, 2),
+        criticMemory ? MemoryNetwork(HeadKind::Value, 1, 5) : Critic(5),
         {{0, Shape::Vector(ObservationSize), std::nullopt}}, {{0, Shape::Vector(5), std::nullopt}}, settings,
         ObservationSize, 5, 2);
     if (normalize) models.NormalizeObservations(RunningNormalization(4, ObservationSize));
@@ -453,6 +454,7 @@ void TeamMemoryPathsDoNotAllocate(bool normalize)
     std::vector<float> nextStates(Agents * stateSize, 0.F);
     std::vector<float> recorded(TeamSteps * Agents * stateSize, 0.F);
     trainer.UseActorSequences(SequenceLength, recorded.data(), stateSize);
+    if (criticMemory) trainer.UseCriticSequences(SequenceLength, models.CriticStateSize());
     std::array<float const*, Agents> const stateRows{states.data(), states.data() + stateSize,
         states.data() + 2 * stateSize};
     std::array<float, 18> observations{};
@@ -471,6 +473,11 @@ void TeamMemoryPathsDoNotAllocate(bool normalize)
         {
             observations[0] = 0.01F * static_cast<float>(step);
             critics[0] = observations[0];
+            if (criticMemory && step == 1)
+            {
+                std::array<float, Agents> peek{};
+                trainer.PeekCriticValues(criticRows.data(), peek.data());
+            }
             models.ActorMeansFromStates(observationRows.data(), stateRows.data(), Agents, means.data(),
                 nextStates.data());
             std::copy(states.begin(), states.end(),
@@ -735,6 +742,7 @@ int main()
     TeamPathsDoNotAllocate();
     TeamMemoryPathsDoNotAllocate(false);
     TeamMemoryPathsDoNotAllocate(true);
+    TeamMemoryPathsDoNotAllocate(true, true);
     CollectorsDoNotAllocate();
     if (AllocationsMayFail)
     {
