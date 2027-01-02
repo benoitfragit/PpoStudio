@@ -49,9 +49,9 @@ constexpr char NoCriticToCopy[] = "imitation trains no critic: a copy needs no v
 constexpr char CriticOfActions[] =
     "SAC trains critics that value an action in a state: there is no value of the state alone";
 constexpr char CriticWithMemory[] =
-    "the critic has a memory (gru): its value is not computed by X-ray version 1";
+    "the critic has a memory (GRU or LSTM): its value is not computed by X-ray version 1";
 constexpr char TeamWithMemory[] =
-    "the actor of the team has a memory (gru): its critic input and value are not computed by X-ray version 1";
+    "the actor of the team has a memory (GRU or LSTM): its critic input and value are not computed by X-ray version 1";
 
 /** @brief Every value of a graph's parameters, one tensor after the other. */
 std::vector<float> ParameterValues(std::vector<graph::Parameter*> const& parameters)
@@ -193,7 +193,10 @@ public:
     }
 
     bool Recurrent() const noexcept override { return learner_.Recurrent(); }
-    char const* ValueLimit() const noexcept override { return learner_.Recurrent() ? TeamWithMemory : nullptr; }
+    char const* ValueLimit() const noexcept override
+    {
+        return learner_.Recurrent() ? TeamWithMemory : learner_.CriticRecurrent() ? CriticWithMemory : nullptr;
+    }
     bool FillsCriticInput() const noexcept override { return !learner_.Recurrent(); }
 
     artifacts::ArtifactHeader LoadTraining(

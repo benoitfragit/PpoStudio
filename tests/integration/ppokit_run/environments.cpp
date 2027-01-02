@@ -724,7 +724,7 @@ fs::path MakeTeamMemoryProject(fs::path const& folder, std::size_t environments)
  * @brief A team whose actor remembers, through ppokit-run: every agent of every environment
  *        keeps its memory and the threads change nothing; the training resumes; the saved
  *        policy plays, its memory cleared at each episode; stages that change the team start
- *        from cleared memories; a memory in the critic is refused with its reason.
+ *        from cleared memories; a second memory in the critic works with running observation statistics.
  */
 void TeamMemoryOnSeveralEnvironments(fs::path const& root)
 {
@@ -762,10 +762,20 @@ void TeamMemoryOnSeveralEnvironments(fs::path const& root)
     Json network = ReadJson(critic / "network.json");
     network["critic"]["nodes"]["trunk"] = Json{{"type", "gru"}, {"width", 16}};
     WriteJson(critic / "network.json", network);
-    Outcome const refused = Run("train --updates 1 --fresh --project \"" + critic.string() + "\"");
-    Check(refused.code != 0 && Contains(refused.output, "the critic of a team keeps no memory")
-            && !fs::exists(critic / "checkpoints" / "latest.ppokit"),
-        "a memory in the critic of a team is refused with its reason: " + refused.output);
+    Json task = ReadJson(critic / "task.json");
+    task["observation"]["line"]["normalize"] = "running";
+    WriteJson(critic / "task.json", task);
+    std::string const project = " --project \"" + critic.string() + "\"";
+    Outcome const combined = Run("train --updates 2 --fresh" + project);
+    Check(combined.code == 0 && Contains(combined.output, "update 2/2"),
+        "two memories with running statistics train from JSON: " + combined.output);
+    if (combined.code == 0)
+    {
+        Outcome const continued = Run("train --updates 1 --resume" + project);
+        Check(continued.code == 0 && Contains(continued.output, "update 3/3"),
+            "two memories and their normalizers resume: " + continued.output);
+        Check(Run("play --episodes 2" + project).code == 0, "the normalized team actor plays without the critic");
+    }
 }
 
 /**
