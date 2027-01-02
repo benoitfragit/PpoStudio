@@ -112,24 +112,32 @@ TeamGraphLearner::TeamGraphLearner(schema::TaskSchema const& task, schema::Block
       trainer_(models_, random_, rows_, teamSteps / environments_, TeamSettingsOf(settings), models_.Heads()),
       critics_(*graphs.teamCritic, *task.critic, capacity_),
       featureNode_(models_.Actor().Find(graphs.teamCritic->features)), featureWidth_(graphs.teamCritic->width),
-      members_(rows_, false), alive_(rows_, false), presence_(rows_),
+      members_(rows_, false), alive_(rows_, false), peekMembers_(capacity_), peekAlive_(capacity_), presence_(rows_),
       observationRows_(rows_, nullptr), actingRows_(rows_, nullptr), criticRows_(rows_, nullptr),
       means_(rows_ * models_.OutputSize()),
       features_(rows_ * featureWidth_), criticValues_(rows_ * criticSize_),
       rewards_(rows_), ends_(rows_), actions_(environments_ == 1 ? 0 : rows_ * actionSize_),
       episodeStarts_(environments_, true), stateSize_(models_.ActorStateSize())
 {
-    if (models_.Critic().StateSize() != 0)
-    {
-        throw std::invalid_argument("PPOKit team graph learner: the critic of a team keeps no memory: remove "
-                                    "its gru block. Put the memory in the actor; the critic reads the actor "
-                                    "block named by \"team_critic\", which may follow it");
-    }
     models_.NormalizeObservations(schema::ObservationNormalization(task));
     randomAtLastUpdate_ = random_.Engine();
     if (stateSize_ != 0)
     {
         ReserveMemory(teamSteps / environments_, sequenceLength);
+    }
+    if (CriticRecurrent())
+    {
+        trainer_.UseCriticSequences(sequenceLength, models_.CriticStateSize());
+        if (Recurrent() && environments_ == 1)
+        {
+            peekStates_.resize(capacity_);
+            zeroState_.resize(stateSize_);
+        }
+    }
+    if (Recurrent() || CriticRecurrent())
+    {
+        sequenceLength_ = sequenceLength;
+        models_.ReserveSequences(sequenceLength);
     }
 }
 
@@ -237,20 +245,20 @@ void TeamGraphLearner::RestartEpisode()
 {
     RequireBoundary("restart an episode");
     std::fill(episodeStarts_.begin(), episodeStarts_.end(), true);
-    StartEpisodes();
+    ClearMemory();
 }
 
 void TeamGraphLearner::PeekCritic(float const* observations, std::uint8_t const* available, std::uint8_t const* members,
     float* values, float* inputs)
 {
     RequireSingleEnvironment();
-    if (stateSize_ != 0)
+    if (Recurrent() && !CriticRecurrent())
     {
         throw std::logic_error("PPOKit team learner: the critic of an actor with memory cannot be peeked "
                                "(its input follows the memory of the actor)");
     }
-    std::vector<bool> const membersBefore = members_;
-    std::vector<bool> const aliveBefore = alive_;
+    members_.swap(peekMembers_);
+    alive_.swap(peekAlive_);
     std::uint8_t const* const team = members != nullptr ? members : available;
     for (std::size_t agent = 0; agent < capacity_; ++agent)
     {
@@ -262,12 +270,12 @@ void TeamGraphLearner::PeekCritic(float const* observations, std::uint8_t const*
     }
     catch (...)
     {
-        members_ = membersBefore;
-        alive_ = aliveBefore;
+        members_.swap(peekMembers_);
+        alive_.swap(peekAlive_);
         throw;
     }
-    members_ = membersBefore;
-    alive_ = aliveBefore;
+    members_.swap(peekMembers_);
+    alive_.swap(peekAlive_);
 }
 
 std::size_t TeamGraphLearner::RequireTeam(schema::TaskSchema const& task, schema::BlockGraphSchema const& graphs)
@@ -364,11 +372,11 @@ float const* const* TeamGraphLearner::ActorRows(runtime::StepEnd const* ends) no
     return actingRows_.data();
 }
 
-void TeamGraphLearner::BuildCritics(runtime::StepEnd const* ends)
+void TeamGraphLearner::BuildCritics(runtime::StepEnd const* ends, float const* const* actorStates)
 {
     try
     {
-        RunActor(ActorRows(ends));
+        RunActor(ActorRows(ends), actorStates);
     }
     catch (RefusedRow const& refused)
     {
@@ -388,14 +396,14 @@ void TeamGraphLearner::RefuseAgent(RefusedRow const& refused) const
     throw refused.At(row, "agent " + std::to_string(row % capacity_) + EnvironmentName(row / capacity_));
 }
 
-void TeamGraphLearner::RunActor(float const* const* observations)
+void TeamGraphLearner::RunActor(float const* const* observations, float const* const* actorStates)
 {
     if (stateSize_ != 0)
     {
         // From the state of each agent, which stays where it is: Act moves it (AdvanceMemory),
         // Observe only looks at what the next observations give from it.
-        models_.ActorMeansAndFeaturesFromStates(observations, stateRows_.data(), rows_, means_.data(),
-            nextState_.data(), featureNode_, featureWidth_, features_.data());
+        models_.ActorMeansAndFeaturesFromStates(observations, actorStates ? actorStates : stateRows_.data(),
+            rows_, means_.data(), nextState_.data(), featureNode_, featureWidth_, features_.data());
     }
     else
     {
@@ -407,13 +415,23 @@ void TeamGraphLearner::RunActor(float const* const* observations)
 void TeamGraphLearner::PeekTeam(float const* observations, std::uint8_t const* available, float* values, float* inputs)
 {
     ReadTeam(0, observations, available);
-    BuildCritics();
-    std::vector<float const*> rows(capacity_, nullptr);
+    if (Recurrent())
+    {
+        // Act has already advanced the live actor. A pending decision is inspected from
+        // the state recorded just before it. At a new episode BeginEpisode has yet to run.
+        std::size_t const first = trainer_.CollectedTeamSteps() * rows_;
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            peekStates_[row] = trainer_.HasPendingAction() ? rolloutStates_.data() + (first + row) * stateSize_
+                : episodeStarts_[0] ? zeroState_.data() : stateRows_[row];
+        }
+    }
+    BuildCritics(nullptr, peekStates_.data());
     for (std::size_t agent = 0; agent < capacity_; ++agent)
     {
-        rows[agent] = members_[agent] ? criticRows_[agent] : nullptr;
+        if (!members_[agent]) criticRows_[agent] = nullptr;
     }
-    models_.CriticValues(rows.data(), capacity_, values);
+    trainer_.PeekCriticValues(criticRows_.data(), values);
     for (std::size_t agent = 0; agent < capacity_; ++agent)
     {
         if (members_[agent])
@@ -587,8 +605,6 @@ void TeamGraphLearner::ReserveMemory(std::size_t stepsPerEnvironment, std::size_
         stateRows_[row] = actorState_.data() + row * stateSize_;
         playRows_[row] = playState_.data() + row * stateSize_;
     }
-    sequenceLength_ = sequenceLength;
-    models_.ReserveSequences(sequenceLength);
     trainer_.UseActorSequences(sequenceLength, rolloutStates_.data(), stateSize_);
 }
 
@@ -643,6 +659,7 @@ void TeamGraphLearner::PlayWithMemory(float* actions)
 void TeamGraphLearner::ClearMemory() noexcept
 {
     std::fill(actorState_.begin(), actorState_.end(), 0.F);
+    trainer_.ClearCriticMemory();
     StartEpisodes();
 }
 

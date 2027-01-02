@@ -30,7 +30,7 @@
  * buffer per environment, in environment order. Sampling draws in that order, and no
  * advantage trace crosses two environments.
  *
- * Memory (a gru block in the actor, Recurrent()): the learner holds the state of the actor
+ * Actor memory (GRU or LSTM, Recurrent()): the learner holds the state of the actor
  * for every agent of every environment. An episode starts from cleared states; each sampled
  * step starts from the states the previous one left, which are recorded with it; the critic
  * input of the next observations is computed from the states after the step without moving
@@ -39,9 +39,11 @@
  * log-probabilities of the collection bit for bit. An agent that is absent for some steps loses
  * its memory: it acts again from a cleared state. The deterministic actions (a policy) keep
  * their own states: StartEpisodes clears them, and an agent that appears starts from a cleared
- * one. The states are not saved: the host opens new episodes after a load. The centralized
- * critic keeps no memory of its own (a gru block there is refused): it reads the actor block
- * named by "team_critic", which may follow the memory of the actor.
+ * one. The centralized critic reads the actor block named by "team_critic", which may follow
+ * the memory of the actor. Its optional memory (CriticRecurrent) follows every member through
+ * the steps of the episode, including steps when that member does not act. HostedTrainer
+ * computes the critic states in order before an update and carries them across rollouts.
+ * Neither memory is saved: the host opens new episodes after a load.
  *
  * Every buffer is allocated at construction: a team step never allocates. Not thread-safe.
  */
@@ -120,11 +122,11 @@ public:
      * @param settings Learner settings (train.json); its seed seeds the weights and sampling.
      * @param teamSteps Team steps collected per update, all environments together.
      * @param environments Environments stepped together (1: a single environment).
-     * @param sequenceLength Consecutive steps an actor with memory learns through (training.json
-     *        "sequence_length"), from 1 to the minibatch; unused without a gru block.
+     * @param sequenceLength Consecutive steps either network learns through (training.json
+     *        "sequence_length"), from 1 to the minibatch, unused without memory.
      * @throws std::invalid_argument for a task that is not a team task, graphs without
      *         a "team_critic" section, team steps that the environments do not share equally,
-     *         a gru block in the critic, or a sequence longer than the minibatch.
+     *         or a sequence longer than the minibatch.
      */
     TeamGraphLearner(schema::TaskSchema const& task, schema::BlockGraphSchema const& graphs,
         core::PpoSettings const& settings, std::size_t teamSteps, std::size_t environments = 1,
@@ -133,8 +135,10 @@ public:
     /** @brief Steps of a sequence unless the caller says otherwise: enough to learn a short memory. */
     static constexpr std::size_t DefaultSequenceLength = 16;
 
-    /** @brief True when the actor has a memory (a gru block): see the file comment. */
+    /** @brief True when the actor has a memory. This determines how a policy plays. */
     bool Recurrent() const noexcept { return stateSize_ != 0; }
+    /** @brief True when the centralized critic has its own memory. */
+    bool CriticRecurrent() const noexcept { return models_.CriticStateSize() != 0; }
 
     /**
      * @brief The deterministic actions start an episode: the memory they carry is cleared for
@@ -281,9 +285,9 @@ public:
      * @brief Values of the centralized critic for one state of the team, in the unit of the
      *        returns, without recording anything: no rollout row, no random number, no memory
      *        and no episode of the learner changes.
-     * @details ReadTeam, BuildCritics and TeamGraphModels::CriticValues as Observe runs them,
-     * on a team given by the caller instead of the learner's episode, which is restored
-     * before returning. The critic output is de-normalized (ValueStatistics): with
+     * @details The team comes from the caller. A recurrent critic sees the history of the
+     * sampled steps already observed, excluding any pending action. If the actor also has
+     * memory, its features start from the same point. The output is de-normalized (ValueStatistics): with
      * training.json "value_normalization" the critic learns normalized targets, and its raw
      * output is not a return. Means() then holds the actor outputs of these observations.
      * @param observations agentCapacity rows of observations.
@@ -294,8 +298,8 @@ public:
      * @param values Receives agentCapacity values; 0 for a row that is not a member.
      * @param inputs Receives agentCapacity rows of the critic input (task.json "critic"), zero
      *        for a row that is not a member; null to leave them out.
-     * @throws std::logic_error for a learner of several environments, or an actor with memory
-     *         (the critic input follows the memory, which a peek must not move).
+     * @throws std::logic_error for a learner of several environments or a feed-forward critic
+     *         with a recurrent actor (the original single-state inspection path).
      * @throws std::invalid_argument for an available agent that is not a member.
      */
     void PeekCritic(float const* observations, std::uint8_t const* available, std::uint8_t const* members,
@@ -356,7 +360,7 @@ private:
     void ReadTeam(std::size_t environment, float const* observations, std::uint8_t const* available);
 
     /** @brief Actor outputs of every row read by ReadTeam, then the critic input of each environment's team. */
-    void BuildCritics(runtime::StepEnd const* ends = nullptr);
+    void BuildCritics(runtime::StepEnd const* ends = nullptr, float const* const* actorStates = nullptr);
 
     /**
      * @brief The observations the actor reads: those of the team or, with SkipsInactiveRows, of its living members.
@@ -365,7 +369,7 @@ private:
     float const* const* ActorRows(runtime::StepEnd const* ends) noexcept;
 
     /** @brief Actor outputs and features of these rows, one for each agent of each environment. */
-    void RunActor(float const* const* observations);
+    void RunActor(float const* const* observations, float const* const* actorStates);
 
     /** @brief Names the agent, and its environment when there are several, whose observation a block refuses. */
     [[noreturn]] void RefuseAgent(RefusedRow const& refused) const;
@@ -524,6 +528,11 @@ private:
     std::size_t featureWidth_;
     std::vector<bool> members_;
     std::vector<bool> alive_;
+    /** @brief Scratch for single-environment inspection without changing the learner's episode. */
+    std::vector<bool> peekMembers_;
+    std::vector<bool> peekAlive_;
+    std::vector<float const*> peekStates_;
+    std::vector<float> zeroState_;
     std::vector<runtime::AgentPresence> presence_;
     std::vector<float const*> observationRows_;
     /** @brief ActorRows() of an actor that must not run the agents that do not act. */
@@ -540,7 +549,7 @@ private:
     std::vector<bool> episodeStarts_;
     /** @brief Values of the state of the actor (0: no memory; the buffers below are then empty). */
     std::size_t stateSize_ = 0;
-    /** @brief Steps of a sequence of an update of an actor with memory (0: no memory). */
+    /** @brief Steps of a sequence of either network (0: no memory). */
     std::size_t sequenceLength_ = 0;
     /** @brief Per row: the state its next sampled step starts from, and the one the last actor pass gave. */
     std::vector<float> actorState_;

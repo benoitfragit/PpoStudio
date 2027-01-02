@@ -324,6 +324,10 @@ void TeamExchange::ReadSteps(std::vector<Message>& segments, Rollout* rollout)
             {
                 throw std::runtime_error("environment " + std::to_string(environment) + " goes on with an episode the learner does not have");
             }
+            // A collector may have restarted this environment independently. Only the
+            // validated second pass commits the reset. The critic lives on the learner.
+            if (rollout != nullptr && starts_[environment])
+                learner_.trainer_.ClearCriticMemory(environment * Capacity(), Capacity());
             pending_[environment] = false;
         }
     }
