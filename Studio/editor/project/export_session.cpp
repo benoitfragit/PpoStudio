@@ -135,6 +135,18 @@ void RequireOnnxDestination(schema::Project const& project, fs::path const& outp
     }
 }
 
+bool HasAgent(TrainedAgents const& agents, ExportSource source) noexcept
+{
+    if (source == ExportSource::File) return true;
+    return source == ExportSource::Best ? !agents.best.empty() : agents.latest;
+}
+
+ExportSource AgentToExport(TrainedAgents const& agents, std::optional<ExportSource> chosen) noexcept
+{
+    if (chosen && HasAgent(agents, *chosen)) return *chosen;
+    return HasAgent(agents, ExportSource::Best) ? ExportSource::Best : ExportSource::Latest;
+}
+
 ExportSession::ExportSession() : compiler_(LocalCompiler()) {}
 ExportSession::~ExportSession() { Cancel(); }
 

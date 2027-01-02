@@ -24,6 +24,7 @@
 #include "compiled_environment.hpp"
 #include "computers_panel.hpp"
 #include "console_view.hpp"
+#include "export_menu.hpp"
 #include "game_viewer.hpp"
 #include "launch_settings.hpp"
 #include "page_header.hpp"
@@ -515,6 +516,12 @@ private:
     std::string BestPlayWouldShow() const;
     /** @brief The agents the project has on disk now (editor::ReadTrainedAgents). */
     editor::TrainedAgents ReadAgents() const;
+    /** @brief What "Export" of the Evaluation page writes and offers now. */
+    ExportOffer OfferedExport() const;
+    /** @brief Reads agents_ again when it is old: a training saves agents while it runs, when Train is not drawn. */
+    void RefreshAgents();
+    /** @brief Opens the dialog of an export, for the agent the button names, or of an import. */
+    void OpenExport(editor::ExportAction action);
     /** @brief Why no BEST can be loaded and what to do (editor::NoBestText), for `suite` or for any suite when empty. */
     std::string NoBestHelp(std::string const& suite) const;
     /**
@@ -808,6 +815,8 @@ private:
     std::unique_ptr<EvaluationView> evaluation_;
     std::unique_ptr<ExportPanel> exportPanel_;
     std::filesystem::path lastOnnxExport_;
+    /** @brief The agent the user chose to export, BEST or LATEST; none: BEST when there is one. */
+    std::optional<editor::ExportSource> exportChoice_;
     std::unique_ptr<TrainingDashboardView> dashboard_;
     /** @brief The Overview as last read, and when: it is read again after OverviewPeriod. */
     std::unique_ptr<OverviewModel> overview_;
@@ -849,6 +858,8 @@ private:
     bool startLeftToEnvironment_ = false;
     /** @brief What the project has to evaluate or play, read again with trainStart_. */
     editor::TrainedAgents agents_;
+    /** @brief When agents_ was last read from the disk. */
+    std::optional<std::chrono::steady_clock::time_point> agentsReadAt_;
     /** @brief The Play in progress has shown its game window: once that window is gone, Play ends. */
     bool playWatched_ = false;
     /** @brief What the status says of a Play ended because its game window closed; empty otherwise. */

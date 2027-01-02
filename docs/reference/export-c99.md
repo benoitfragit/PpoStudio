@@ -2,12 +2,15 @@
 
 [Documentation](../README.md) › Reference
 
-Open the trained project and select **Evaluation → Export → C99**. No training or evaluation starts.
+Open the trained project and go to **Evaluation**. The button names the agent it exports: **Export BEST**, or
+**Export LATEST** while there is no BEST. Its small arrow chooses the other one. Press the button, then **C99**.
+No training or evaluation starts.
 Studio uses the project files saved on disk. Save your changes first if they should be included.
-Wait for training to stop or select a snapshot that will stay unchanged during the check.
+A policy is read once: a training that saves another one meanwhile does not change the export.
 
-1. Select **LATEST** for the last save, **BEST** for the first suite with a best agent in file name
-   order, or **Policy file** for a snapshot. A relative path starts in the project folder.
+1. The agent is the one of the button. Change it here if needed: **BEST** is the one of the first suite with a best
+   agent in file name order, then the HISTORICAL_BEST of `models.json`, **LATEST** the last save, and **Policy file** a
+   snapshot. A relative path starts in the project folder.
 2. Choose a destination. For a Pong demo, enter `paddle` as the file name and `pong` as the C prefix.
    The prefix uses lowercase letters, digits and underscores. Start with a letter.
 3. Optionally select **Compile and run it here**. Its tooltip names the compiler.

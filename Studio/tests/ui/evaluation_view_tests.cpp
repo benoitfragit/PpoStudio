@@ -318,6 +318,37 @@ void NotEvaluatedYet(fs::path const& root)
     evaluateAsked = false;
 }
 
+/** @brief The arrow of "Export" chooses the agent, which the button then names; the button itself asks for the format. */
+void ChooseAgentToExport(EvaluationView& view)
+{
+    using Source = ppokit::editor::ExportSource;
+    view.SetExportOffer({Source::Best, true, true});
+    auto const best = Frame(view, nullptr);
+    auto const spots = view.LastHotspots();
+    Check(Has(best, "[ Export BEST ]") && !Has(best, "LATEST"), "the button names the agent it exports: " + best);
+    Check(spots.exportArrow.x > spots.exportMenu.x && spots.exportArrow.x < spots.more.x && spots.exportArrow.y == spots.exportMenu.y,
+        "its arrow is at its right end");
+    Click(view, nullptr, spots.exportArrow);
+    auto const open = Frame(view, nullptr);
+    Check(Has(open, "LATEST") && !Has(open, "C99") && !view.TakeExportChoice() && !view.TakeExportRequest(),
+        "the arrow opens the agents, not the formats, and exports nothing: " + open);
+    Click(view, nullptr, view.LastHotspots().exportLatest);
+    Check(view.TakeExportChoice() == Source::Latest && !view.TakeExportChoice() && !view.TakeExportRequest() && !view.Dirty(),
+        "an agent is chosen once, without exporting it");
+    view.SetExportOffer({Source::Latest, true, true});
+    Check(Has(Frame(view, nullptr), "[ Export LATEST ]"), "and the button follows");
+
+    view.SetExportOffer({Source::Latest, false, true});
+    Frame(view, nullptr);
+    Click(view, nullptr, view.LastHotspots().exportArrow);
+    Click(view, nullptr, view.LastHotspots().exportBest);
+    Check(!view.TakeExportChoice(), "a BEST the project does not have cannot be chosen");
+    // A click beside the menu closes it.
+    Click(view, nullptr, ImVec2(ImGui::GetIO().DisplaySize.x - 2.F, ImGui::GetIO().DisplaySize.y - 2.F));
+    view.SetExportOffer({});
+    Frame(view, nullptr);
+}
+
 /** @brief A run that starts or ends says that the page is read only without moving what is under its title. */
 void StaysInPlaceWhenLocked(fs::path const& root)
 {
@@ -748,7 +779,7 @@ int Run()
                 && !Has(empty, "Duplicate the suite") && !Has(empty, "[ Save ]"),
             "the empty evaluation view says how to create a suite: " + empty);
 
-        Check(Has(empty, "[ Export ]") && !Has(empty, "C99") && !Has(empty, "ONNX")
+        Check(Has(empty, "[ Export LATEST ]") && !Has(empty, "C99") && !Has(empty, "ONNX")
                 && view.LastHotspots().more.x > view.LastHotspots().exportMenu.x && view.LastHotspots().more.y == view.LastHotspots().exportMenu.y,
             "one Export button in the header, the import behind the menu beside it: " + empty);
         Click(view, nullptr, view.LastHotspots().exportMenu);
@@ -761,6 +792,7 @@ int Run()
         Click(view, nullptr, view.LastHotspots().exportOnnx);
         Check(view.TakeExportRequest() == Action::ExportOnnx && !view.TakeExportRequest() && !view.Dirty(),
             "ONNX export is a one-shot request");
+        ChooseAgentToExport(view);
         Click(view, nullptr, view.LastHotspots().more);
         Check(Has(Frame(view, nullptr), "Import ONNX") && !ImGui::GetCurrentContext()->OpenPopupStack.empty(), "the menu offers the import");
         if (!ImGui::GetCurrentContext()->OpenPopupStack.empty())

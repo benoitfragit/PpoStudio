@@ -70,10 +70,7 @@ void ReadLegacyPolicyContext(SelectedPolicy& policy, fs::path const& checkpoints
 /** @brief Bind a packaged actor to its immutable provenance before opening the native network. */
 void SelectReference(SelectedPolicy& policy, schema::PolicyReference const& reference)
 {
-    if (!fs::is_regular_file(reference.file) || artifacts::Sha256OfFile(reference.file) != reference.sha256)
-        throw std::runtime_error(reference.role + " policy missing or SHA-256 mismatch: " + reference.file.string());
-    if (auto const header = PolicyUpdate(reference.file); header && reference.artifactUpdate && header != reference.artifactUpdate)
-        throw std::runtime_error(reference.role + " declared artifact update differs from policy header");
+    RequireReference(reference);
     policy.file = reference.file;
     policy.update = reference.sourceUpdate;
     policy.state = reference.environmentState;
@@ -83,9 +80,9 @@ void SelectReference(SelectedPolicy& policy, schema::PolicyReference const& refe
     policy.reference = &reference;
 }
 
-schema::PolicyReference const* FindReference(RunSetup const& setup, std::string const& role)
+schema::PolicyReference const* FindReference(std::vector<schema::PolicyReference> const& references, std::string const& role) noexcept
 {
-    for (auto const& reference : setup.references)
+    for (auto const& reference : references)
         if (reference.role == role) return &reference;
     return nullptr;
 }
@@ -129,7 +126,7 @@ bool SelectBestIfAny(SelectedPolicy& result, RunSetup const& setup, Options cons
         std::cout << "BEST of '" << best->report.suite << "': update " << best->update << ".\n";
         return true;
     }
-    auto const reference = FindReference(setup, "HISTORICAL_BEST");
+    auto const reference = PackagedBest(setup.references);
     if (reference && FindSuite(setup.suites, reference->suite) && (!suite || reference->suite == suite->name))
     {
         SelectReference(result, *reference);
@@ -207,6 +204,19 @@ SelectedPolicy TeacherOf(RunSetup const& setup)
 
 } // namespace
 
+schema::PolicyReference const* PackagedBest(std::vector<schema::PolicyReference> const& references) noexcept
+{
+    return FindReference(references, "HISTORICAL_BEST");
+}
+
+void RequireReference(schema::PolicyReference const& reference)
+{
+    if (!fs::is_regular_file(reference.file) || artifacts::Sha256OfFile(reference.file) != reference.sha256)
+        throw std::runtime_error(reference.role + " policy missing or SHA-256 mismatch: " + reference.file.string());
+    if (auto const header = PolicyUpdate(reference.file); header && reference.artifactUpdate && header != reference.artifactUpdate)
+        throw std::runtime_error(reference.role + " declared artifact update differs from policy header");
+}
+
 std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup, Options const& options)
 {
     if (options.curriculumStage.empty()) return std::nullopt;
@@ -255,7 +265,7 @@ SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval:
     }
     else if (!options.model.empty() && options.model != "LATEST")
     {
-        auto const reference = FindReference(setup, options.model);
+        auto const reference = FindReference(setup.references, options.model);
         if (!reference) throw UsageError("no policy role '" + options.model + "' declared in models.json");
         SelectReference(result, *reference);
     }

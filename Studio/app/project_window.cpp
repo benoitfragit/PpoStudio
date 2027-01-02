@@ -45,6 +45,8 @@ namespace {
 
 /** @brief Width of the menu, in pixels at the studio font size. */
 constexpr float NavigationWidth = 190.F;
+/** @brief How often the agents of the project are looked for again on the page that exports them. */
+constexpr auto AgentsPeriod = std::chrono::seconds(1);
 
 using Section = ProjectWindow::Section;
 
@@ -323,20 +325,41 @@ void ProjectWindow::Draw()
     ImGui::EndChild();
     if (evaluation_)
     {
-        if (auto const action = evaluation_->TakeExportRequest())
-            exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *action, agents_);
-        else if (exportPanel_) exportPanel_->SetAgents(agents_);
+        if (auto const agent = evaluation_->TakeExportChoice()) exportChoice_ = agent;
+        if (auto const action = evaluation_->TakeExportRequest()) OpenExport(*action);
     }
     if (exportPanel_)
     {
+        RefreshAgents();
+        exportPanel_->SetAgents(agents_);
         auto const& play = project_.program.inference;
         bool const canSelect = play && !play->arguments.empty() && play->arguments.front() == "play"
             && std::find(play->arguments.begin(), play->arguments.end(), "--teacher") == play->arguments.end()
             && TrainsWithRunner()
             && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Inference)).stem() == "ppokit-run";
         if (!exportPanel_->Draw(canSelect ? &launchSettings_ : nullptr, lastOnnxExport_)) exportPanel_.reset();
+        else if (auto const agent = exportPanel_->TakeChoice()) exportChoice_ = agent;
     }
     CloseMenuOnEscape();
+}
+
+ExportOffer ProjectWindow::OfferedExport() const
+{
+    return {editor::AgentToExport(agents_, exportChoice_), editor::HasAgent(agents_, editor::ExportSource::Best),
+        editor::HasAgent(agents_, editor::ExportSource::Latest)};
+}
+
+void ProjectWindow::RefreshAgents()
+{
+    auto const now = std::chrono::steady_clock::now();
+    if (agentsReadAt_ && now - *agentsReadAt_ < AgentsPeriod) return;
+    agentsReadAt_ = now;
+    agents_ = ReadAgents();
+}
+
+void ProjectWindow::OpenExport(editor::ExportAction action)
+{
+    exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, action, agents_, OfferedExport().source);
 }
 
 bool ProjectWindow::HasPage(Section section) const

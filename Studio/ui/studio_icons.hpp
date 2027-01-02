@@ -100,6 +100,27 @@ bool IconLabelButton(char const* label, StudioIcon icon, char const* tooltip, bo
 /** @brief Width IconLabelButton takes for `label`, to align a group of them. */
 float IconLabelButtonWidth(char const* label);
 
+/** @brief What was clicked of a button in two parts. */
+enum class SplitClick
+{
+    None,
+    /** @brief The icon and the label. */
+    Button,
+    /** @brief The small arrow at the right end. */
+    Arrow,
+};
+
+/**
+ * @brief An IconLabelButton that ends with a small arrow: it opens a choice for what the button does.
+ * @param arrowTooltip Shown when the arrow is hovered.
+ * @param arrowCenter Receives the middle of the arrow. The last item is then the button with its arrow.
+ */
+SplitClick SplitIconLabelButton(char const* label, StudioIcon icon, char const* tooltip, char const* arrowTooltip, bool enabled,
+    ImVec2& arrowCenter);
+
+/** @brief Width of that arrow, which SplitIconLabelButton adds to IconLabelButtonWidth. */
+float SplitArrowWidth();
+
 /**
  * @brief Large tile with a big icon and a caption under it: the choices of the start page.
  * @param label Caption (also the ImGui identifier).

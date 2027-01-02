@@ -3,11 +3,13 @@
 #pragma once
 
 #include "ppokit/editor/process.hpp"
+#include "ppokit/editor/trained_agents.hpp"
 #include "ppokit/schema/project.hpp"
 
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +23,15 @@ void RequireOnnxDestination(schema::Project const& project, std::filesystem::pat
 
 enum class ExportAction { ExportC99, ExportOnnx, ImportOnnx };
 enum class ExportSource { Latest, Best, File };
+
+/** @brief Whether the project has the agent of this role now. A file is for the user to choose: it always may be. */
+bool HasAgent(TrainedAgents const& agents, ExportSource source) noexcept;
+
+/**
+ * @brief The agent an export starts with: the one chosen while the project has it, else BEST, else LATEST.
+ * @param chosen What the user chose, if anything.
+ */
+ExportSource AgentToExport(TrainedAgents const& agents, std::optional<ExportSource> chosen = std::nullopt) noexcept;
 
 struct ExportRequest final
 {

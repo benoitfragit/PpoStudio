@@ -9,7 +9,6 @@
 #include "card.hpp"
 #include "console_view.hpp"
 #include "evaluation_view.hpp"
-#include "export_menu.hpp"
 #include "export_panel.hpp"
 #include "graph_editor_view.hpp"
 #include "page_header.hpp"
@@ -141,10 +140,12 @@ void ProjectWindow::DrawNetwork()
 
 void ProjectWindow::DrawEvaluation()
 {
+    RefreshAgents();
     if (evaluation_)
     {
         std::string const nothing = NothingToRun(schema::ProjectCommand::Evaluate, evaluation_->SelectedSuite());
         evaluation_->SetOpponent(launchSettings_.EvaluationOpponent());
+        evaluation_->SetExportOffer(OfferedExport());
         if (evaluation_->Draw(dashboard_->Log(), CanLaunch(schema::ProjectCommand::Evaluate) && nothing.empty(), nothing))
         {
             Launch(schema::ProjectCommand::Evaluate, evaluation_->SelectedSuite());
@@ -168,13 +169,15 @@ void ProjectWindow::DrawEvaluation()
     if (BeginViewColumn("evaluation"))
     {
         // An agent can be exported even when a suite does not read: the first line of the view says which one (DrawSectionIssues).
-        std::optional<std::size_t> const action = task_ ? ViewHeader("Evaluation", EvaluationPurpose, {ExportViewAction(), ImportViewAction()})
+        ExportOffer const offer = OfferedExport();
+        std::optional<std::size_t> const action = task_ ? ViewHeader("Evaluation", EvaluationPurpose, {ExportViewAction(offer), ImportViewAction()})
                                                         : ViewHeader("Evaluation", EvaluationPurpose);
-        std::optional<editor::ExportAction> asked;
-        if (task_) asked = FormatMenu(action == 0U, ViewActionCenter(0));
+        ExportAnswer answer;
+        if (task_) answer = DrawExportMenus(offer, 0, action == 0U);
         else EmptyState(StudioIcon::Verdict, "The suites need a valid task.json first.");
-        if (action == 1U) asked = editor::ExportAction::ImportOnnx;
-        if (asked) exportPanel_ = std::make_unique<ExportPanel>(project_, programs_, *asked);
+        if (answer.agent) exportChoice_ = answer.agent;
+        if (action == 1U) answer.format = editor::ExportAction::ImportOnnx;
+        if (answer.format) OpenExport(*answer.format);
     }
     EndViewColumn();
 }

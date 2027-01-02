@@ -28,6 +28,9 @@ constexpr char MenuId[] = "page-menu";
 
 /** @brief Middle of each action of the header drawn last (ViewActionCenter). */
 std::vector<ImVec2> lastActionCenters;
+/** @brief Middle of their arrows (ViewActionChoiceCenter), and the one clicked. */
+std::vector<ImVec2> lastChoiceCenters;
+std::optional<std::size_t> choiceClicked;
 /** @brief Tabs of the next header (SetPageTabs), the one shown, the one clicked and where they were drawn. */
 std::vector<PageTab> pageTabs;
 std::size_t pageTabShown = 0;
@@ -42,7 +45,7 @@ float ActionsWidth(std::vector<ViewAction> const& actions, char const* note)
     bool menu = false;
     for (ViewAction const& action : actions)
     {
-        if (action.place == ViewAction::Place::Header) width += ViewActionWidth(action) + spacing;
+        if (action.place == ViewAction::Place::Header) width += ViewActionWidth(action) + (action.choice ? SplitArrowWidth() : 0.F) + spacing;
         menu = menu || action.place == ViewAction::Place::Menu;
     }
     if (menu) width += ImGui::GetFrameHeight() + spacing;
@@ -212,6 +215,8 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
     float const titleWidth = ImGui::GetItemRectSize().x;
     std::optional<std::size_t> clicked;
     lastActionCenters.assign(actions.size(), ImVec2(0.F, 0.F));
+    lastChoiceCenters.assign(actions.size(), ImVec2(0.F, 0.F));
+    choiceClicked.reset();
     float const room = available - titleWidth - ImGui::GetStyle().ItemSpacing.x;
     std::vector<ViewAction> shown = FittingActions(actions, note, room);
     float const width = ActionsWidth(shown, note);
@@ -234,8 +239,16 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
             if (action.place == ViewAction::Place::Header)
             {
                 next();
-                if (DrawViewAction(action)) clicked = index;
+                if (action.choice && action.icon)
+                {
+                    SplitClick const click = SplitIconLabelButton(action.label, *action.icon, action.tooltip, action.choice, action.enabled,
+                        lastChoiceCenters[index]);
+                    if (click == SplitClick::Button) clicked = index;
+                    else if (click == SplitClick::Arrow) choiceClicked = index;
+                }
+                else if (DrawViewAction(action)) clicked = index;
                 lastActionCenters[index] = ItemCenter();
+                if (action.choice) lastActionCenters[index].x -= SplitArrowWidth() * 0.5F;
             }
             ++index;
         }
@@ -252,6 +265,16 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
 ImVec2 ViewActionCenter(std::size_t index)
 {
     return index < lastActionCenters.size() ? lastActionCenters[index] : ImVec2(0.F, 0.F);
+}
+
+std::optional<std::size_t> ViewActionChoice() noexcept
+{
+    return choiceClicked;
+}
+
+ImVec2 ViewActionChoiceCenter(std::size_t index)
+{
+    return index < lastChoiceCenters.size() ? lastChoiceCenters[index] : ImVec2(0.F, 0.F);
 }
 
 } // namespace ppokit::studio

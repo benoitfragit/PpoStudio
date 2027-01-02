@@ -21,12 +21,14 @@
 
 #include <algorithm>
 #include <exception>
+#include <iterator>
 #include <utility>
 
 namespace ppokit::studio {
 namespace {
 namespace fs = std::filesystem;
 using Action = editor::ExportAction;
+using Source = editor::ExportSource;
 
 /** @brief Width of the dialog, of the column of the names and of the fields that hold a name, in font sizes. */
 constexpr float DialogWidthInEms = 36.F;
@@ -123,12 +125,13 @@ std::string ReasonOf(std::string const& log)
 } // namespace
 
 ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> const& programs, Action action,
-    std::optional<editor::TrainedAgents> agents)
+    editor::TrainedAgents agents, editor::ExportSource source)
     : root_(fs::absolute(project.root)), project_(project.manifestName.empty() ? root_ : project.Manifest()),
       agents_(std::move(agents)),
       destination_((root_ / (action == Action::ImportOnnx ? "import" : "export")).u8string())
 {
     request_.action = action;
+    request_.source = source;
     if (action != Action::ExportC99) request_.name = FreeOnnxName(fs::u8path(destination_), action);
     // Use the runner beside Studio or registered by its build, even for projects with a custom Train command.
 #ifdef _WIN32
@@ -146,19 +149,23 @@ ExportPanel::ExportPanel(schema::Project const& project, std::vector<fs::path> c
 
 std::string ExportPanel::Missing() const
 {
-    if (request_.action == Action::ImportOnnx || !agents_ || source_ == 2) return {};
-    if (!agents_->latest && agents_->best.empty()) return editor::TrainFirstHelp;
-    if (source_ == 0) return agents_->latest ? "" : editor::TrainFirstHelp;
-    return agents_->best.empty() ? "No BEST agent yet." : "";
+    if (request_.action == Action::ImportOnnx || editor::HasAgent(agents_, request_.source)) return {};
+    return request_.source == Source::Latest || !agents_.latest ? editor::TrainFirstHelp : "No BEST agent yet.";
 }
 
 void ExportPanel::DrawAgent()
 {
-    constexpr char const* Choices[] = {"LATEST", "BEST", "Policy file"};
+    constexpr Source Sources[] = {Source::Best, Source::Latest, Source::File};
+    constexpr char const* Choices[] = {"BEST", "LATEST", "Policy file"};
+    int choice = static_cast<int>(std::find(std::begin(Sources), std::end(Sources), request_.source) - std::begin(Sources));
     Name("Agent", "Only what is saved in the project is exported.");
     ImGui::SetNextItemWidth(-1.F);
-    ImGui::Combo("##source", &source_, Choices, 3);
-    if (source_ == 2)
+    if (ImGui::Combo("##source", &choice, Choices, static_cast<int>(std::size(Choices))))
+    {
+        request_.source = Sources[choice];
+        if (request_.source != Source::File) chosen_ = request_.source;
+    }
+    if (request_.source == Source::File)
     {
         AtFields();
         if (PathField("##policy", input_, "choose-policy", "Choose a policy file"))
@@ -170,7 +177,7 @@ void ExportPanel::DrawAgent()
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", missing.c_str());
     }
-    else Note(source_ == 1 ? "BEST of the first suite that has one, by file name." : "LATEST uses the last training save.");
+    else Note(request_.source == Source::Best ? "BEST of the first suite that has one, by file name." : "LATEST uses the last training save.");
 }
 
 void ExportPanel::DrawModel(fs::path const& lastOnnxExport)
@@ -223,7 +230,6 @@ void ExportPanel::Check()
     problem_.clear();
     try
     {
-        request_.source = static_cast<editor::ExportSource>(source_);
         request_.destination = editor::TypedPath(destination_);
         if (request_.action == Action::ImportOnnx) request_.onnx = editor::TypedPath(input_);
         else request_.policy = editor::TypedPath(input_);

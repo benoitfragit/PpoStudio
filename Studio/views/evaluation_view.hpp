@@ -80,6 +80,10 @@ public:
     std::string const& SavedDigest() const noexcept { return results_.SavedDigest(); }
     /** @brief The project owns the export dialog independently of suite changes. */
     std::optional<editor::ExportAction> TakeExportRequest() noexcept;
+    /** @brief The agent "Export" writes, and those its arrow offers. */
+    void SetExportOffer(ExportOffer const& offer) noexcept { exportOffer_ = offer; }
+    /** @brief The agent chosen behind the arrow of "Export", once: the project keeps it. */
+    std::optional<editor::ExportSource> TakeExportChoice() noexcept;
     /** @brief Name of the suite shown, which "Evaluate now" plays; empty without a suite. */
     std::string SelectedSuite() const;
     /** @brief Shows the suite of this name, if there is one. */
@@ -127,8 +131,13 @@ public:
         ImVec2 firstMeasurement;
         ImVec2 firstWatch;
         ImVec2 exportMenu;
+        /** @brief The arrow of "Export". */
+        ImVec2 exportArrow;
+        /** @brief The formats under "Export", and the agents under its arrow; (0, 0) while these menus are closed. */
         ImVec2 exportC99;
         ImVec2 exportOnnx;
+        ImVec2 exportBest;
+        ImVec2 exportLatest;
         /** @brief The "..." with the rare actions. */
         ImVec2 more;
         SuiteSettings::Hotspots suite;
@@ -155,6 +164,8 @@ private:
     SuiteSettings settings_;
     bool metricsAsked_ = false;
     std::optional<editor::ExportAction> exportAsked_;
+    ExportOffer exportOffer_;
+    std::optional<editor::ExportSource> exportChosen_;
     std::size_t selected_ = 0;
     std::string projectName_;
     std::string opponent_;

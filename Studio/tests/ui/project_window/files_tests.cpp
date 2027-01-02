@@ -227,6 +227,22 @@ void RepairedFileIsReadAgain(std::filesystem::path const& into)
         Check(page.find("smoke") != std::string::npos && window.Evaluation()->SelectedSuite() == "reach_smoke",
             "the tests are on their page again: " + page);
     }
+    // A suite that is refused closes the page of them all, not the export of the BEST another one keeps.
+    std::filesystem::path const manifest = eval::BestManifest(folder / "checkpoints", "reach_smoke");
+    std::filesystem::create_directories(manifest.parent_path());
+    std::ofstream(manifest) << "{}";
+    std::ofstream(folder / "eval" / "refused.json") << R"({"suite": "refused"})";
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(Section::Evaluation);
+        std::string page;
+        Frame(window);
+        Frame(window, &page);
+        Check(window.Evaluation() == nullptr && page.find("[ Export BEST ]") != std::string::npos,
+            "the BEST of a suite that reads is still offered: " + page);
+    }
+    std::filesystem::remove(folder / "eval" / "refused.json");
+    std::filesystem::remove_all(manifest.parent_path());
 }
 
 /**

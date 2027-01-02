@@ -9,6 +9,7 @@
 #include "ppokit/editor/trained_agents.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
+#include "ppokit/editor/export_session.hpp"
 #include "ppokit/eval/best_store.hpp"
 
 #include <algorithm>
@@ -263,6 +264,24 @@ void Promote(schema::Project const& project, std::string const& suite, std::file
     Check(eval::OfferBest(project.Checkpoints(), test, 1, candidate, report), "the BEST of '" + suite + "' is there");
 }
 
+/** @brief The agent the Studio exports: the one chosen while it is there, else BEST, else LATEST. */
+void TheAgentToExport()
+{
+    using Source = editor::ExportSource;
+    editor::TrainedAgents agents;
+    Check(editor::AgentToExport(agents) == Source::Latest && !editor::HasAgent(agents, Source::Latest),
+        "never trained: LATEST, which is missing");
+    agents.latest = true;
+    Check(editor::AgentToExport(agents) == Source::Latest && editor::AgentToExport(agents, Source::Best) == Source::Latest,
+        "no BEST, or no longer: LATEST");
+    agents.best = {"validation"};
+    Check(editor::AgentToExport(agents) == Source::Best && editor::AgentToExport(agents, Source::Best) == Source::Best,
+        "BEST comes first");
+    Check(editor::AgentToExport(agents, Source::Latest) == Source::Latest, "the choice of the user is kept");
+    agents.latest = false;
+    Check(editor::AgentToExport(agents, Source::Latest) == Source::Best, "a project that only comes with its BEST exports it");
+}
+
 /** @brief The file a command loads, by the rule of ppokit-run: the Studio checks before a launch the one it will use. */
 void TheFileACommandLoads(std::filesystem::path const& folder)
 {
@@ -332,6 +351,7 @@ int main()
     TheBestOfTheProjectForASuiteWithoutOne(root / "shared");
     TheBestPlayShows(root / "played");
     TheFileACommandLoads(root / "files");
+    TheAgentToExport();
     WhatTheDimmedButtonSays();
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);

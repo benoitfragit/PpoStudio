@@ -23,11 +23,16 @@ struct LaunchSettings;
 class ExportPanel final
 {
 public:
-    /** @param agents What the project has to export (ReadTrainedAgents); without it, ppokit-run says what is missing. */
+    /**
+     * @param agents What the project has to export (ReadTrainedAgents).
+     * @param source The agent chosen when the dialog opens. It then changes only when the user says so.
+     */
     ExportPanel(schema::Project const& project, std::vector<std::filesystem::path> const& programs,
-        editor::ExportAction action, std::optional<editor::TrainedAgents> agents = std::nullopt);
+        editor::ExportAction action, editor::TrainedAgents agents, editor::ExportSource source);
     /** @brief What the project has to export now: a training may save its first agent while the panel is open. */
     void SetAgents(editor::TrainedAgents agents) { agents_ = std::move(agents); }
+    /** @brief BEST or LATEST just chosen in the dialog, once: the button that opened it then says the same. */
+    std::optional<editor::ExportSource> TakeChoice() noexcept { return std::exchange(chosen_, std::nullopt); }
     /** @return False once closed. */
     bool Draw(LaunchSettings* settings, std::filesystem::path& lastOnnxExport);
 
@@ -53,10 +58,10 @@ private:
     std::filesystem::path root_;
     std::filesystem::path project_;
     std::filesystem::path runner_;
-    std::optional<editor::TrainedAgents> agents_;
+    editor::TrainedAgents agents_;
     editor::ExportSession job_;
     editor::ExportRequest request_;
-    int source_ = 0;
+    std::optional<editor::ExportSource> chosen_;
     std::string destination_;
     std::string input_;
     std::string problem_;

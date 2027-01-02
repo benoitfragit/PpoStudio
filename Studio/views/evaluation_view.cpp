@@ -141,6 +141,11 @@ std::optional<editor::ExportAction> EvaluationView::TakeExportRequest() noexcept
     return std::exchange(exportAsked_, std::nullopt);
 }
 
+std::optional<editor::ExportSource> EvaluationView::TakeExportChoice() noexcept
+{
+    return std::exchange(exportChosen_, std::nullopt);
+}
+
 std::string EvaluationView::SelectedSuite() const
 {
     return selected_ < document_.Suites().size() ? document_.Suites()[selected_].name : std::string();
@@ -237,7 +242,7 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
             {"Save", saveHelp.c_str(), problem.empty(), true, editing},
             // Filled when the result shown is of an agent the project no longer has.
             {"Evaluate now", evaluateHelp.c_str(), canEvaluate, !changed && !settingsShown_ && results_.OfFormerAgent(), Place::Header, StudioIcon::Verdict},
-            ExportViewAction(), ImportViewAction(),
+            ExportViewAction(exportOffer_), ImportViewAction(),
             {"Duplicate the suite", "A copy of this suite, under a free name.", editingAllowed_, false, onSuite},
             {"Remove the suite", "Its file is deleted at the next Save.", editingAllowed_, false, onSuite},
             {"Read the results again", "Reads the files of the last evaluations once more.", true, false, onSuite}},
@@ -250,10 +255,15 @@ bool EvaluationView::DrawHeader(bool canEvaluate, std::string const& whyNot)
     hotspots_.exportMenu = ViewActionCenter(ActionExport);
     hotspots_.more = ViewActionCenter(ActionImport);
     if (std::optional<std::size_t> const tab = TakePageTab()) settingsShown_ = *tab == SettingsTab;
-    FormatSpots formats;
-    if (auto const format = FormatMenu(action == ActionExport, hotspots_.exportMenu, &formats)) exportAsked_ = format;
-    hotspots_.exportC99 = formats.c99;
-    hotspots_.exportOnnx = formats.onnx;
+    hotspots_.exportArrow = ViewActionChoiceCenter(ActionExport);
+    ExportSpots menus;
+    ExportAnswer const exported = DrawExportMenus(exportOffer_, ActionExport, action == ActionExport, &menus);
+    hotspots_.exportC99 = menus.c99;
+    hotspots_.exportOnnx = menus.onnx;
+    hotspots_.exportBest = menus.best;
+    hotspots_.exportLatest = menus.latest;
+    if (exported.format) exportAsked_ = exported.format;
+    if (exported.agent) exportChosen_ = exported.agent;
     if (action == ActionRevert) Revert();
     else if (action == ActionSave) Save();
     else if (action == ActionImport) exportAsked_ = editor::ExportAction::ImportOnnx;
